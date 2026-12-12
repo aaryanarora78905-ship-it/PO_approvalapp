@@ -1421,7 +1421,7 @@ function ReconciliationPage() {
 
       {/* Mobile sticky actions */}
       {step === 3 && result && (
-        <div className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
           <div className="flex gap-2">
             <button
               type="button"

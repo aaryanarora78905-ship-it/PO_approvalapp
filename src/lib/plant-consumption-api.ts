@@ -1,3 +1,5 @@
+import { getApiUrl } from "@/lib/api-config";
+
 export type PlantBuyer = {
   name: string;
   orders: { orderNo: string; invoices: string[] }[];
@@ -41,41 +43,62 @@ async function read<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export function getPlantCompanies() {
-  return fetch("/api/plant-consumption/companies").then((r) => read<{ srNo: number; name: string }[]>(r));
+function withUser(params: Record<string, string>, username?: string | null) {
+  if (username?.trim()) params.username = username.trim();
+  return new URLSearchParams(params).toString();
 }
 
-export function getPlantLookups(company: string) {
-  const q = new URLSearchParams({ company });
-  return fetch(`/api/plant-consumption/lookups?${q}`).then((r) =>
+export function getPlantCompanies() {
+  return fetch(getApiUrl("/api/plant-consumption/companies")).then((r) =>
+    read<{ srNo: number; name: string }[]>(r),
+  );
+}
+
+export function getPlantLookups(company: string, username?: string | null) {
+  return fetch(getApiUrl(`/api/plant-consumption/lookups?${withUser({ company }, username)}`)).then((r) =>
     read<{ plants: string[]; sectors: string[]; buyers: PlantBuyer[] }>(r),
   );
 }
 
-export function getPlantSetup(company: string, plant: string, date: string) {
-  const q = new URLSearchParams({ company, plant, date });
-  return fetch(`/api/plant-consumption/plant?${q}`).then((r) =>
+export function getPlantSetup(company: string, plant: string, date: string, username?: string | null) {
+  return fetch(
+    getApiUrl(`/api/plant-consumption/plant?${withUser({ company, plant, date }, username)}`),
+  ).then((r) =>
     read<{ subs: string[]; fromWarehouses: string[]; toWarehouses: string[]; products: string[] }>(r),
   );
 }
 
-export function getPlantMaterials(company: string, warehouse: string, date: string) {
-  const q = new URLSearchParams({ company, warehouse, date });
-  return fetch(`/api/plant-consumption/materials?${q}`).then((r) => read<PlantMaterial[]>(r));
+export function getPlantMaterials(
+  company: string,
+  warehouse: string,
+  date: string,
+  username?: string | null,
+) {
+  return fetch(
+    getApiUrl(`/api/plant-consumption/materials?${withUser({ company, warehouse, date }, username)}`),
+  ).then((r) => read<PlantMaterial[]>(r));
 }
 
-export function getPlantRolls(company: string, plant: string, date: string, shift: string) {
-  const q = new URLSearchParams({ company, plant, date, shift });
-  return fetch(`/api/plant-consumption/rolls?${q}`).then((r) => read<{ rolls: number }>(r));
+export function getPlantRolls(
+  company: string,
+  plant: string,
+  date: string,
+  shift: string,
+  username?: string | null,
+) {
+  return fetch(
+    getApiUrl(`/api/plant-consumption/rolls?${withUser({ company, plant, date, shift }, username)}`),
+  ).then((r) => read<{ rolls: number }>(r));
 }
 
-export function getPlantRecent(company: string, plant: string, date: string) {
-  const q = new URLSearchParams({ company, plant, date });
-  return fetch(`/api/plant-consumption/recent?${q}`).then((r) => read<PlantRecent[]>(r));
+export function getPlantRecent(company: string, plant: string, date: string, username?: string | null) {
+  return fetch(
+    getApiUrl(`/api/plant-consumption/recent?${withUser({ company, plant, date }, username)}`),
+  ).then((r) => read<PlantRecent[]>(r));
 }
 
 export function savePlantConsumption(body: unknown) {
-  return fetch("/api/plant-consumption/save", {
+  return fetch(getApiUrl("/api/plant-consumption/save"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -83,16 +106,19 @@ export function savePlantConsumption(body: unknown) {
 }
 
 export function deletePlantConsumption(body: unknown) {
-  return fetch("/api/plant-consumption/delete", {
+  return fetch(getApiUrl("/api/plant-consumption/delete"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }).then((r) => read<{ ok: boolean }>(r));
 }
 
-export function loadPlantEntry(company: string, groupSrNo: number) {
-  const q = new URLSearchParams({ company, groupSrNo: String(groupSrNo) });
-  return fetch(`/api/plant-consumption/entry?${q}`).then((r) =>
+export function loadPlantEntry(company: string, groupSrNo: number, username?: string | null) {
+  return fetch(
+    getApiUrl(
+      `/api/plant-consumption/entry?${withUser({ company, groupSrNo: String(groupSrNo) }, username)}`,
+    ),
+  ).then((r) =>
     read<{
       header: {
         entryDate: string;

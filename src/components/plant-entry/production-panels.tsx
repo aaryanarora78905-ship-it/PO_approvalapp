@@ -18,6 +18,7 @@ import {
   saveLamination,
   saveLoom,
   saveNeedle,
+  type LoomFgItem,
   type LoomSetupAllocation,
 } from "@/lib/plant-production-api";
 
@@ -63,7 +64,10 @@ type LoomMaster = {
   weft: string;
   warpCode: string;
   weftCode: string;
+  /** FG item code saved to MISLOOMProductionEntryNew.FGItemCode */
   fg: string;
+  /** Display name for header / FG combo */
+  fgName: string;
   size: number;
   warpMesh: number;
   weftMesh: number;
@@ -124,10 +128,37 @@ type LamRoll = {
 };
 
 const ALLOCATIONS: LoomMaster[] = [
-  { loom: "12", quality: "Circular 160 UL", mesh: "10 x 10", gsm: "78", sector: "Food", party: "RP Production", order: "Self", warp: "PP Tape 1100 DTEX", weft: "PP Tape 900 DTEX", warpCode: "", weftCode: "", fg: "UL Fabric 160 GSM", size: 160, warpMesh: 10, weftMesh: 10, warpDnr: 1100, weftDnr: 900, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
-  { loom: "18", quality: "Circular 180 UL", mesh: "12 x 12", gsm: "90", sector: "Chemical", party: "ABC Polymers", order: "PO-4418", warp: "PP Tape 1200 DTEX", weft: "PP Tape 1000 DTEX", warpCode: "", weftCode: "", fg: "UL Fabric 180 GSM", size: 180, warpMesh: 12, weftMesh: 12, warpDnr: 1200, weftDnr: 1000, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
-  { loom: "24", quality: "Circular 140 UL", mesh: "8 x 8", gsm: "65", sector: "Agro", party: "Self Production", order: "Self", warp: "PP Tape 900 DTEX", weft: "PP Tape 800 DTEX", warpCode: "", weftCode: "", fg: "UL Fabric 140 GSM", size: 140, warpMesh: 8, weftMesh: 8, warpDnr: 900, weftDnr: 800, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
+  { loom: "12", quality: "Circular 160 UL", mesh: "10", gsm: "78", sector: "Food", party: "RP Production", order: "Self", warp: "PP Tape 1100 DTEX", weft: "PP Tape 900 DTEX", warpCode: "", weftCode: "", fg: "UL160", fgName: "UL Fabric 160 GSM", size: 160, warpMesh: 10, weftMesh: 10, warpDnr: 1100, weftDnr: 900, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
+  { loom: "18", quality: "Circular 180 UL", mesh: "12", gsm: "90", sector: "Chemical", party: "ABC Polymers", order: "PO-4418", warp: "PP Tape 1200 DTEX", weft: "PP Tape 1000 DTEX", warpCode: "", weftCode: "", fg: "UL180", fgName: "UL Fabric 180 GSM", size: 180, warpMesh: 12, weftMesh: 12, warpDnr: 1200, weftDnr: 1000, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
+  { loom: "24", quality: "Circular 140 UL", mesh: "8", gsm: "65", sector: "Agro", party: "Self Production", order: "Self", warp: "PP Tape 900 DTEX", weft: "PP Tape 800 DTEX", warpCode: "", weftCode: "", fg: "UL140", fgName: "UL Fabric 140 GSM", size: 140, warpMesh: 8, weftMesh: 8, warpDnr: 900, weftDnr: 800, rfWidth: 0, rfNo: 0, shrinkage: 0.02, tube: false },
 ];
+
+function toLoomMaster(row: LoomSetupAllocation): LoomMaster {
+  return {
+    loom: row.loom,
+    quality: row.quality,
+    mesh: row.mesh,
+    gsm: row.gsm,
+    sector: row.sector,
+    party: row.party,
+    order: row.order,
+    warp: row.warp,
+    weft: row.weft,
+    warpCode: row.warpCode,
+    weftCode: row.weftCode,
+    fg: row.fg,
+    fgName: row.fgName?.trim() || row.fg,
+    size: row.size,
+    warpMesh: row.warpMesh,
+    weftMesh: row.weftMesh,
+    warpDnr: row.warpDnr,
+    weftDnr: row.weftDnr,
+    rfWidth: row.rfWidth,
+    rfNo: row.rfNo,
+    shrinkage: row.shrinkage,
+    tube: row.tube,
+  };
+}
 
 const BOBBIN_STOCK = [
   { item: "PP Tape 1100 DTEX", stock: 842.5 },
@@ -315,6 +346,9 @@ export function LoomPanel({
   onSaved: () => void;
 }) {
   const [masters, setMasters] = useState<LoomMaster[]>(ALLOCATIONS);
+  const [fgItems, setFgItems] = useState<LoomFgItem[]>(
+    ALLOCATIONS.map((row) => ({ code: row.fg, name: row.fgName })),
+  );
   const [stock, setStock] = useState<{ item: string; stock: number; itemCode?: string }[]>(BOBBIN_STOCK);
   const [loom, setLoom] = useState("12");
   const [rolls, setRolls] = useState<LoomRoll[]>([loomRoll()]);
@@ -325,14 +359,33 @@ export function LoomPanel({
   useEffect(() => {
     if (!company) return;
     let cancel = false;
-    getLoomSetup(company, date)
+    getLoomSetup(company, date, userName)
       .then((data) => {
         if (cancel || data.allocations.length === 0) return;
-        setMasters(data.allocations);
+        const mapped = data.allocations.map(toLoomMaster);
+        setMasters(mapped);
+        const fromApi = (data.fgItems ?? []).filter((row) => row.code);
+        if (fromApi.length > 0) {
+          setFgItems(fromApi);
+        } else {
+          // Fallback: allocation FG only (never invent a cross-loom party/FG picker)
+          setFgItems(
+            mapped
+              .filter((row) => row.fg)
+              .map((row) => ({ code: row.fg, name: row.fgName || row.fg })),
+          );
+        }
         if (data.bobbins.length > 0) setStock(data.bobbins.map((row) => ({ item: row.item, stock: row.stock, itemCode: row.itemCode })));
+        setLoom((current) => (mapped.some((row) => row.loom === current) ? current : mapped[0].loom));
+        setRolls((rows) => {
+          if (rows.length === 1 && !rows[0].metre && !rows[0].gross && !rows[0].net) {
+            return [loomRoll(mapped.some((row) => row.loom === rows[0].loom) ? rows[0].loom : mapped[0].loom, mapped)];
+          }
+          return rows;
+        });
       })
       .catch(() => undefined);
-    getLoomRecent(company, date)
+    getLoomRecent(company, date, userName)
       .then((rows) => {
         if (cancel) return;
         setRecent(rows.map((row) => ({ id: String(row.id), date, shift: row.shift, loom: row.loom, rolls: row.rolls, net: row.net, bobbin: row.net, snapshot: [] })));
@@ -341,9 +394,27 @@ export function LoomPanel({
     return () => {
       cancel = true;
     };
-  }, [company, date]);
+  }, [company, date, userName]);
 
   const active = allocation(loom, masters);
+  const fgOptions = (() => {
+    const list = fgItems.map((row) => ({ value: row.code, label: row.name || row.code }));
+    const seen = new Set(list.map((row) => row.value));
+    for (const row of rolls) {
+      if (row.fg && !seen.has(row.fg)) {
+        const master = masters.find((item) => item.fg === row.fg);
+        list.unshift({ value: row.fg, label: master?.fgName || row.fg });
+        seen.add(row.fg);
+      }
+    }
+    for (const row of masters) {
+      if (row.fg && !seen.has(row.fg)) {
+        list.push({ value: row.fg, label: row.fgName || row.fg });
+        seen.add(row.fg);
+      }
+    }
+    return list;
+  })();
   const rollNet = rolls.reduce((sum, row) => sum + num(row.net), 0);
   const bobbinQty = rolls.reduce((sum, row) => sum + num(row.warpQty) + num(row.weftQty), 0);
 
@@ -357,6 +428,7 @@ export function LoomPanel({
         if (row.key !== key) return row;
         const next = { ...row, ...patch };
         if (patch.loom) {
+          // ERP CurrentCellChanged: fill THAT loom's Prod_LoomAlocationMaster row
           const filled = allocation(patch.loom, masters);
           next.quality = filled.quality;
           next.mesh = filled.mesh;
@@ -462,7 +534,7 @@ export function LoomPanel({
       const numbers = [...saved.rollNos];
       setRolls(result.rolls.map((row) => (num(row.net) > 0 ? { ...row, rollNo: numbers.shift() || row.rollNo } : row)));
       setSummary(result.summary);
-      const listed = await getLoomRecent(company, date);
+      const listed = await getLoomRecent(company, date, userName);
       setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, loom: row.loom, rolls: row.rolls, net: row.net, bobbin: row.net, snapshot: [] })));
       toast.success(`Loom entry saved. Record ${saved.recordLogId}.`);
       onSaved();
@@ -481,7 +553,7 @@ export function LoomPanel({
     }
     if (!company || !/^\d+$/.test(entry.id)) return;
     try {
-      const rows = await getLoomEntry(company, Number(entry.id));
+      const rows = await getLoomEntry(company, Number(entry.id), userName);
       setRolls(rows.map((row) => ({
         ...loomRoll(row.loom, masters),
         rollNo: row.rollNo,
@@ -530,74 +602,206 @@ export function LoomPanel({
             </Field>
           </div>
         </div>
-        <dl className="grid gap-3 border-b border-border/70 bg-muted/30 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 md:px-5">
+        <dl className="grid grid-cols-2 gap-3 border-b border-border/70 bg-muted/30 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 md:px-5">
           <Meta label="Quality" value={active.quality} />
           <Meta label="Mesh" value={active.mesh} />
+          <Meta label="Size (cm)" value={active.size ? String(active.size) : "—"} />
           <Meta label="Required GSM" value={active.gsm} />
           <Meta label="Sector" value={active.sector} />
           <Meta label="Party" value={active.party} />
           <Meta label="Order" value={active.order} />
-          <Meta label="Fabric" value={active.fg} />
+          <Meta label="Fabric / FG" value={active.fgName || active.fg} />
         </dl>
-        <GridFrame>
-          <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
-            <thead>
-              <tr>
-                <th className={groupTh()} colSpan={6}>Roll</th>
-                <th className={groupTh()} colSpan={5}>Weight</th>
-                <th className={groupTh()} colSpan={3}>Actual</th>
-                <th className={groupTh()} colSpan={2}>Order</th>
-                <th className={groupTh()} colSpan={6}>Bobbin on the roll</th>
-                <th className={groupTh()} />
-              </tr>
-              <tr>
-                {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Warp qty", "Weft qty", "Warp bobbin", "Weft bobbin", "FG code", "Logic GSM", ""].map((label) => (
-                  <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM", "Warp qty", "Weft qty", "Logic GSM"].includes(label) ? "right" : "left")}>{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rolls.map((row) => {
-                const gap = Math.abs(num(row.actualGsm) - num(row.gsm));
-                const warn = num(row.actualGsm) > 0 && gap > 5;
-                return (
-                  <tr key={row.key} className="border-b border-border/60 last:border-b-0">
-                    <td className="min-w-[5rem] px-2 py-2"><Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 min-w-[9rem] font-mono text-xs" value={row.rollNo} placeholder="On save" onChange={(e) => patchRoll(row.key, { rollNo: e.target.value })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 min-w-[10rem]" value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 w-24" value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} /></td>
-                    <td className="px-2 py-2"><Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 w-28" value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} /></td>
-                    <td className="px-2 py-2"><Num value={row.metre} onChange={(metre) => patchRoll(row.key, { metre })} /></td>
-                    <td className="px-2 py-2"><Num value={row.gross} onChange={(gross) => patchRoll(row.key, { gross })} /></td>
-                    <td className="px-2 py-2"><Num value={row.tare} onChange={(tare) => patchRoll(row.key, { tare })} /></td>
-                    <td className="px-2 py-2"><Num value={row.cover} onChange={(cover) => patchRoll(row.key, { cover })} /></td>
-                    <td className="px-2 py-2"><ReadNum value={row.net} /></td>
-                    <td className="px-2 py-2"><Num value={row.gpm} onChange={(gpm) => patchRoll(row.key, { gpm })} /></td>
-                    <td className="px-2 py-2"><Num value={row.actualGsm} warn={warn} onChange={(actualGsm) => patchRoll(row.key, { actualGsm })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 min-w-[8rem]" value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} /></td>
-                    <td className="min-w-[10rem] px-2 py-2"><Pick value={row.party} options={NEEDLE_PARTIES} placeholder="Party" onChange={(party) => patchRoll(row.key, { party, order: NEEDLE_ORDERS[party]?.[0] ?? row.order })} /></td>
-                    <td className="min-w-[8rem] px-2 py-2"><Pick value={row.order} options={NEEDLE_ORDERS[row.party] ?? []} placeholder="Invoice" onChange={(order) => patchRoll(row.key, { order })} /></td>
-                    <td className="px-2 py-2"><Num value={row.warpQty} onChange={(warpQty) => patchRoll(row.key, { warpQty })} /></td>
-                    <td className="px-2 py-2"><Num value={row.weftQty} onChange={(weftQty) => patchRoll(row.key, { weftQty })} /></td>
-                    <td className="min-w-[11rem] px-2 py-2"><Pick value={row.warp} options={stock.map((item) => item.item)} placeholder="Warp bobbin" onChange={(warp) => patchRoll(row.key, { warp, warpCode: stock.find((item) => item.item === warp)?.itemCode ?? "" })} /></td>
-                    <td className="min-w-[11rem] px-2 py-2"><Pick value={row.weft} options={stock.map((item) => item.item)} placeholder="Weft bobbin" onChange={(weft) => patchRoll(row.key, { weft, weftCode: stock.find((item) => item.item === weft)?.itemCode ?? "" })} /></td>
-                    <td className="px-2 py-2"><Input className="h-8 min-w-[10rem]" value={row.fg} onChange={(e) => patchRoll(row.key, { fg: e.target.value })} /></td>
-                    <td className="px-2 py-2"><Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} /></td>
-                    <td className="px-2 py-2 text-right">
-                      <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" onClick={() => setRolls((rows) => rows.filter((item) => item.key !== row.key))}>Remove</Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </GridFrame>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 px-4 py-3 md:px-5">
+
+        {/* Mobile: stacked roll cards */}
+        <div className="space-y-3 px-3 py-3 md:hidden">
+          {rolls.map((row, index) => {
+            const gap = Math.abs(num(row.actualGsm) - num(row.gsm));
+            const warn = num(row.actualGsm) > 0 && gap > 5;
+            return (
+              <article key={row.key} className="rounded-xl border border-border bg-card p-3 shadow-sm">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Roll {index + 1}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{row.rollNo || "Assigned on save"}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-10 px-3 text-muted-foreground"
+                    disabled={rolls.length <= 1}
+                    onClick={() => setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)))}
+                  >
+                    Remove
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <MobileField label="Loom no">
+                    <Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} />
+                  </MobileField>
+                  <MobileField label="FG code">
+                    <LabeledPick value={row.fg} options={fgOptions} placeholder="FG code" onChange={(fg) => patchRoll(row.key, { fg })} />
+                  </MobileField>
+                  <MobileField label="Quality" className="col-span-2">
+                    <Input value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Mesh">
+                    <Input value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Req GSM">
+                    <Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} full />
+                  </MobileField>
+                  <MobileField label="Sector" className="col-span-2">
+                    <Input value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} />
+                  </MobileField>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
+                  <MobileField label="Metre">
+                    <Num value={row.metre} onChange={(metre) => patchRoll(row.key, { metre })} full />
+                  </MobileField>
+                  <MobileField label="Gross wt">
+                    <Num value={row.gross} onChange={(gross) => patchRoll(row.key, { gross })} full />
+                  </MobileField>
+                  <MobileField label="Tare wt">
+                    <Num value={row.tare} onChange={(tare) => patchRoll(row.key, { tare })} full />
+                  </MobileField>
+                  <MobileField label="Cover wt">
+                    <Num value={row.cover} onChange={(cover) => patchRoll(row.key, { cover })} full />
+                  </MobileField>
+                  <MobileField label="Net wt">
+                    <ReadNum value={row.net} full />
+                  </MobileField>
+                  <MobileField label="Actual GPM">
+                    <ReadNum value={row.gpm} full />
+                  </MobileField>
+                  <MobileField label="Actual GSM">
+                    <ReadNum value={row.actualGsm} warn={warn} full />
+                  </MobileField>
+                  <MobileField label="Logic GSM">
+                    <Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} full />
+                  </MobileField>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
+                  <MobileField label="Party name" className="col-span-2">
+                    <Input value={row.party} onChange={(e) => patchRoll(row.key, { party: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Marketing inv. no." className="col-span-2">
+                    <Input value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Warp bobbin" className="col-span-2">
+                    <Input value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Weft bobbin" className="col-span-2">
+                    <Input value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} />
+                  </MobileField>
+                  <MobileField label="Warp qty">
+                    <ReadNum value={row.warpQty} full />
+                  </MobileField>
+                  <MobileField label="Weft qty">
+                    <ReadNum value={row.weftQty} full />
+                  </MobileField>
+                  <MobileField label="Remarks" className="col-span-2">
+                    <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
+                  </MobileField>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+
+        {/* Desktop: dense table */}
+        <div className="hidden md:block">
+          <GridFrame>
+            <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
+              <thead>
+                <tr>
+                  <th className={groupTh()} colSpan={6}>Roll</th>
+                  <th className={groupTh()} colSpan={5}>Weight</th>
+                  <th className={groupTh()} colSpan={3}>Actual</th>
+                  <th className={groupTh()} colSpan={2}>Order</th>
+                  <th className={groupTh()} colSpan={6}>Bobbin on the roll</th>
+                  <th className={groupTh()} />
+                </tr>
+                <tr>
+                  {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Warp qty", "Weft qty", "Warp bobbin", "Weft bobbin", "FG code", "Logic GSM", ""].map((label) => (
+                    <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM", "Warp qty", "Weft qty", "Logic GSM"].includes(label) ? "right" : "left")}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rolls.map((row) => {
+                  const gap = Math.abs(num(row.actualGsm) - num(row.gsm));
+                  const warn = num(row.actualGsm) > 0 && gap > 5;
+                  return (
+                    <tr key={row.key} className="border-b border-border/60 last:border-b-0">
+                      <td className="min-w-[5rem] px-2 py-2"><Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} /></td>
+                      <td className="px-2 py-2"><Input className="h-8 min-w-[9rem] font-mono text-xs" value={row.rollNo} placeholder="On save" readOnly /></td>
+                      {/* ERP: Quality / Mesh / ReqGSM / Sector are editable text (filled from allocation, not locked) */}
+                      <td className="px-2 py-2"><Input className="h-8 min-w-[12rem]" value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} /></td>
+                      <td className="px-2 py-2"><Input className="h-8 w-24" value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} /></td>
+                      <td className="px-2 py-2"><Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} /></td>
+                      <td className="px-2 py-2"><Input className="h-8 min-w-[7rem]" value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} /></td>
+                      <td className="px-2 py-2"><Num value={row.metre} onChange={(metre) => patchRoll(row.key, { metre })} /></td>
+                      <td className="px-2 py-2"><Num value={row.gross} onChange={(gross) => patchRoll(row.key, { gross })} /></td>
+                      <td className="px-2 py-2"><Num value={row.tare} onChange={(tare) => patchRoll(row.key, { tare })} /></td>
+                      <td className="px-2 py-2"><Num value={row.cover} onChange={(cover) => patchRoll(row.key, { cover })} /></td>
+                      <td className="px-2 py-2"><ReadNum value={row.net} /></td>
+                      <td className="px-2 py-2"><ReadNum value={row.gpm} /></td>
+                      <td className="px-2 py-2"><ReadNum value={row.actualGsm} warn={warn} /></td>
+                      <td className="px-2 py-2"><Input className="h-8 min-w-[8rem]" value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} /></td>
+                      {/* ERP: Party / Marketing Inv are free-text cells filled from THAT loom allocation — not party pickers across all looms */}
+                      <td className="min-w-[10rem] px-2 py-2">
+                        <Input className="h-8 min-w-[10rem]" value={row.party} onChange={(e) => patchRoll(row.key, { party: e.target.value })} />
+                      </td>
+                      <td className="min-w-[8rem] px-2 py-2">
+                        <Input className="h-8 min-w-[8rem]" value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
+                      </td>
+                      <td className="px-2 py-2"><ReadNum value={row.warpQty} /></td>
+                      <td className="px-2 py-2"><ReadNum value={row.weftQty} /></td>
+                      {/* ERP: Warp/Weft bobbin editable (item codes); portal shows names filled from allocation */}
+                      <td className="min-w-[11rem] px-2 py-2"><Input className="h-8 min-w-[11rem]" value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} /></td>
+                      <td className="min-w-[11rem] px-2 py-2"><Input className="h-8 min-w-[11rem]" value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} /></td>
+                      <td className="min-w-[12rem] px-2 py-2">
+                        <LabeledPick
+                          value={row.fg}
+                          options={fgOptions}
+                          placeholder="FG code"
+                          onChange={(fg) => patchRoll(row.key, { fg })}
+                        />
+                      </td>
+                      <td className="px-2 py-2"><Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} /></td>
+                      <td className="px-2 py-2 text-right">
+                        <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" onClick={() => setRolls((rows) => rows.filter((item) => item.key !== row.key))}>Remove</Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </GridFrame>
+        </div>
+
+        <div className="hidden flex-wrap items-center justify-between gap-3 border-t border-border/70 px-4 py-3 md:flex md:px-5">
           <p className="text-xs text-muted-foreground">Calculate fills warp and weft from the loom allocation, then shows Loom Godown consumption.</p>
           <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => setRolls((rows) => [...rows, loomRoll(loom, masters)])}>Add roll</Button>
             <Button type="button" size="sm" onClick={() => runCalculate(true)}>Calculate</Button>
+          </div>
+        </div>
+
+        {/* Mobile sticky actions */}
+        <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+          <div className="mx-auto flex max-w-7xl gap-2">
+            <Button type="button" variant="outline" className="flex-1" onClick={() => setRolls((rows) => [...rows, loomRoll(loom, masters)])}>
+              Add roll
+            </Button>
+            <Button type="button" variant="secondary" className="flex-1" onClick={() => runCalculate(true)}>
+              Calculate
+            </Button>
+            <Button type="button" className="flex-1" onClick={() => void save()}>
+              {savedId ? "Update" : "Save"}
+            </Button>
           </div>
         </div>
         <Dialog open={summary !== null} onOpenChange={(open) => !open && setSummary(null)}>
@@ -622,30 +826,33 @@ export function LoomPanel({
             </div>
           </DialogContent>
         </Dialog>
-        <Totals
-          stats={[
-            ["Roll net", money(rollNet)],
-            ["Bobbins consumed", money(bobbinQty)],
-            ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
-          ]}
-          saved={savedId}
-          onSave={save}
-          onClear={clear}
-          onDelete={
-            savedId
-              ? async () => {
-                  try {
-                    if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
-                    setRecent((rows) => rows.filter((row) => row.id !== savedId));
-                    clear();
-                    toast.success("Deleted.");
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Delete failed");
+        <div className="pb-action md:pb-0">
+          <Totals
+            stats={[
+              ["Roll net", money(rollNet)],
+              ["Bobbins consumed", money(bobbinQty)],
+              ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
+            ]}
+            saved={savedId}
+            onSave={save}
+            onClear={clear}
+            hideActionsOnMobile
+            onDelete={
+              savedId
+                ? async () => {
+                    try {
+                      if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
+                      setRecent((rows) => rows.filter((row) => row.id !== savedId));
+                      clear();
+                      toast.success("Deleted.");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Delete failed");
+                    }
                   }
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+          />
+        </div>
       </section>
       <Recent
         date={date}
@@ -697,7 +904,7 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
 
   useEffect(() => {
     if (!company) return;
-    getNeedleRecent(company, date)
+    getNeedleRecent(company, date, userName)
       .then((list) => setRecent(list.map((row) => ({
         id: String(row.id),
         date,
@@ -707,7 +914,7 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
         snapshot: [{ ...needleRow(), key: String(row.id), loom: row.loom, rollNo: row.rollNo, net: String(row.net) }],
       }))))
       .catch(() => undefined);
-  }, [company, date]);
+  }, [company, date, userName]);
 
   function patch(key: string, next: Partial<NeedleRow>) {
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...next } : row)));
@@ -755,7 +962,7 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
         return created ? { ...row, key: String(created.transId), rollNo: created.rollNo || row.rollNo } : match ? { ...row, key: String(match.transId), rollNo: match.rollNo } : row;
       }));
       setSavedId(String(saved.rolls[0]?.transId ?? ""));
-      const listed = await getNeedleRecent(company, date);
+      const listed = await getNeedleRecent(company, date, userName);
       setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, net: row.net, snapshot: [{ ...needleRow(), key: String(row.id), loom: row.loom, rollNo: row.rollNo, net: String(row.net) }] })));
       toast.success("Needle loom rolls saved. Match this net in Needle Loom consumption before the rolls are closed.");
     } catch (err) {
@@ -887,7 +1094,7 @@ export function LaminationPanel({
 
   useEffect(() => {
     if (!company) return;
-    getLaminationRolls(company, date)
+    getLaminationRolls(company, date, userName)
       .then((list) => {
         if (list.length === 0) return;
         setRows(list.map((row) => {
@@ -896,10 +1103,10 @@ export function LaminationPanel({
         }));
       })
       .catch(() => undefined);
-    getLaminationRecent(company, date)
+    getLaminationRecent(company, date, userName)
       .then((list) => setRecent(list.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, source: row.source, laminated: row.laminated, snapshot: [] }))))
       .catch(() => undefined);
-  }, [company, date]);
+  }, [company, date, userName]);
 
   const visible = rows.filter((row) => category === "All" || row.category === category);
   const chosen = rows.filter((row) => row.checked);
@@ -972,7 +1179,7 @@ export function LaminationPanel({
         })),
       });
       setSavedId(String(saved.rolls[0]?.transId ?? ""));
-      const listed = await getLaminationRecent(company, date);
+      const listed = await getLaminationRecent(company, date, userName);
       setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, source: row.source, laminated: row.laminated, snapshot: [] })));
       toast.success("Lamination rolls saved. Opening Lamination consumption for this date and shift.");
       onContinue();
@@ -1102,6 +1309,7 @@ function Totals({
   onSave,
   onClear,
   onDelete,
+  hideActionsOnMobile,
 }: {
   stats: [string, string][];
   saved: string | null;
@@ -1109,6 +1317,7 @@ function Totals({
   onSave: () => void;
   onClear: () => void;
   onDelete?: () => void;
+  hideActionsOnMobile?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-4 border-t border-border/70 bg-muted/20 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5">
@@ -1116,11 +1325,11 @@ function Totals({
         {stats.map(([label, value]) => (
           <div key={label}>
             <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{label}</p>
-            <p className="text-xl font-semibold tracking-tight tabular-nums">{value}</p>
+            <p className="text-lg font-semibold tracking-tight tabular-nums md:text-xl">{value}</p>
           </div>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn("flex flex-wrap items-center gap-2", hideActionsOnMobile && "hidden md:flex")}>
         {saved && <span className="text-xs text-muted-foreground">{saved}</span>}
         {onDelete && (
           <button type="button" className="px-2 text-sm text-destructive hover:underline" onClick={onDelete}>
@@ -1130,6 +1339,18 @@ function Totals({
         <Button type="button" variant="outline" onClick={onClear}>Clear</Button>
         <Button type="button" onClick={onSave} disabled={saveDisabled}>{saved ? "Update" : "Save"}</Button>
       </div>
+      {hideActionsOnMobile ? (
+        <div className="flex flex-wrap items-center gap-3 md:hidden">
+          <Button type="button" variant="outline" size="sm" onClick={onClear}>
+            Clear
+          </Button>
+          {onDelete ? (
+            <button type="button" className="text-sm text-destructive hover:underline" onClick={onDelete}>
+              Delete entry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1166,43 +1387,84 @@ function Recent({
       {rows.length === 0 ? (
         <p className="border-t border-border/70 px-5 py-10 text-center text-sm text-muted-foreground">No entries for this day.</p>
       ) : (
-        <div className="max-h-80 overflow-auto border-t border-border/70">
-          <div className="min-w-[36rem]">
-            <div className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm" style={{ gridTemplateColumns: template }}>
-              {columns.map((column) => (
-                <div key={column} className={cn("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", RECENT_RIGHT.has(column) ? "text-right" : "text-left")}>
-                  {column}
-                </div>
-              ))}
-            </div>
+        <>
+          <div className="space-y-2 border-t border-border/70 p-3 md:hidden">
             {rows.map((row) => (
               <button
                 key={row.id}
                 type="button"
                 onClick={row.onOpen}
                 className={cn(
-                  "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
-                  row.active && "bg-primary/10",
+                  "w-full rounded-xl border border-border bg-card px-3 py-3 text-left transition active:bg-secondary/40",
+                  row.active && "border-primary/40 bg-primary/10",
                 )}
-                style={{ gridTemplateColumns: template }}
               >
-                {row.cells.map((cell, index) => {
-                  const column = columns[index] ?? "";
-                  const right = RECENT_RIGHT.has(column);
-                  return (
-                    <span key={`${row.id}-${index}`} className={cn("flex min-w-0 items-center px-3 py-3", right ? "justify-end font-medium tabular-nums" : "justify-start")}>
-                      {column === "Shift" ? (
-                        <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {cell}</span>
-                      ) : (
-                        <span className={cn("min-w-0", right ? "" : "truncate", column === "Date" && "font-medium")}>{cell}</span>
-                      )}
-                    </span>
-                  );
-                })}
+                <div className="flex flex-wrap items-center gap-2">
+                  {columns.map((column, index) => {
+                    const cell = row.cells[index] ?? "";
+                    if (column === "Shift") {
+                      return (
+                        <span key={column} className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                          Shift {cell}
+                        </span>
+                      );
+                    }
+                    if (RECENT_RIGHT.has(column)) {
+                      return (
+                        <span key={column} className="ml-auto text-sm font-medium tabular-nums">
+                          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{column}</span>
+                          {cell}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span key={column} className={cn("text-sm", column === "Date" && "font-medium")}>
+                        {cell}
+                      </span>
+                    );
+                  })}
+                </div>
               </button>
             ))}
           </div>
-        </div>
+          <div className="hidden max-h-80 overflow-auto border-t border-border/70 md:block">
+            <div className="min-w-[36rem]">
+              <div className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm" style={{ gridTemplateColumns: template }}>
+                {columns.map((column) => (
+                  <div key={column} className={cn("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", RECENT_RIGHT.has(column) ? "text-right" : "text-left")}>
+                    {column}
+                  </div>
+                ))}
+              </div>
+              {rows.map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={row.onOpen}
+                  className={cn(
+                    "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
+                    row.active && "bg-primary/10",
+                  )}
+                  style={{ gridTemplateColumns: template }}
+                >
+                  {row.cells.map((cell, index) => {
+                    const column = columns[index] ?? "";
+                    const right = RECENT_RIGHT.has(column);
+                    return (
+                      <span key={`${row.id}-${index}`} className={cn("flex min-w-0 items-center px-3 py-3", right ? "justify-end font-medium tabular-nums" : "justify-start")}>
+                        {column === "Shift" ? (
+                          <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {cell}</span>
+                        ) : (
+                          <span className={cn("min-w-0", right ? "" : "truncate", column === "Date" && "font-medium")}>{cell}</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
       )}
     </section>
   );
@@ -1234,6 +1496,15 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function MobileField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={cn("block space-y-1", className)}>
+      <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
+      {children}
+    </label>
+  );
+}
+
 function Pick({ value, onChange, options, placeholder }: { value: string; onChange: (value: string) => void; options: string[]; placeholder: string }) {
   return (
     <SearchableSelect
@@ -1245,21 +1516,66 @@ function Pick({ value, onChange, options, placeholder }: { value: string; onChan
   );
 }
 
-function Num({ value, onChange, warn }: { value: string; onChange: (value: string) => void; warn?: boolean }) {
+function LabeledPick({
+  value,
+  onChange,
+  options,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  placeholder: string;
+}) {
+  return (
+    <SearchableSelect
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      options={options.filter((option) => option.value)}
+    />
+  );
+}
+
+function Num({ value, onChange, warn, full }: { value: string; onChange: (value: string) => void; warn?: boolean; full?: boolean }) {
   return (
     <Input
       inputMode="decimal"
-      className={cn("h-8 w-[5.5rem] text-right tabular-nums", warn && "border-warning text-warning-foreground")}
+      className={cn(
+        "text-right tabular-nums",
+        full ? "h-10 w-full" : "h-8 w-[5.5rem]",
+        warn && "border-warning text-warning-foreground",
+      )}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
   );
 }
 
-function ReadNum({ value }: { value: string }) {
+function ReadNum({ value, warn, full }: { value: string; warn?: boolean; full?: boolean }) {
   return (
-    <div className="flex h-8 w-[5.5rem] items-center justify-end rounded-md border border-input bg-muted/50 px-3 text-sm font-medium tabular-nums">
-      {money(num(value))}
+    <div
+      className={cn(
+        "flex items-center justify-end rounded-md border border-input bg-muted/50 px-3 text-sm font-medium tabular-nums",
+        full ? "h-10 w-full" : "h-8 w-[5.5rem]",
+        warn && "border-warning text-warning-foreground",
+      )}
+    >
+      {value.trim() ? money(num(value)) : "—"}
+    </div>
+  );
+}
+
+function ReadText({ value, wide, narrow }: { value: string; wide?: boolean; narrow?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex h-8 items-center rounded-md border border-input bg-muted/50 px-3 text-sm",
+        wide ? "min-w-[10rem]" : narrow ? "w-24" : "min-w-[7rem]",
+      )}
+      title={value || undefined}
+    >
+      <span className="truncate">{value || "—"}</span>
     </div>
   );
 }

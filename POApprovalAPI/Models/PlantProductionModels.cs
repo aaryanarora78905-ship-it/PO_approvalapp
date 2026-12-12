@@ -110,3 +110,40 @@ public class ProductionDeleteRequest
     public DateTime EntryDate { get; set; }
     public int Id { get; set; }
 }
+
+public class CuttingLineRequest
+{
+    public string UseFor { get; set; } = "";
+    public string RollNo { get; set; } = "";
+    public string RollType { get; set; } = "Loom";
+    public string Size { get; set; } = "";
+    public string ReqGsm { get; set; } = "";
+    public string Color { get; set; } = "";
+    public decimal NetWt { get; set; }
+    public decimal OrderQty { get; set; }
+    public decimal CutSize { get; set; }
+    public string RollSize { get; set; } = "Full";
+    public decimal CutPcs { get; set; }
+    public string BalCutPcs { get; set; } = "";
+    public decimal WastageKg { get; set; }
+    public string Remarks { get; set; } = "";
+    public decimal Metre { get; set; }
+    public string FgItemCode { get; set; } = "";
+    public string FgCutItemCode { get; set; } = "";
+}
+
+public class CuttingSaveRequest
+{
+    public string Company { get; set; } = "";
+    public string UserName { get; set; } = "";
+    public DateTime EntryDate { get; set; }
+    public string Shift { get; set; } = "A";
+    public string BuyerName { get; set; } = "";
+    public string PoNo { get; set; } = "";
+    public string MarketingOrdNo { get; set; } = "";
+    public decimal HeaderOrderQty { get; set; }
+    public string Warehouse { get; set; } = "Cutting Godown";
+    public string RollType { get; set; } = "Loom";
+    public string UseFor { get; set; } = "SMALL BAG";
+    public List<CuttingLineRequest> Lines { get; set; } = new();
+}

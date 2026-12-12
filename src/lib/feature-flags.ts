@@ -88,6 +88,20 @@ export function isDailyReportDigestAdmin(username?: string | null): boolean {
   return DAILY_REPORT_DIGEST_ADMINS.some((u) => u.toLowerCase() === key);
 }
 
+/**
+ * Legacy allow-list for loom/cutting register "view all units".
+ * Prefer API `PlantAccess.canViewAllUnits` (LoginRights.isproductionadmin OR this list).
+ * Keep in sync with appsettings.json → LoomReport:ViewAllUsers.
+ */
+export const LOOM_REPORT_VIEW_ALL_USERS = ["prakash"] as const;
+
+/** @deprecated Prefer usePlantAccess().data?.canViewAllUnits (ERP isproductionadmin). */
+export function canViewAllLoomReports(username?: string | null): boolean {
+  if (!username) return false;
+  const key = username.trim().toLowerCase();
+  return LOOM_REPORT_VIEW_ALL_USERS.some((u) => u.toLowerCase() === key);
+}
+
 export function isHrReportsFullAccessUser(username?: string | null): boolean {
   if (!username) return false;
   const key = username.trim().toLowerCase();

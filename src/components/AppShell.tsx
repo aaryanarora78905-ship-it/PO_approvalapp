@@ -34,6 +34,7 @@ import {
   Truck,
   Upload,
   TrendingUp,
+  ScrollText,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
@@ -55,6 +56,7 @@ import {
   isExhibitionOnlyUser,
   isHrPortalOnlyUser,
 } from "@/lib/feature-flags";
+import { usePlantAccess } from "@/lib/plant-access-api";
 
 type AppPath =
   | "/dashboard"
@@ -80,6 +82,7 @@ type AppPath =
   | "/export-bill-overdue"
   | "/daily-production"
   | "/plant-consumption"
+  | "/plant-reports"
   | "/gate"
   | "/gate-register"
   | "/daily-reports"
@@ -107,6 +110,11 @@ export function AppShell() {
   const router = useRouter();
   const routerState = useRouterState();
   const path = routerState.location.pathname;
+  const plantAccess = usePlantAccess();
+  const canPlantEntry = plantAccess.data?.canAccessPlantEntry ?? false;
+  // View-all / production admin must see this even without CrLoomEntry save rights.
+  const canPlantReports =
+    (plantAccess.data?.canAccessPlantReports ?? false) || (plantAccess.data?.canViewAllUnits ?? false);
   const hrOnly = isHrPortalOnlyUser(user?.username);
   const exhibitionOnly = isExhibitionOnlyUser(user?.username);
   const quoteOnly = isBagQuoteOnlyUser(user?.username);
@@ -162,6 +170,13 @@ export function AppShell() {
     document.documentElement.classList.toggle("assistant-copilot", isCopilot);
     return () => document.documentElement.classList.remove("assistant-copilot");
   }, [isCopilot]);
+
+  const showMobileBottomNav = !isCopilot && !fullScreenReport && !restricted;
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("has-mobile-nav", showMobileBottomNav);
+    return () => document.documentElement.classList.remove("has-mobile-nav");
+  }, [showMobileBottomNav]);
 
   useEffect(() => {
     if (isCopilot) return;
@@ -374,12 +389,31 @@ export function AppShell() {
       label: "Daily Production",
       match: (p) => p.startsWith("/daily-production"),
     },
-    {
-      to: "/plant-consumption",
-      icon: Factory,
-      label: "Plant entry",
-      match: (p) => p.startsWith("/plant-consumption"),
-    },
+    ...(canPlantEntry
+      ? [
+          {
+            to: "/plant-consumption" as const,
+            icon: Factory,
+            label: "Plant entry",
+            shortLabel: "Entry",
+            match: (p: string) => p.startsWith("/plant-consumption"),
+          },
+        ]
+      : []),
+    ...(canPlantReports
+      ? [
+          {
+            to: "/plant-reports" as const,
+            icon: ScrollText,
+            label: "Plant Reports",
+            shortLabel: "Plant",
+            match: (p: string) =>
+              p.startsWith("/plant-reports") ||
+              p.startsWith("/loom-report") ||
+              p.startsWith("/cutting-report"),
+          },
+        ]
+      : []),
     ...(canOperateGate(user?.username)
       ? [
           {
@@ -474,6 +508,27 @@ export function AppShell() {
     return formatBadgeCount(inbox.counts[kind]);
   }
 
+  const flatNavItems = desktopGroups.flatMap((group) => group.items);
+  const currentNav = flatNavItems.find((item) => item.match(path));
+  const mobilePageTitle = currentNav?.shortLabel ?? currentNav?.label ?? (quoteOnly ? "Bag quotation" : "Portal");
+
+  const mobileBottomItems: NavItem[] = (() => {
+    if (restricted) return [];
+    const dash: NavItem = {
+      to: "/dashboard",
+      icon: LayoutDashboard,
+      label: "Dashboard",
+      shortLabel: "Home",
+      match: (p) => p.startsWith("/dashboard"),
+    };
+    const po = approvalNav.find((item) => item.to === "/pending");
+    const pay = approvalNav.find((item) => item.to === "/payments");
+    const plant =
+      reportNav.find((item) => item.to === "/plant-reports") ??
+      reportNav.find((item) => item.to === "/plant-consumption");
+    return [dash, po, pay, plant].filter(Boolean) as NavItem[];
+  })();
+
   function NavLink({
     item,
     collapsed,
@@ -489,7 +544,7 @@ export function AppShell() {
         title={collapsed ? item.label : undefined}
         onClick={() => setMenuOpen(false)}
         className={cn(
-          "flex items-center rounded-xl py-2.5 text-sm font-medium transition-all duration-300",
+          "flex min-h-11 items-center rounded-xl py-2.5 text-sm font-medium transition-all duration-300 md:min-h-0",
           collapsed ? "justify-center px-2" : "gap-3 px-3",
           active
             ? "nav-3d-active"
@@ -497,7 +552,7 @@ export function AppShell() {
         )}
       >
         <span className="relative shrink-0">
-          <item.icon className="h-4 w-4" />
+          <item.icon className="h-5 w-5 md:h-4 md:w-4" />
           {collapsed && badge && (
             <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-0.5 text-[9px] font-bold text-warning-foreground">
               {badge}
@@ -544,51 +599,45 @@ export function AppShell() {
       )}
     >
       <header className="app-glass sticky top-0 z-30 border-b pt-[env(safe-area-inset-top,0px)] md:hidden">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-3 py-3">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
-              className="relative rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-secondary hover:text-foreground"
               aria-label="Open menu"
             >
               <Menu className="h-5 w-5" />
               {inbox.counts.total > 0 && (
-                <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-0.5 text-[9px] font-bold text-warning-foreground">
+                <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-0.5 text-[9px] font-bold text-warning-foreground">
                   {formatBadgeCount(inbox.counts.total)}
                 </span>
               )}
             </button>
-            <Link to={hrHomePath(user?.username)} className="flex min-w-0 items-center gap-2.5">
-              <img
-                src={dark ? "/hcp_logo_dark.png" : "/hcp_logo.jpeg"}
-                alt="HCP Logo"
-                className={dark ? "h-10 w-10 rounded-xl shadow-lg" : "h-9 w-9 rounded-xl shadow-lg ring-1 ring-black/5"}
-              />
-              <div className="leading-tight">
-                <div className="text-sm font-semibold">HCP</div>
-                <div className="text-[11px] text-muted-foreground">{quoteOnly ? "Bag quotation" : "Approvals Portal"}</div>
-              </div>
-            </Link>
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">HCP</div>
+              <div className="truncate text-sm font-semibold tracking-tight">{mobilePageTitle}</div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {!restricted ? (
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new Event("po-open-search"))}
-                className="rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="flex h-11 w-11 items-center justify-center rounded-xl text-muted-foreground hover:bg-secondary hover:text-foreground"
                 aria-label="Search pending"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-5 w-5" />
               </button>
             ) : null}
             <button
+              type="button"
               onClick={toggleTheme}
-              className="rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-muted-foreground hover:bg-secondary hover:text-foreground"
               aria-label="Toggle theme"
             >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>
           </div>
         </div>
@@ -721,7 +770,7 @@ export function AppShell() {
 
         <main
             className={cn(
-              "w-full min-w-0 max-w-full overflow-x-hidden px-4 py-5 transition-[margin-left] duration-300 ease-in-out md:px-6 md:py-8 lg:px-8",
+              "app-main-mobile-pad w-full min-w-0 max-w-full overflow-x-hidden px-3 py-4 transition-[margin-left] duration-300 ease-in-out sm:px-4 md:px-6 md:py-8 lg:px-8",
               sidebarCollapsed ? "md:ml-[4.5rem]" : "md:ml-64",
               wideContent && "overflow-x-auto md:px-4 lg:px-5",
               fullScreenReport &&
@@ -746,7 +795,7 @@ export function AppShell() {
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
         <SheetContent
           side="left"
-          className="app-sidebar-3d flex w-[min(18.5rem,88vw)] flex-col gap-0 p-0 pt-[env(safe-area-inset-top,0px)] sm:max-w-none md:hidden"
+          className="app-sidebar-3d flex w-[min(20rem,92vw)] flex-col gap-0 p-0 pt-[env(safe-area-inset-top,0px)] sm:max-w-none md:hidden"
         >
           <SheetHeader className="border-b border-border px-4 py-4 pr-12 text-left">
             <SheetTitle className="flex items-center gap-3 text-base font-semibold">
@@ -791,20 +840,22 @@ export function AppShell() {
             </div>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={toggleTheme}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-sm text-muted-foreground shadow-sm"
+                className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-background px-3 text-sm text-muted-foreground shadow-sm"
                 aria-label="Toggle theme"
               >
                 {dark ? <Sun className="h-4 w-4 shrink-0" /> : <Moon className="h-4 w-4 shrink-0" />}
                 {dark ? "Light" : "Dark"}
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setMenuOpen(false);
                   logout();
                   navigate({ to: "/" });
                 }}
-                className="rounded-xl border border-border p-2 text-muted-foreground shadow-sm"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-border text-muted-foreground shadow-sm"
                 aria-label="Logout"
               >
                 <LogOut className="h-4 w-4" />
@@ -813,6 +864,51 @@ export function AppShell() {
           </div>
         </SheetContent>
       </Sheet>
+
+      {showMobileBottomNav && mobileBottomItems.length > 0 ? (
+        <nav
+          className="app-glass fixed inset-x-0 bottom-0 z-30 border-t md:hidden"
+          style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+          aria-label="Primary"
+        >
+          <div className="mx-auto flex h-[3.75rem] max-w-7xl items-stretch justify-around px-1">
+            {mobileBottomItems.map((item) => {
+              const active = item.match(path);
+              const badge = badgeFor(item.badge);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={cn(
+                    "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium transition-colors",
+                    active ? "text-primary" : "text-muted-foreground",
+                  )}
+                >
+                  <span className="relative">
+                    <item.icon className={cn("h-5 w-5", active && "stroke-[2.25px]")} />
+                    {badge ? (
+                      <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-0.5 text-[9px] font-bold text-warning-foreground">
+                        {badge}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="max-w-full truncate">{item.shortLabel ?? item.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium text-muted-foreground"
+              aria-label="More menu"
+            >
+              <Menu className="h-5 w-5" />
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
+      ) : null}
+
       {!restricted ? <GlobalCommandPalette /> : null}
     </div>
   );
