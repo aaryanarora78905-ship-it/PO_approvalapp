@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, Loader2 } from "lucide-react";
 import { LoomPanel } from "@/components/plant-entry/production-panels";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
@@ -61,6 +61,16 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   });
   const [registerTo, setRegisterTo] = useState(todayIso);
+  /** Register body stays closed on phones until the user opens it. */
+  const [registerOpen, setRegisterOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => setRegisterOpen(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   const register = useQuery({
     queryKey: ["loom-register", unit, viewAll, registerFrom, registerTo, user?.username],
@@ -82,12 +92,12 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
       : "Select unit";
 
   return (
-    <div className="space-y-4 md:space-y-5">
+    <div className="space-y-5 md:space-y-6">
       {!embedded ? (
-        <div>
+        <div className="space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Plant entry</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">Loom Entry</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
             Loom allocation from ERP loads when you pick a loom. Rolls save to{" "}
             <span className="font-medium text-foreground">MISLOOMProductionEntryNew</span> with bobbin consumption.
           </p>
@@ -95,115 +105,125 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
       ) : null}
 
       {viewAll ? (
-        <section className="rounded-xl border-2 border-primary/30 bg-card shadow-sm">
-          <div className="space-y-3 border-b border-border bg-primary/5 px-3 py-3 sm:px-4 md:flex md:flex-wrap md:items-end md:justify-between md:gap-3">
-            <div>
+        <section className="rounded-xl border border-primary/25 bg-card shadow-sm">
+          <button
+            type="button"
+            className="flex w-full items-start justify-between gap-3 bg-primary/5 px-3 py-3 text-left sm:px-4"
+            aria-expanded={registerOpen}
+            onClick={() => setRegisterOpen((value) => !value)}
+          >
+            <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">ERP register</p>
               <h2 className="text-sm font-semibold">Loom production register (all units)</h2>
               <p className="text-xs text-muted-foreground">
-                Live from ERP MISLOOMProductionEntryNew / RecordLogHistory — last 30 days by default
+                Live from ERP — last 30 days by default. Tap to {registerOpen ? "hide" : "show"}.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
-              <div className="space-y-1">
-                <Label htmlFor="reg-from" className="text-[11px]">
-                  From
-                </Label>
-                <Input id="reg-from" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="reg-to" className="text-[11px]">
-                  To
-                </Label>
-                <Input id="reg-to" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
-              </div>
-              <Button type="button" variant="outline" className="col-span-2 h-10 sm:h-9 sm:w-auto" onClick={() => void register.refetch()}>
-                Refresh
-              </Button>
-            </div>
-          </div>
-          <div>
-            {register.isLoading ? (
-              <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Loading entries…
-              </div>
-            ) : register.isError ? (
-              <div className="px-4 py-6 text-sm text-destructive">{(register.error as Error)?.message || "Failed to load register."}</div>
-            ) : (register.data?.length ?? 0) === 0 ? (
-              <div className="px-4 py-6 text-sm text-muted-foreground">No loom production in this date range. Widen From/To and Refresh.</div>
-            ) : (
-              <>
-                <div className="space-y-2 p-3 md:hidden">
-                  {(register.data ?? []).map((e) => (
-                    <article key={`${e.companyName}-${e.recordLogId}`} className="rounded-xl border border-border bg-background px-3 py-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {e.shift}</span>
-                        <span className="text-sm font-medium">{e.entryDate}</span>
-                        <span className="ml-auto font-mono text-xs text-muted-foreground">#{e.recordLogId}</span>
-                      </div>
-                      <p className="mt-1 truncate text-sm" title={e.companyName}>{e.companyName}</p>
-                      <p className="text-xs text-muted-foreground">{e.userName || "—"}</p>
-                      <div className="mt-2 grid grid-cols-4 gap-2 text-center">
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Looms</div>
-                          <div className="text-sm font-semibold tabular-nums">{e.looms}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Rolls</div>
-                          <div className="text-sm font-semibold tabular-nums">{e.rolls}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Mtr</div>
-                          <div className="text-sm font-semibold tabular-nums">{fmt(e.metres)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Net</div>
-                          <div className="text-sm font-semibold tabular-nums">{fmt(e.netWt)}</div>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
+            <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition", registerOpen && "rotate-180")} />
+          </button>
+          {registerOpen ? (
+            <>
+              <div className="grid grid-cols-2 gap-2 border-t border-border px-3 py-3 sm:flex sm:flex-wrap sm:items-end sm:gap-3 sm:px-4">
+                <div className="space-y-1">
+                  <Label htmlFor="reg-from" className="text-[11px]">
+                    From
+                  </Label>
+                  <Input id="reg-from" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
                 </div>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="min-w-[980px] w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-secondary/40 text-left">
-                        {["Record", "Date", "Shift", "Unit", "User", "Looms", "Rolls", "Metres", "Net kg"].map((h) => (
-                          <th key={h} className="whitespace-nowrap px-2 py-2 font-semibold">
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className="space-y-1">
+                  <Label htmlFor="reg-to" className="text-[11px]">
+                    To
+                  </Label>
+                  <Input id="reg-to" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
+                </div>
+                <Button type="button" variant="outline" className="col-span-2 h-10 sm:h-9 sm:w-auto" onClick={() => void register.refetch()}>
+                  Refresh
+                </Button>
+              </div>
+              <div className="border-t border-border">
+                {register.isLoading ? (
+                  <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Loading entries…
+                  </div>
+                ) : register.isError ? (
+                  <div className="px-4 py-6 text-sm text-destructive">{(register.error as Error)?.message || "Failed to load register."}</div>
+                ) : (register.data?.length ?? 0) === 0 ? (
+                  <div className="px-4 py-6 text-sm text-muted-foreground">No loom production in this date range. Widen From/To and Refresh.</div>
+                ) : (
+                  <>
+                    <div className="plant-portrait-cards space-y-2 p-3">
                       {(register.data ?? []).map((e) => (
-                        <tr key={`${e.companyName}-${e.recordLogId}`} className="border-t border-border">
-                          <td className="px-2 py-1.5 tabular-nums">{e.recordLogId}</td>
-                          <td className="px-2 py-1.5 whitespace-nowrap">{e.entryDate}</td>
-                          <td className="px-2 py-1.5">{e.shift}</td>
-                          <td className="px-2 py-1.5 max-w-[16rem] truncate" title={e.companyName}>
-                            {e.companyName}
-                          </td>
-                          <td className="px-2 py-1.5">{e.userName || "—"}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{e.looms}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{e.rolls}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{fmt(e.metres)}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{fmt(e.netWt)}</td>
-                        </tr>
+                        <article key={`${e.companyName}-${e.recordLogId}`} className="rounded-xl border border-border bg-background px-3 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium">{e.entryDate}</span>
+                            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {e.shift}</span>
+                            <span className="ml-auto font-mono text-xs text-muted-foreground">#{e.recordLogId}</span>
+                          </div>
+                          <p className="mt-1.5 truncate text-sm" title={e.companyName}>{e.companyName}</p>
+                          <p className="text-xs text-muted-foreground">{e.userName || "—"}</p>
+                          <div className="mt-2.5 grid grid-cols-4 gap-2 border-t border-border/50 pt-2.5 text-center">
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Looms</div>
+                              <div className="text-sm font-semibold tabular-nums">{e.looms}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Rolls</div>
+                              <div className="text-sm font-semibold tabular-nums">{e.rolls}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Mtr</div>
+                              <div className="text-sm font-semibold tabular-nums">{fmt(e.metres)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Net</div>
+                              <div className="text-sm font-semibold tabular-nums">{fmt(e.netWt)}</div>
+                            </div>
+                          </div>
+                        </article>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
+                    </div>
+                    <div className="plant-wide-layout overflow-x-auto">
+                      <table className="min-w-[980px] w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-secondary/40 text-left">
+                            {["Record", "Date", "Shift", "Unit", "User", "Looms", "Rolls", "Metres", "Net kg"].map((h) => (
+                              <th key={h} className="whitespace-nowrap px-2 py-2 font-semibold">
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(register.data ?? []).map((e) => (
+                            <tr key={`${e.companyName}-${e.recordLogId}`} className="border-t border-border">
+                              <td className="px-2 py-1.5 tabular-nums">{e.recordLogId}</td>
+                              <td className="px-2 py-1.5 whitespace-nowrap">{e.entryDate}</td>
+                              <td className="px-2 py-1.5">{e.shift}</td>
+                              <td className="px-2 py-1.5 max-w-[16rem] truncate" title={e.companyName}>
+                                {e.companyName}
+                              </td>
+                              <td className="px-2 py-1.5">{e.userName || "—"}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{e.looms}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{e.rolls}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{fmt(e.metres)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{fmt(e.netWt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          ) : null}
         </section>
       ) : null}
 
       {showEntryForms ? (
         <>
-          <section className="rounded-xl border border-border bg-card p-3 shadow-sm sm:p-4">
-            <div className="grid gap-3 md:grid-cols-3">
+          <section className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+            <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-1.5 md:col-span-1">
                 <Label>Unit / Plant</Label>
                 <SearchableSelect

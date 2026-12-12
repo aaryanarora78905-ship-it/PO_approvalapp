@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
@@ -352,9 +353,20 @@ export function LoomPanel({
   const [stock, setStock] = useState<{ item: string; stock: number; itemCode?: string }[]>(BOBBIN_STOCK);
   const [loom, setLoom] = useState("12");
   const [rolls, setRolls] = useState<LoomRoll[]>([loomRoll()]);
+  /** Mobile roll cards stay collapsed until the user opens them deliberately. */
+  const [expandedRollKeys, setExpandedRollKeys] = useState<Set<string>>(() => new Set());
   const [summary, setSummary] = useState<BobbinSummary[] | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [recent, setRecent] = useState<LoomSaved[]>(company ? [] : seedLoomRecent(date, shift));
+
+  function toggleRollExpanded(key: string) {
+    setExpandedRollKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!company) return;
@@ -547,6 +559,7 @@ export function LoomPanel({
     setSavedId(entry.id);
     setLoom(entry.loom);
     setSummary(null);
+    setExpandedRollKeys(new Set());
     if (entry.snapshot.length > 0) {
       setRolls(entry.snapshot);
       return;
@@ -584,7 +597,9 @@ export function LoomPanel({
 
   function clear() {
     setSavedId(null);
-    setRolls([loomRoll(loom, masters)]);
+    const blank = loomRoll(loom, masters);
+    setRolls([blank]);
+    setExpandedRollKeys(new Set());
     setSummary(null);
   }
 
@@ -613,105 +628,139 @@ export function LoomPanel({
           <Meta label="Fabric / FG" value={active.fgName || active.fg} />
         </dl>
 
-        {/* Mobile: stacked roll cards */}
-        <div className="space-y-3 px-3 py-3 md:hidden">
+        {/* Portrait phone: collapsed roll cards (user expands deliberately) */}
+        <div className="plant-portrait-cards space-y-3 px-3 py-3">
           {rolls.map((row, index) => {
             const gap = Math.abs(num(row.actualGsm) - num(row.gsm));
             const warn = num(row.actualGsm) > 0 && gap > 5;
+            const expanded = expandedRollKeys.has(row.key);
             return (
-              <article key={row.key} className="rounded-xl border border-border bg-card p-3 shadow-sm">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Roll {index + 1}</p>
-                    <p className="font-mono text-xs text-muted-foreground">{row.rollNo || "Assigned on save"}</p>
-                  </div>
+              <article key={row.key} className="rounded-xl border border-border bg-card shadow-sm">
+                <div className="flex items-center gap-2 px-3 py-3">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    aria-expanded={expanded}
+                    onClick={() => toggleRollExpanded(row.key)}
+                  >
+                    <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition", expanded && "rotate-180")} />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Roll {index + 1}</p>
+                      <p className="truncate font-mono text-xs text-muted-foreground">{row.rollNo || "Assigned on save"}</p>
+                    </div>
+                    <div className="ml-auto grid shrink-0 grid-cols-3 gap-3 text-right">
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Loom</p>
+                        <p className="text-sm font-medium tabular-nums">{row.loom || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Net</p>
+                        <p className="text-sm font-medium tabular-nums">{row.net || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Mtr</p>
+                        <p className="text-sm font-medium tabular-nums">{row.metre || "—"}</p>
+                      </div>
+                    </div>
+                  </button>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-10 px-3 text-muted-foreground"
+                    className="h-10 shrink-0 px-2 text-muted-foreground"
                     disabled={rolls.length <= 1}
-                    onClick={() => setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)))}
+                    onClick={() => {
+                      setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)));
+                      setExpandedRollKeys((prev) => {
+                        const next = new Set(prev);
+                        next.delete(row.key);
+                        return next;
+                      });
+                    }}
                   >
                     Remove
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <MobileField label="Loom no">
-                    <Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} />
-                  </MobileField>
-                  <MobileField label="FG code">
-                    <LabeledPick value={row.fg} options={fgOptions} placeholder="FG code" onChange={(fg) => patchRoll(row.key, { fg })} />
-                  </MobileField>
-                  <MobileField label="Quality" className="col-span-2">
-                    <Input value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Mesh">
-                    <Input value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Req GSM">
-                    <Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} full />
-                  </MobileField>
-                  <MobileField label="Sector" className="col-span-2">
-                    <Input value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} />
-                  </MobileField>
-                </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
-                  <MobileField label="Metre">
-                    <Num value={row.metre} onChange={(metre) => patchRoll(row.key, { metre })} full />
-                  </MobileField>
-                  <MobileField label="Gross wt">
-                    <Num value={row.gross} onChange={(gross) => patchRoll(row.key, { gross })} full />
-                  </MobileField>
-                  <MobileField label="Tare wt">
-                    <Num value={row.tare} onChange={(tare) => patchRoll(row.key, { tare })} full />
-                  </MobileField>
-                  <MobileField label="Cover wt">
-                    <Num value={row.cover} onChange={(cover) => patchRoll(row.key, { cover })} full />
-                  </MobileField>
-                  <MobileField label="Net wt">
-                    <ReadNum value={row.net} full />
-                  </MobileField>
-                  <MobileField label="Actual GPM">
-                    <ReadNum value={row.gpm} full />
-                  </MobileField>
-                  <MobileField label="Actual GSM">
-                    <ReadNum value={row.actualGsm} warn={warn} full />
-                  </MobileField>
-                  <MobileField label="Logic GSM">
-                    <Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} full />
-                  </MobileField>
-                </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
-                  <MobileField label="Party name" className="col-span-2">
-                    <Input value={row.party} onChange={(e) => patchRoll(row.key, { party: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Marketing inv. no." className="col-span-2">
-                    <Input value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Warp bobbin" className="col-span-2">
-                    <Input value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Weft bobbin" className="col-span-2">
-                    <Input value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} />
-                  </MobileField>
-                  <MobileField label="Warp qty">
-                    <ReadNum value={row.warpQty} full />
-                  </MobileField>
-                  <MobileField label="Weft qty">
-                    <ReadNum value={row.weftQty} full />
-                  </MobileField>
-                  <MobileField label="Remarks" className="col-span-2">
-                    <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
-                  </MobileField>
-                </div>
+                {expanded ? (
+                  <div className="space-y-3 border-t border-border/60 px-3 pb-3 pt-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <MobileField label="Loom no">
+                        <Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} />
+                      </MobileField>
+                      <MobileField label="FG code">
+                        <LabeledPick value={row.fg} options={fgOptions} placeholder="FG code" onChange={(fg) => patchRoll(row.key, { fg })} />
+                      </MobileField>
+                      <MobileField label="Quality" className="col-span-2">
+                        <Input value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Mesh">
+                        <Input value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Req GSM">
+                        <Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} full />
+                      </MobileField>
+                      <MobileField label="Sector" className="col-span-2">
+                        <Input value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} />
+                      </MobileField>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
+                      <MobileField label="Metre">
+                        <Num value={row.metre} onChange={(metre) => patchRoll(row.key, { metre })} full />
+                      </MobileField>
+                      <MobileField label="Gross wt">
+                        <Num value={row.gross} onChange={(gross) => patchRoll(row.key, { gross })} full />
+                      </MobileField>
+                      <MobileField label="Tare wt">
+                        <Num value={row.tare} onChange={(tare) => patchRoll(row.key, { tare })} full />
+                      </MobileField>
+                      <MobileField label="Cover wt">
+                        <Num value={row.cover} onChange={(cover) => patchRoll(row.key, { cover })} full />
+                      </MobileField>
+                      <MobileField label="Net wt">
+                        <ReadNum value={row.net} full />
+                      </MobileField>
+                      <MobileField label="Actual GPM">
+                        <ReadNum value={row.gpm} full />
+                      </MobileField>
+                      <MobileField label="Actual GSM">
+                        <ReadNum value={row.actualGsm} warn={warn} full />
+                      </MobileField>
+                      <MobileField label="Logic GSM">
+                        <Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} full />
+                      </MobileField>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 border-t border-border/60 pt-3">
+                      <MobileField label="Party name" className="col-span-2">
+                        <Input value={row.party} onChange={(e) => patchRoll(row.key, { party: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Marketing inv. no." className="col-span-2">
+                        <Input value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Warp bobbin" className="col-span-2">
+                        <Input value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Weft bobbin" className="col-span-2">
+                        <Input value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="Warp qty">
+                        <ReadNum value={row.warpQty} full />
+                      </MobileField>
+                      <MobileField label="Weft qty">
+                        <ReadNum value={row.weftQty} full />
+                      </MobileField>
+                      <MobileField label="Remarks" className="col-span-2">
+                        <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
+                      </MobileField>
+                    </div>
+                  </div>
+                ) : null}
               </article>
             );
           })}
         </div>
 
-        {/* Desktop: dense table */}
-        <div className="hidden md:block">
+        {/* Desktop / landscape: dense table */}
+        <div className="plant-wide-layout">
           <GridFrame>
             <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
               <thead>
@@ -782,18 +831,38 @@ export function LoomPanel({
           </GridFrame>
         </div>
 
-        <div className="hidden flex-wrap items-center justify-between gap-3 border-t border-border/70 px-4 py-3 md:flex md:px-5">
+        <div className="hidden flex-wrap items-center justify-between gap-3 border-t border-border/70 px-4 py-3 md:flex md:px-5 landscape:flex">
           <p className="text-xs text-muted-foreground">Calculate fills warp and weft from the loom allocation, then shows Loom Godown consumption.</p>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setRolls((rows) => [...rows, loomRoll(loom, masters)])}>Add roll</Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const next = loomRoll(loom, masters);
+                setRolls((rows) => [...rows, next]);
+                setExpandedRollKeys((prev) => new Set(prev).add(next.key));
+              }}
+            >
+              Add roll
+            </Button>
             <Button type="button" size="sm" onClick={() => runCalculate(true)}>Calculate</Button>
           </div>
         </div>
 
-        {/* Mobile sticky actions */}
-        <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        {/* Portrait-phone sticky actions */}
+        <div className="app-sticky-actions plant-portrait-only fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur">
           <div className="mx-auto flex max-w-7xl gap-2">
-            <Button type="button" variant="outline" className="flex-1" onClick={() => setRolls((rows) => [...rows, loomRoll(loom, masters)])}>
+            <Button
+              type="button"
+              variant="outline"
+              className="flex-1"
+              onClick={() => {
+                const next = loomRoll(loom, masters);
+                setRolls((rows) => [...rows, next]);
+                setExpandedRollKeys((prev) => new Set(prev).add(next.key));
+              }}
+            >
               Add roll
             </Button>
             <Button type="button" variant="secondary" className="flex-1" onClick={() => runCalculate(true)}>
@@ -826,7 +895,7 @@ export function LoomPanel({
             </div>
           </DialogContent>
         </Dialog>
-        <div className="pb-action md:pb-0">
+        <div className="pb-action md:pb-0 landscape:pb-0">
           <Totals
             stats={[
               ["Roll net", money(rollNet)],
@@ -1329,7 +1398,7 @@ function Totals({
           </div>
         ))}
       </div>
-      <div className={cn("flex flex-wrap items-center gap-2", hideActionsOnMobile && "hidden md:flex")}>
+      <div className={cn("flex flex-wrap items-center gap-2", hideActionsOnMobile && "hidden md:flex landscape:flex")}>
         {saved && <span className="text-xs text-muted-foreground">{saved}</span>}
         {onDelete && (
           <button type="button" className="px-2 text-sm text-destructive hover:underline" onClick={onDelete}>
@@ -1340,7 +1409,7 @@ function Totals({
         <Button type="button" onClick={onSave} disabled={saveDisabled}>{saved ? "Update" : "Save"}</Button>
       </div>
       {hideActionsOnMobile ? (
-        <div className="flex flex-wrap items-center gap-3 md:hidden">
+        <div className="plant-portrait-only flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" size="sm" onClick={onClear}>
             Clear
           </Button>
@@ -1357,10 +1426,18 @@ function Totals({
 
 const RECENT_RIGHT = new Set(["Rolls", "Net", "Bobbins", "Source", "Laminated"]);
 
+function recentColWidth(column: string) {
+  if (column === "Date") return "7.5rem";
+  if (column === "Shift") return "4.75rem";
+  if (column === "Loom") return "4.5rem";
+  if (column === "Rolls") return "4.25rem";
+  if (column === "Net" || column === "Bobbins") return "5.5rem";
+  if (RECENT_RIGHT.has(column)) return "5.5rem";
+  return "minmax(5.5rem,1fr)";
+}
+
 function recentTemplate(columns: string[]) {
-  return columns
-    .map((column) => (RECENT_RIGHT.has(column) ? "7.25rem" : column === "Shift" ? "5.25rem" : "minmax(7rem,1fr)"))
-    .join(" ");
+  return columns.map(recentColWidth).join(" ");
 }
 
 function Recent({
@@ -1373,99 +1450,144 @@ function Recent({
   rows: { id: string; active: boolean; cells: string[]; onOpen: () => void }[];
 }) {
   const template = recentTemplate(columns);
+  /** Collapsed on mobile until the user opens it; open on desktop/tablet width. */
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => setOpen(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  const metricCols = columns.filter((c) => RECENT_RIGHT.has(c));
+  const identityCols = columns.filter((c) => !RECENT_RIGHT.has(c));
+
   return (
-    <section className="shadow-soft overflow-hidden rounded-2xl">
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 md:px-5">
-        <div>
+    <section className="shadow-soft overflow-hidden rounded-2xl border border-border/60">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left md:px-5"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <div className="min-w-0">
           <h2 className="text-sm font-semibold tracking-tight">Recent entries</h2>
-          <p className="text-xs text-muted-foreground">On this screen for {date}. Database history connects later.</p>
+          <p className="text-xs text-muted-foreground">ERP history for {date} on this screen.</p>
         </div>
-        <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground">
-          {rows.length === 1 ? "1 entry" : `${rows.length} entries`}
-        </span>
-      </div>
-      {rows.length === 0 ? (
-        <p className="border-t border-border/70 px-5 py-10 text-center text-sm text-muted-foreground">No entries for this day.</p>
-      ) : (
-        <>
-          <div className="space-y-2 border-t border-border/70 p-3 md:hidden">
-            {rows.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                onClick={row.onOpen}
-                className={cn(
-                  "w-full rounded-xl border border-border bg-card px-3 py-3 text-left transition active:bg-secondary/40",
-                  row.active && "border-primary/40 bg-primary/10",
-                )}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {columns.map((column, index) => {
-                    const cell = row.cells[index] ?? "";
-                    if (column === "Shift") {
-                      return (
-                        <span key={column} className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
-                          Shift {cell}
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground">
+            {rows.length === 1 ? "1 entry" : `${rows.length} entries`}
+          </span>
+          <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition", open && "rotate-180")} />
+        </div>
+      </button>
+      {open ? (
+        rows.length === 0 ? (
+          <p className="border-t border-border/70 px-5 py-10 text-center text-sm text-muted-foreground">No entries for this day.</p>
+        ) : (
+          <>
+            <div className="plant-portrait-cards space-y-2 border-t border-border/70 p-3">
+              {rows.map((row) => {
+                const cellOf = (column: string) => row.cells[columns.indexOf(column)] ?? "";
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={row.onOpen}
+                    className={cn(
+                      "w-full rounded-xl border border-border bg-card px-3 py-3 text-left transition active:bg-secondary/40",
+                      row.active && "border-primary/40 bg-primary/10",
+                    )}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium">{cellOf("Date") || identityCols.map((c) => cellOf(c)).find(Boolean) || "—"}</span>
+                      {columns.includes("Shift") ? (
+                        <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                          Shift {cellOf("Shift")}
                         </span>
-                      );
-                    }
-                    if (RECENT_RIGHT.has(column)) {
-                      return (
-                        <span key={column} className="ml-auto text-sm font-medium tabular-nums">
-                          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{column}</span>
-                          {cell}
+                      ) : null}
+                      {columns.includes("Loom") ? (
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          Loom <span className="font-medium text-foreground tabular-nums">{cellOf("Loom")}</span>
                         </span>
-                      );
-                    }
-                    return (
-                      <span key={column} className={cn("text-sm", column === "Date" && "font-medium")}>
-                        {cell}
-                      </span>
-                    );
-                  })}
-                </div>
-              </button>
-            ))}
-          </div>
-          <div className="hidden max-h-80 overflow-auto border-t border-border/70 md:block">
-            <div className="min-w-[36rem]">
-              <div className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm" style={{ gridTemplateColumns: template }}>
-                {columns.map((column) => (
-                  <div key={column} className={cn("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", RECENT_RIGHT.has(column) ? "text-right" : "text-left")}>
-                    {column}
-                  </div>
-                ))}
-              </div>
-              {rows.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={row.onOpen}
-                  className={cn(
-                    "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
-                    row.active && "bg-primary/10",
-                  )}
+                      ) : null}
+                    </div>
+                    {metricCols.length > 0 ? (
+                      <div
+                        className="mt-2.5 grid gap-2 border-t border-border/50 pt-2.5"
+                        style={{ gridTemplateColumns: `repeat(${metricCols.length}, minmax(0, 1fr))` }}
+                      >
+                        {metricCols.map((column) => (
+                          <div key={column} className="min-w-0 text-center">
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{column}</p>
+                            <p className="text-sm font-semibold tabular-nums">{cellOf(column)}</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="plant-wide-layout max-h-80 overflow-auto border-t border-border/70">
+              <div className="min-w-[34rem]">
+                <div
+                  className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm"
                   style={{ gridTemplateColumns: template }}
                 >
-                  {row.cells.map((cell, index) => {
-                    const column = columns[index] ?? "";
-                    const right = RECENT_RIGHT.has(column);
-                    return (
-                      <span key={`${row.id}-${index}`} className={cn("flex min-w-0 items-center px-3 py-3", right ? "justify-end font-medium tabular-nums" : "justify-start")}>
-                        {column === "Shift" ? (
-                          <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {cell}</span>
-                        ) : (
-                          <span className={cn("min-w-0", right ? "" : "truncate", column === "Date" && "font-medium")}>{cell}</span>
-                        )}
-                      </span>
-                    );
-                  })}
-                </button>
-              ))}
+                  {columns.map((column) => (
+                    <div
+                      key={column}
+                      className={cn(
+                        "px-2 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground",
+                        RECENT_RIGHT.has(column) ? "text-right" : "text-left",
+                        column === "Shift" && "text-center",
+                      )}
+                    >
+                      {column}
+                    </div>
+                  ))}
+                </div>
+                {rows.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={row.onOpen}
+                    className={cn(
+                      "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
+                      row.active && "bg-primary/10",
+                    )}
+                    style={{ gridTemplateColumns: template }}
+                  >
+                    {row.cells.map((cell, index) => {
+                      const column = columns[index] ?? "";
+                      const right = RECENT_RIGHT.has(column);
+                      return (
+                        <span
+                          key={`${row.id}-${index}`}
+                          className={cn(
+                            "flex min-w-0 items-center px-2 py-3",
+                            right ? "justify-end font-medium tabular-nums" : "justify-start",
+                            column === "Shift" && "justify-center",
+                          )}
+                        >
+                          {column === "Shift" ? (
+                            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">{cell}</span>
+                          ) : (
+                            <span className={cn("min-w-0", right ? "" : "truncate", column === "Date" && "font-medium")}>{cell}</span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )
+      ) : null}
     </section>
   );
 }

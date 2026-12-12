@@ -387,6 +387,33 @@
     }
   }
 
+  /* Plant forms: stacked cards in portrait phone; table/grid when wide or landscape */
+  .plant-portrait-cards {
+    display: block;
+  }
+
+  .plant-wide-layout {
+    display: none;
+  }
+
+  @media (min-width: 768px), (orientation: landscape) {
+    .plant-portrait-cards {
+      display: none;
+    }
+
+    .plant-wide-layout {
+      display: block;
+    }
+
+    .plant-portrait-only {
+      display: none !important;
+    }
+
+    .pb-action {
+      padding-bottom: 0;
+    }
+  }
+
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
