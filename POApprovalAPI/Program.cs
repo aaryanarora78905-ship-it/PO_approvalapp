@@ -115,6 +115,7 @@ builder.Services.AddScoped<PendingPaymentService>();
 builder.Services.AddScoped<DomesticInvoiceService>();
 builder.Services.AddScoped<PlantConsumptionService>();
 builder.Services.AddScoped<PlantProductionService>();
+builder.Services.AddScoped<PlantAccessService>();
 builder.Services.AddScoped<Gst2BSnapshotService>();
 builder.Services.AddScoped<GstRecoDecisionService>();
 builder.Services.AddScoped<GstBillRecoService>();

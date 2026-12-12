@@ -47,4 +47,5 @@ public class PlantConsumptionDeleteRequest
     public string FromWarehouse { get; set; } = "";
     public string ToWarehouse { get; set; } = "";
     public int GroupSrNo { get; set; }
+    public string UserName { get; set; } = "";
 }

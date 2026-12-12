@@ -1120,7 +1120,7 @@ function PendingList() {
 
       {/* Mobile bulk approve bar */}
       {selectMode && selected.size > 0 && (
-        <div className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1 text-sm font-medium">
               {selected.size} selected

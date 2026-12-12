@@ -18,7 +18,8 @@ public class PlantProductionService
             SELECT LA.LoomNo, LA.Material, LA.Type, LA.Size, LA.WarpDNR, LA.WeftDNR, LA.WarpMesh, LA.WeftMesh,
                    LA.RFWidth, LA.RFNo, LA.ReqGSM, LA.Sector, LA.PartyName, LA.PONO, LA.Shrinkage,
                    LA.WarpBobin, LA.WeftBobin, LA.FGItemCode,
-                   WI.ItemName, WE.ItemName, FG.ItemName
+                   WI.ItemName, WE.ItemName, FG.ItemName,
+                   ISNULL(LA.Color, ''), ISNULL(LA.AllocationType, '')
             FROM Prod_LoomAlocationMaster LA
             INNER JOIN prod_LoomformulaMaster LF ON LA.formulaID = LF.formulaID
             LEFT JOIN item WI ON WI.ItemCode = LA.WarpBobin AND WI.CompanyName = @c
@@ -35,14 +36,22 @@ public class PlantProductionService
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
+                var material = Str(reader, 1);
+                var type = Str(reader, 2);
+                var size = Dec(reader, 3);
                 var warpMesh = Dec(reader, 6);
                 var weftMesh = Dec(reader, 7);
+                var color = Str(reader, 21);
+                var allocationType = Str(reader, 22);
+                // Match FrmMISLOOMProductionEntryNew loom-select fill: Material + Size + Type + Color + AllocationType
+                var quality = $"{material} {size:0.##} {type.ToUpperInvariant()} {color}".Trim();
+                if (allocationType.Length > 0) quality = $"{quality} {allocationType}".Trim();
                 allocations.Add(new
                 {
                     loom = Convert.ToString(reader.GetValue(0)) ?? "",
-                    quality = Str(reader, 1),
-                    tube = Str(reader, 2).Equals("TUBE", StringComparison.OrdinalIgnoreCase) || Str(reader, 2).Equals("GZT", StringComparison.OrdinalIgnoreCase),
-                    size = Dec(reader, 3),
+                    quality,
+                    tube = type.Equals("TUBE", StringComparison.OrdinalIgnoreCase) || type.Equals("GZT", StringComparison.OrdinalIgnoreCase),
+                    size,
                     warpDnr = Dec(reader, 4),
                     weftDnr = Dec(reader, 5),
                     warpMesh,
@@ -50,7 +59,8 @@ public class PlantProductionService
                     rfWidth = Dec(reader, 8),
                     rfNo = Dec(reader, 9),
                     gsm = Dec(reader, 10).ToString("0.##"),
-                    mesh = $"{warpMesh:0.##} x {weftMesh:0.##}",
+                    // ERP Mesh cell is WarpMesh only (not "warp x weft")
+                    mesh = warpMesh.ToString("0.##"),
                     sector = Str(reader, 11),
                     party = Str(reader, 12),
                     order = Str(reader, 13),
@@ -65,8 +75,30 @@ public class PlantProductionService
             }
         }
 
+        // Same FG list as ERP colFGCode on FrmMISLOOMProductionEntryNew
+        var fgItems = new List<object>();
+        await using (var cmd = new SqlCommand("""
+            SELECT DISTINCT ItemCode, ItemName
+            FROM item
+            WHERE GroupName LIKE '%Fabric%'
+              AND MISCATEGORY = 'SF'
+              AND ItemName NOT LIKE '%cutpc%'
+              AND ItemName LIKE '%ul%'
+              AND Todate IS NULL
+              AND CompanyName = @c
+            ORDER BY ItemName
+            """, conn))
+        {
+            cmd.Parameters.AddWithValue("@c", company);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                fgItems.Add(new { code = Str(reader, 0), name = Str(reader, 1) });
+            }
+        }
+
         var bobbins = await Stock(conn, company, "Loom Godown", ct);
-        return new { allocations, bobbins };
+        return new { allocations, bobbins, fgItems };
     }
 
     public async Task<object> GetLaminationRollsAsync(string company, DateTime onDate, CancellationToken ct)
@@ -112,6 +144,45 @@ public class PlantProductionService
                 lamRoll = roll + "L",
             });
         }
+        return rows;
+    }
+
+    public async Task<List<object>> LoomRegisterAsync(
+        string? company, DateTime from, DateTime to, string? username, bool viewAll, CancellationToken ct)
+    {
+        await using var conn = _db.CreateConnection();
+        const string sql = """
+            SELECT RecordLogid, CompanyName, Sysdate, MIN(Shift), MIN(UserName),
+                   COUNT(DISTINCT LoomNo), COUNT(*), SUM(NetWt), SUM(Metre)
+            FROM MISLOOMProductionEntryNew WITH (NOLOCK)
+            WHERE Sysdate >= @from AND Sysdate < @toExclusive
+              AND ISNULL(RecordLogid, 0) <> 0
+              AND (@company IS NULL OR CompanyName = @company)
+              AND (@viewAll = 1 OR UserName = @user)
+            GROUP BY RecordLogid, CompanyName, Sysdate
+            ORDER BY Sysdate DESC, RecordLogid DESC
+            """;
+        var rows = new List<object>();
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@from", from.Date);
+        cmd.Parameters.AddWithValue("@toExclusive", to.Date.AddDays(1));
+        cmd.Parameters.AddWithValue("@company", string.IsNullOrWhiteSpace(company) ? DBNull.Value : company.Trim());
+        cmd.Parameters.AddWithValue("@viewAll", viewAll ? 1 : 0);
+        cmd.Parameters.AddWithValue("@user", (username ?? "").Trim());
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            rows.Add(new
+            {
+                recordLogId = reader.GetInt32(0),
+                companyName = Str(reader, 1),
+                entryDate = reader.GetDateTime(2).ToString("yyyy-MM-dd"),
+                shift = Str(reader, 3),
+                userName = Str(reader, 4),
+                looms = reader.GetInt32(5),
+                rolls = reader.GetInt32(6),
+                netWt = Dec(reader, 7),
+                metres = Dec(reader, 8),
+            });
         return rows;
     }
 
@@ -479,6 +550,293 @@ public class PlantProductionService
         }
     }
 
+    public async Task<List<object>> CuttingRegisterAsync(
+        string? company, DateTime from, DateTime to, string? username, bool viewAll, CancellationToken ct)
+    {
+        await using var conn = _db.CreateConnection();
+        const string sql = """
+            SELECT companyname, sysdate, Shift, BuyerName, PONO,
+                   COUNT(*), SUM(Netwt), SUM(CutPcs), SUM(WastageInKG)
+            FROM CuttingEntry WITH (NOLOCK)
+            WHERE sysdate >= @from AND sysdate < @toExclusive
+              AND (@company IS NULL OR companyname = @company)
+              AND (@viewAll = 1 OR Remarks LIKE @userTag)
+            GROUP BY companyname, sysdate, Shift, BuyerName, PONO
+            ORDER BY sysdate DESC, PONO
+            """;
+        var rows = new List<object>();
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@from", from.Date);
+        cmd.Parameters.AddWithValue("@toExclusive", to.Date.AddDays(1));
+        cmd.Parameters.AddWithValue("@company", string.IsNullOrWhiteSpace(company) ? DBNull.Value : company.Trim());
+        cmd.Parameters.AddWithValue("@viewAll", viewAll ? 1 : 0);
+        var userKey = (username ?? "").Trim();
+        cmd.Parameters.AddWithValue("@userTag", viewAll || string.IsNullOrEmpty(userKey) ? "%" : $"Portal:{userKey}|%");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            rows.Add(new
+            {
+                companyName = Str(reader, 0),
+                entryDate = reader.GetDateTime(1).ToString("yyyy-MM-dd"),
+                shift = Str(reader, 2),
+                buyerName = Str(reader, 3),
+                poNo = Str(reader, 4),
+                rolls = reader.GetInt32(5),
+                netWt = Dec(reader, 6),
+                cutPcs = Dec(reader, 7),
+                wastageKg = Dec(reader, 8),
+            });
+        return rows;
+    }
+
+    public async Task<List<object>> RecentCuttingAsync(string company, DateTime onDate, CancellationToken ct)
+    {
+        await using var conn = _db.CreateConnection();
+        const string sql = """
+            SELECT transid, Shift, RollNo, Netwt, CutPcs, UseFor, BuyerName, PONO
+            FROM CuttingEntry WITH (NOLOCK)
+            WHERE companyname = @c AND sysdate = @d
+            ORDER BY transid DESC
+            """;
+        var rows = new List<object>();
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@c", company);
+        cmd.Parameters.AddWithValue("@d", onDate.Date);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            rows.Add(new
+            {
+                id = reader.GetInt32(0),
+                shift = Str(reader, 1),
+                rollNo = Str(reader, 2),
+                netWt = Dec(reader, 3),
+                cutPcs = Dec(reader, 4),
+                useFor = Str(reader, 5),
+                buyerName = Str(reader, 6),
+                poNo = Str(reader, 7),
+            });
+        return rows;
+    }
+
+    public async Task<List<object>> CuttingRollsAsync(
+        string company, string warehouse, string rollType, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(company)) throw new ArgumentException("Choose a company.");
+        var wh = string.IsNullOrWhiteSpace(warehouse) ? "Cutting Godown" : warehouse.Trim();
+        var status = string.IsNullOrWhiteSpace(rollType) ? "Loom" : rollType.Trim();
+        await using var conn = _db.CreateConnection();
+        const string sql = """
+            SELECT Partyname, MarketingOrderno, RollNO, PartyRollNo, LamRollNo, Quality, OrderWt, ReqGSm,
+                   Netwt, Quantity, Category, Metre, Remarks, FGItemCode, FgCutitemcode
+            FROM vw_Prod_CuttingRoll WITH (NOLOCK)
+            WHERE status = @status AND CompanyName = @c AND Warehouse = @wh
+              AND RollNo NOT IN (
+                  SELECT vItemCode FROM Prod_RMD_InOut WITH (NOLOCK)
+                  WHERE vFromGodown = 'Cutting Godown' AND Warehouse <> 'Cutting Godown_Deleted'
+                    AND vToGodown = 'Stock Adjustment Entry'
+                  GROUP BY vItemCode)
+            ORDER BY RollNO
+            """;
+        var rows = new List<object>();
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@status", status);
+        cmd.Parameters.AddWithValue("@c", company.Trim());
+        cmd.Parameters.AddWithValue("@wh", wh);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(new
+            {
+                partyName = Str(reader, 0),
+                marketingOrdNo = Str(reader, 1),
+                rollNo = Str(reader, 2),
+                partyRollNo = Str(reader, 3),
+                lamRollNo = Str(reader, 4),
+                quality = Str(reader, 5),
+                orderWt = Dec(reader, 6),
+                reqGsm = Str(reader, 7),
+                netWt = Dec(reader, 8),
+                quantity = Dec(reader, 9),
+                category = Str(reader, 10),
+                metre = Dec(reader, 11),
+                remarks = Str(reader, 12),
+                fgItemCode = Str(reader, 13),
+                fgCutItemCode = Str(reader, 14),
+            });
+        }
+        return rows;
+    }
+
+    public async Task<object> SaveCuttingAsync(CuttingSaveRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Company)) throw new ArgumentException("Choose a company.");
+        var lines = request.Lines.Where(l => l.NetWt > 0 || l.CutPcs > 0 || !string.IsNullOrWhiteSpace(l.RollNo)).ToList();
+        if (lines.Count == 0) throw new ArgumentException("Enter at least one cutting line with roll, weight, or pieces.");
+
+        await using var conn = _db.CreateConnection();
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        try
+        {
+            await AssertDateOpen(conn, tx, request.Company, request.EntryDate, ct);
+            var year = FiscalYear(request.EntryDate);
+            var userTag = $"Portal:{(request.UserName ?? "").Trim()}|";
+            var warehouse = string.IsNullOrWhiteSpace(request.Warehouse) ? "Cutting Godown" : request.Warehouse.Trim();
+            var saved = new List<int>();
+            var stocked = 0;
+            foreach (var line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line.RollNo))
+                    throw new ArgumentException("Each cutting line needs a roll number.");
+
+                var rollNo = line.RollNo.Trim();
+                var rollSize = string.IsNullOrWhiteSpace(line.RollSize) ? "Full" : line.RollSize.Trim();
+                var isPartial = !rollSize.Equals("Full", StringComparison.OrdinalIgnoreCase);
+                var cutSuffix = isPartial ? "CUT" : "";
+                var cutRollNo = rollNo + cutSuffix;
+                var rollType = string.IsNullOrWhiteSpace(line.RollType)
+                    ? (string.IsNullOrWhiteSpace(request.RollType) ? "Loom" : request.RollType.Trim())
+                    : line.RollType.Trim();
+                var useFor = string.IsNullOrWhiteSpace(line.UseFor)
+                    ? (string.IsNullOrWhiteSpace(request.UseFor) ? "SMALL BAG" : request.UseFor.Trim())
+                    : line.UseFor.Trim();
+                var fgItem = (line.FgItemCode ?? "").Trim();
+                var fgCut = (line.FgCutItemCode ?? "").Trim();
+                var finNet = line.NetWt - line.WastageKg;
+                if (finNet < 0) finNet = 0;
+                // Match ERP Full-cut path: finished net equals source net when RollSize is Full.
+                if (!isPartial) finNet = line.NetWt;
+                var remarks = userTag + (line.Remarks ?? "").Trim();
+
+                if (!string.IsNullOrWhiteSpace(fgCut))
+                    await EnsureWarehouse(conn, tx, request.Company, "Cutting Godown", fgCut, ct);
+                if (!string.IsNullOrWhiteSpace(fgItem))
+                    await EnsureWarehouse(conn, tx, request.Company, warehouse, fgItem, ct);
+                await EnsureWarehouse(conn, tx, request.Company, warehouse, "WIP00031", ct);
+
+                await Exec(conn, tx, """
+                    INSERT INTO CuttingEntry
+                        (BuyerName, PONO, MarketingOrdNo, RollNo, Size, ReqGSM, Color, Netwt, OrderQty, Cutsize, RollSize,
+                         CutPcs, BalCutPcs, WastageInKG, Remarks, sysdate, companyname, warehouse, year, Shift,
+                         FinCutPcs, FinCutSize, FinWastage, FinNetwt, CutRollNo, RollType, UseFor, FgItemcode, FgCutitemcode)
+                    VALUES
+                        (@buyer, @pono, @mord, @roll, @size, @gsm, @color, @net, @ordQty, @cutsize, @rollSize,
+                         @cutPcs, @bal, @waste, @remarks, @d, @c, @wh, @yr, @shift,
+                         @cutPcs, @cutsize, @waste, @finNet, @cutRoll, @rollType, @useFor, @fgItem, @fgCut)
+                    """, ct,
+                    ("@buyer", request.BuyerName), ("@pono", request.PoNo),
+                    ("@mord", string.IsNullOrWhiteSpace(request.MarketingOrdNo) ? request.PoNo : request.MarketingOrdNo),
+                    ("@roll", rollNo), ("@size", line.Size ?? ""), ("@gsm", line.ReqGsm ?? ""), ("@color", line.Color ?? ""),
+                    ("@net", line.NetWt), ("@ordQty", line.OrderQty > 0 ? line.OrderQty : request.HeaderOrderQty),
+                    ("@cutsize", line.CutSize), ("@rollSize", rollSize),
+                    ("@cutPcs", line.CutPcs), ("@bal", line.BalCutPcs ?? ""), ("@waste", line.WastageKg),
+                    ("@remarks", remarks), ("@d", request.EntryDate.Date), ("@c", request.Company),
+                    ("@wh", warehouse), ("@yr", year), ("@shift", request.Shift),
+                    ("@finNet", finNet), ("@cutRoll", cutRollNo), ("@rollType", rollType), ("@useFor", useFor),
+                    ("@fgItem", string.IsNullOrWhiteSpace(fgItem) ? DBNull.Value : fgItem),
+                    ("@fgCut", string.IsNullOrWhiteSpace(fgCut) ? DBNull.Value : fgCut));
+
+                var transId = await ScalarInt(conn, tx, "SELECT MAX(transid) FROM CuttingEntry", ct);
+                saved.Add(transId);
+
+                if (!string.IsNullOrWhiteSpace(fgItem) && !string.IsNullOrWhiteSpace(fgCut))
+                {
+                    var fgItemName = await ResolveItemName(conn, tx, request.Company, fgItem, ct);
+                    var fgCutName = await ResolveItemName(conn, tx, request.Company, fgCut, ct);
+                    var prodQty = isPartial ? finNet : line.NetWt;
+                    var journalRoll = isPartial ? cutRollNo : rollNo;
+
+                    await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption",
+                        string.IsNullOrWhiteSpace(fgItemName) ? fgItem : fgItemName, line.NetWt, transId, fgItem, rollNo, "Cutting", ct);
+                    await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production",
+                        string.IsNullOrWhiteSpace(fgCutName) ? fgCut : fgCutName, prodQty, transId, fgCut, journalRoll, "Cutting", ct);
+                    if (line.WastageKg > 0)
+                    {
+                        await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production",
+                            "Wastage/Scrap", line.WastageKg, transId, "WIP00031", "..", "Cutting", ct);
+                    }
+
+                    await Exec(conn, tx, """
+                        UPDATE Warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
+                        WHERE CompanyName = @c AND WarehouseName = @wh AND ItemCode = 'WIP00031'
+                        """, ct, ("@qty", line.WastageKg), ("@c", request.Company), ("@wh", warehouse));
+                    await Exec(conn, tx, """
+                        UPDATE Warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
+                        WHERE CompanyName = @c AND WarehouseName = @wh AND ItemCode = @code
+                        """, ct, ("@qty", isPartial ? line.NetWt : finNet), ("@c", request.Company), ("@wh", warehouse), ("@code", fgCut));
+                    await Exec(conn, tx, """
+                        UPDATE Warehouse SET StkInHand = CASE
+                            WHEN ROUND(StkInHand - @qty, 2) < 0 THEN 0
+                            ELSE ROUND(StkInHand - @qty, 2) END
+                        WHERE CompanyName = @c AND WarehouseName = @wh AND ItemCode = @code
+                        """, ct, ("@qty", line.NetWt), ("@c", request.Company), ("@wh", warehouse), ("@code", fgItem));
+
+                    var wastageType = rollType.Equals("NeedleLoom", StringComparison.OrdinalIgnoreCase)
+                        ? "Webbing+Tie"
+                        : (rollNo.EndsWith("L", StringComparison.OrdinalIgnoreCase) ? "LamFabrics" : "UnLamFabrics");
+                    if (line.WastageKg > 0)
+                    {
+                        var updated = await ExecRows(conn, tx, """
+                            UPDATE Prod_Cutting_Wastage
+                            SET netwt = netwt + @waste
+                            WHERE CONVERT(date, sysdate) = @d AND companyname = @c AND Type = @type
+                              AND WastageType = @wtype AND ToWarehouseName = 'Cutting Godown'
+                            """, ct,
+                            ("@waste", line.WastageKg), ("@d", request.EntryDate.Date), ("@c", request.Company),
+                            ("@type", rollType), ("@wtype", wastageType));
+                        if (updated == 0)
+                        {
+                            await Exec(conn, tx, """
+                                INSERT INTO Prod_Cutting_Wastage
+                                    (sysdate, companyname, netwt, used, Type, RollNo, WastageType, Accepted, ToWarehouseName)
+                                VALUES
+                                    (@d, @c, @waste, 0, @type, @rollKey, @wtype, 'Yes', 'Cutting Godown')
+                                """, ct,
+                                ("@d", request.EntryDate.Date), ("@c", request.Company), ("@waste", line.WastageKg),
+                                ("@type", rollType), ("@rollKey", request.EntryDate.ToString("yyyyMMdd")),
+                                ("@wtype", wastageType));
+                        }
+                    }
+
+                    var remainQty = line.NetWt - finNet - line.WastageKg;
+                    if (remainQty < 0) remainQty = 0;
+                    await Exec(conn, tx, """
+                        UPDATE Prod_RMD_InOut SET fPendingQty = @remain
+                        WHERE vCompanyName = @c AND vToGodown = @wh AND vItemCode = @roll
+                        """, ct, ("@remain", remainQty), ("@c", request.Company), ("@wh", warehouse), ("@roll", rollNo));
+                    stocked++;
+                }
+            }
+            await tx.CommitAsync(ct);
+            return new { saved = saved.Count, transIds = saved, stockPosted = stocked };
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
+        }
+    }
+
+    private static async Task<string> ResolveItemName(
+        SqlConnection conn, SqlTransaction tx, string company, string itemCode, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(itemCode)) return "";
+        var name = await ScalarString(conn, tx, """
+            SELECT TOP 1 ItemName FROM item WITH (NOLOCK)
+            WHERE ItemCode = @code AND CompanyName = @c
+            """, ct, ("@code", itemCode), ("@c", company));
+        if (!string.IsNullOrWhiteSpace(name)) return name;
+        return await ScalarString(conn, tx, """
+            SELECT TOP 1 ItemName FROM warehouse WITH (NOLOCK)
+            WHERE ItemCode = @code AND CompanyName = @c
+            """, ct, ("@code", itemCode), ("@c", company));
+    }
+
+    private static string FiscalYear(DateTime date)
+    {
+        var start = date.Month >= 4 ? date.Year : date.Year - 1;
+        return $"{start % 100:D2}-{(start + 1) % 100:D2}";
+    }
+
     public async Task<List<object>> RecentLaminationAsync(string company, DateTime onDate, CancellationToken ct)
     {
         await using var conn = _db.CreateConnection();
@@ -678,10 +1036,15 @@ public class PlantProductionService
 
     private static async Task Exec(SqlConnection conn, SqlTransaction tx, string sql, CancellationToken ct, params (string name, object? value)[] args)
     {
+        await ExecRows(conn, tx, sql, ct, args);
+    }
+
+    private static async Task<int> ExecRows(SqlConnection conn, SqlTransaction tx, string sql, CancellationToken ct, params (string name, object? value)[] args)
+    {
         await using var cmd = new SqlCommand(sql, conn, tx);
         foreach (var (name, value) in args)
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        await cmd.ExecuteNonQueryAsync(ct);
+        return await cmd.ExecuteNonQueryAsync(ct);
     }
 
     private static async Task<int> ScalarInt(SqlConnection conn, SqlTransaction? tx, string sql, CancellationToken ct, params (string name, object? value)[] args)

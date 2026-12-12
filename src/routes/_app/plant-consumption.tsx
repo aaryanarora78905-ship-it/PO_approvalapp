@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
+import { plantAccessDeniedMessage, usePlantAccess } from "@/lib/plant-access-api";
 import { cn } from "@/lib/utils";
 import {
   deletePlantConsumption,
@@ -121,31 +122,40 @@ function PlantConsumptionPage() {
   const [branch, setBranch] = useState<EntryBranch | null>(null);
   const [family, setFamily] = useState<EntryFamily | null>(null);
 
+  const plantAccess = usePlantAccess();
+  const username = user?.username ?? "";
+  const canConsumption = plantAccess.data?.canAccessPlantConsumption ?? false;
+  const canLoomFamily = plantAccess.data?.canAccessLoomEntry ?? false;
+  const canPlantPage = canConsumption || canLoomFamily;
+
   const companies = useQuery({ queryKey: ["plant-companies"], queryFn: getPlantCompanies, staleTime: Infinity });
   const lookups = useQuery({
-    queryKey: ["plant-lookups", company],
-    queryFn: () => getPlantLookups(company),
-    enabled: company.length > 0,
+    queryKey: ["plant-lookups", company, username],
+    queryFn: () => getPlantLookups(company, username),
+    enabled: company.length > 0 && canConsumption,
   });
   const setup = useQuery({
-    queryKey: ["plant-setup", company, plant, entryDate],
-    queryFn: () => getPlantSetup(company, plant, entryDate),
-    enabled: company.length > 0 && plant.length > 0,
+    queryKey: ["plant-setup", company, plant, entryDate, username],
+    queryFn: () => getPlantSetup(company, plant, entryDate, username),
+    enabled: company.length > 0 && plant.length > 0 && canConsumption,
   });
   const materials = useQuery({
-    queryKey: ["plant-materials", company, fromWh, entryDate],
-    queryFn: () => getPlantMaterials(company, fromWh, entryDate),
-    enabled: company.length > 0 && fromWh.length > 0,
+    queryKey: ["plant-materials", company, fromWh, entryDate, username],
+    queryFn: () => getPlantMaterials(company, fromWh, entryDate, username),
+    enabled: company.length > 0 && fromWh.length > 0 && canConsumption,
   });
   const rollsQuery = useQuery({
-    queryKey: ["plant-rolls", company, plant, entryDate, shift],
-    queryFn: () => getPlantRolls(company, plant, entryDate, shift),
-    enabled: company.length > 0 && (plant.toLowerCase() === "lamination" || plant.toLowerCase() === "liner roll plant"),
+    queryKey: ["plant-rolls", company, plant, entryDate, shift, username],
+    queryFn: () => getPlantRolls(company, plant, entryDate, shift, username),
+    enabled:
+      company.length > 0 &&
+      canConsumption &&
+      (plant.toLowerCase() === "lamination" || plant.toLowerCase() === "liner roll plant"),
   });
   const recent = useQuery({
-    queryKey: ["plant-recent", company, plant, searchDate],
-    queryFn: () => getPlantRecent(company, plant, searchDate),
-    enabled: company.length > 0 && plant.length > 0,
+    queryKey: ["plant-recent", company, plant, searchDate, username],
+    queryFn: () => getPlantRecent(company, plant, searchDate, username),
+    enabled: company.length > 0 && plant.length > 0 && canConsumption,
   });
 
   const livePlants = lookups.data?.plants ?? NO_NAMES;
@@ -222,7 +232,7 @@ function PlantConsumptionPage() {
 
   async function openRecent(id: number) {
     try {
-      const entry = await loadPlantEntry(company, id);
+      const entry = await loadPlantEntry(company, id, username);
       const h = entry.header;
       setGroupSrNo(id);
       setEntryDate(h.entryDate);
@@ -357,7 +367,14 @@ function PlantConsumptionPage() {
     if (!window.confirm(`Delete group ${groupSrNo}? This puts the raw material back and removes the finished quantity.`)) return;
     setBusy(true);
     try {
-      await deletePlantConsumption({ company, plant, fromWarehouse: fromWh, toWarehouse: toWh, groupSrNo });
+      await deletePlantConsumption({
+        company,
+        plant,
+        fromWarehouse: fromWh,
+        toWarehouse: toWh,
+        groupSrNo,
+        userName: username,
+      });
       toast.success("Deleted");
       clearForm();
       await queryClient.invalidateQueries({ queryKey: ["plant-recent"] });
@@ -371,6 +388,24 @@ function PlantConsumptionPage() {
 
   const head = "sticky top-0 z-10 border-b border-border/70 bg-card px-3 py-2 text-left text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground";
   const headRight = `${head} text-right`;
+
+  if (plantAccess.isLoading) {
+    return (
+      <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Checking ERP plant rights…
+      </div>
+    );
+  }
+
+  if (!canPlantPage) {
+    return (
+      <div className="space-y-2 rounded-xl border border-border bg-card p-6">
+        <h1 className="text-xl font-semibold">Access denied</h1>
+        <p className="text-sm text-muted-foreground">{plantAccessDeniedMessage(plantAccess.data, "plant")}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -410,13 +445,17 @@ function PlantConsumptionPage() {
       />
 
       {step === 1 && (
-        <section className="grid gap-4 md:grid-cols-2">
-          <button type="button" onClick={() => chooseBranch("production")} className="flex min-h-[16rem] items-center rounded-3xl p-8 text-left card-3d">
-            <TileBody large icon={Factory} label="Production" hint="Loom, needle loom, and lamination rolls" active={false} />
-          </button>
-          <button type="button" onClick={() => chooseBranch("consumption")} className="flex min-h-[16rem] items-center rounded-3xl p-8 text-left card-3d">
-            <TileBody large icon={Boxes} label="Consumption" hint="Tape plant, filler, yarn, liner, and lamination" active={false} />
-          </button>
+        <section className={cn("grid gap-4", canLoomFamily && canConsumption ? "md:grid-cols-2" : "md:grid-cols-1")}>
+          {canLoomFamily ? (
+            <button type="button" onClick={() => chooseBranch("production")} className="flex min-h-[16rem] items-center rounded-3xl p-8 text-left card-3d">
+              <TileBody large icon={Factory} label="Production" hint="Loom, needle loom, and lamination rolls (CrLoomEntry)" active={false} />
+            </button>
+          ) : null}
+          {canConsumption ? (
+            <button type="button" onClick={() => chooseBranch("consumption")} className="flex min-h-[16rem] items-center rounded-3xl p-8 text-left card-3d">
+              <TileBody large icon={Boxes} label="Consumption" hint="Tape plant, filler, yarn, liner, and lamination (CrPlantConsumption)" active={false} />
+            </button>
+          ) : null}
         </section>
       )}
 
@@ -541,13 +580,82 @@ function PlantConsumptionPage() {
             </Field>
           </div>
         </div>
-        <div className="flex items-center justify-between px-4 py-3 md:px-5">
+        <div className="flex items-center justify-between gap-2 px-3 py-3 sm:px-4 md:px-5">
           <h2 className="text-sm font-semibold">Raw material</h2>
-          <Button type="button" variant="outline" size="sm" onClick={() => setLines((rows) => [...rows, blankLine()])} disabled={!plant}>
+          <Button type="button" variant="outline" onClick={() => setLines((rows) => [...rows, blankLine()])} disabled={!plant}>
             Add row
           </Button>
         </div>
-        <div className="max-h-[32rem] overflow-auto border-t border-border/70">
+
+        <div className="space-y-3 border-t border-border/70 p-3 md:hidden">
+          {lines.map((line, index) => {
+            const grades = materialRows.filter(
+              (m) => m.quality === line.quality && (m.stock > 0 || m.grade === line.grade),
+            );
+            const pp = PP.has(line.quality.trim());
+            const qtyLocked = isTape && ((pp && num(line.ppBags) > 0) || (bagWeight > 0 && !pp));
+            return (
+              <article key={line.key} className="rounded-xl border border-border bg-background p-3">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Line {index + 1}</p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-10 text-muted-foreground"
+                    onClick={() => setLines((rows) => rows.filter((row) => row.key !== line.key))}
+                  >
+                    Remove
+                  </Button>
+                </div>
+                <div className="grid gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">Quality</span>
+                    <Pick value={line.quality} onChange={(value) => onQuality(line.key, value)} options={qualities} placeholder="Quality" />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">Grade</span>
+                    <Pick value={line.grade} onChange={(value) => onGrade(line.key, line.quality, value)} options={grades.map((g) => g.grade)} placeholder="Grade" />
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-[11px] font-medium text-muted-foreground">Item code</span>
+                      <p className="mt-1 font-mono text-sm text-muted-foreground">{line.itemCode || "—"}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-medium text-muted-foreground">Stock</span>
+                      <p className="mt-1 text-sm font-medium tabular-nums">{money(line.stock)}</p>
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-muted-foreground">Qty</span>
+                      <Input className="text-right" value={line.qty} disabled={qtyLocked} onChange={(e) => patchLine(line.key, { qty: e.target.value })} />
+                    </label>
+                    {isTape ? (
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-muted-foreground">{pp ? "PP bag" : "%"}</span>
+                        {pp ? (
+                          <Input
+                            className="text-right"
+                            value={line.ppBags}
+                            onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, ppBags: e.target.value } : row)), true))}
+                          />
+                        ) : (
+                          <Input
+                            className="text-right"
+                            value={line.percent}
+                            onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, percent: e.target.value } : row)), true))}
+                          />
+                        )}
+                      </label>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+
+        <div className="hidden max-h-[32rem] overflow-auto border-t border-border/70 md:block">
           <table className="w-full min-w-[880px] border-separate border-spacing-0 text-sm">
             <thead>
               <tr>
@@ -637,13 +745,13 @@ function PlantConsumptionPage() {
               </Field>
             )}
         </div>
-        <div className="flex flex-col gap-4 border-t border-border/70 bg-muted/20 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5">
-          <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="flex flex-col gap-4 border-t border-border/70 bg-muted/20 px-3 py-4 sm:px-4 md:flex-row md:items-center md:justify-between md:px-5">
+          <div className="grid flex-1 grid-cols-3 gap-2 sm:gap-3">
             <Stat label="Total consumption" value={money(consumption)} />
             <Stat label="Wastage" value={money(wasteTotal)} />
             <Stat label="Net production" value={money(net)} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="hidden flex-wrap items-center gap-2 md:flex">
             {groupSrNo && <span className="text-xs text-muted-foreground">Group {groupSrNo}</span>}
             <button type="button" className="px-2 text-sm text-destructive hover:underline disabled:opacity-40" onClick={onDelete} disabled={busy || !groupSrNo}>Delete</button>
             <Button type="button" variant="outline" onClick={clearForm} disabled={busy}>Clear</Button>
@@ -653,6 +761,14 @@ function PlantConsumptionPage() {
             </Button>
           </div>
         </div>
+        <div className="app-sticky-actions fixed inset-x-0 z-20 flex gap-2 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+          <Button type="button" variant="outline" className="flex-1" onClick={clearForm} disabled={busy}>Clear</Button>
+          <Button type="button" className="flex-[1.4]" onClick={onSave} disabled={busy || !plant}>
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {groupSrNo ? "Update" : "Save"}
+          </Button>
+        </div>
+        <div className="pb-action md:hidden" aria-hidden />
         {rollsQuery.isError && <p className="px-5 pb-3 text-xs text-destructive">{(rollsQuery.error as Error).message}</p>}
       </section>
 
@@ -675,41 +791,68 @@ function PlantConsumptionPage() {
         ) : recent.data?.length === 0 ? (
           <p className="border-t border-border/70 px-5 py-10 text-center text-sm text-muted-foreground">No entries for this day.</p>
         ) : (
-          <div className="max-h-80 overflow-auto border-t border-border/70">
-            <div className="min-w-[48rem]">
-              <div className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm" style={{ gridTemplateColumns: CONSUMPTION_RECENT }}>
-                {["Date", "Shift", "Product", "Consumption", "Net", "Buyer", "HOD"].map((column) => (
-                  <div key={column} className={cn("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", column === "Consumption" || column === "Net" ? "text-right" : "text-left")}>
-                    {column}
-                  </div>
-                ))}
-              </div>
+          <>
+            <div className="space-y-2 border-t border-border/70 p-3 md:hidden">
               {(recent.data ?? []).map((row) => (
                 <button
                   key={row.groupSrNo}
                   type="button"
                   onClick={() => openRecent(row.groupSrNo)}
                   className={cn(
-                    "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
-                    groupSrNo === row.groupSrNo && "bg-primary/10",
+                    "w-full rounded-xl border border-border bg-card px-3 py-3 text-left transition active:bg-secondary/40",
+                    groupSrNo === row.groupSrNo && "border-primary/40 bg-primary/10",
                   )}
-                  style={{ gridTemplateColumns: CONSUMPTION_RECENT }}
                 >
-                  <span className="flex items-center px-3 py-3 font-medium">{row.entryDate}</span>
-                  <span className="flex items-center px-3 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{row.entryDate}</span>
                     <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {row.shift}</span>
-                  </span>
-                  <span className="flex min-w-0 items-center px-3 py-3"><span className="truncate">{row.product}</span></span>
-                  <span className="flex items-center justify-end px-3 py-3 font-medium tabular-nums">{money(row.consumption)}</span>
-                  <span className="flex items-center justify-end px-3 py-3 font-medium tabular-nums">{money(row.netProduction)}</span>
-                  <span className="flex min-w-0 items-center px-3 py-3"><span className="truncate">{row.buyer}</span></span>
-                  <span className="flex items-center px-3 py-3">
-                    <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", row.hod === "Approved" ? "bg-success/15 text-success" : "bg-warning/15 text-warning-foreground")}>{row.hod || "Pending"}</span>
-                  </span>
+                    <span className={cn("ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium", row.hod === "Approved" ? "bg-success/15 text-success" : "bg-warning/15 text-warning-foreground")}>{row.hod || "Pending"}</span>
+                  </div>
+                  <p className="mt-1 truncate text-sm">{row.product}</p>
+                  <p className="truncate text-xs text-muted-foreground">{row.buyer || "—"}</p>
+                  <div className="mt-2 flex gap-4 text-sm">
+                    <span className="tabular-nums"><span className="text-[10px] uppercase text-muted-foreground">Cons </span>{money(row.consumption)}</span>
+                    <span className="tabular-nums"><span className="text-[10px] uppercase text-muted-foreground">Net </span>{money(row.netProduction)}</span>
+                  </div>
                 </button>
               ))}
             </div>
-          </div>
+            <div className="hidden max-h-80 overflow-auto border-t border-border/70 md:block">
+              <div className="min-w-[48rem]">
+                <div className="sticky top-0 z-10 grid border-b border-border/70 bg-muted/95 px-2 backdrop-blur-sm" style={{ gridTemplateColumns: CONSUMPTION_RECENT }}>
+                  {["Date", "Shift", "Product", "Consumption", "Net", "Buyer", "HOD"].map((column) => (
+                    <div key={column} className={cn("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", column === "Consumption" || column === "Net" ? "text-right" : "text-left")}>
+                      {column}
+                    </div>
+                  ))}
+                </div>
+                {(recent.data ?? []).map((row) => (
+                  <button
+                    key={row.groupSrNo}
+                    type="button"
+                    onClick={() => openRecent(row.groupSrNo)}
+                    className={cn(
+                      "grid w-full border-b border-border/40 px-2 text-left text-sm transition last:border-b-0 hover:bg-muted/40",
+                      groupSrNo === row.groupSrNo && "bg-primary/10",
+                    )}
+                    style={{ gridTemplateColumns: CONSUMPTION_RECENT }}
+                  >
+                    <span className="flex items-center px-3 py-3 font-medium">{row.entryDate}</span>
+                    <span className="flex items-center px-3 py-3">
+                      <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {row.shift}</span>
+                    </span>
+                    <span className="flex min-w-0 items-center px-3 py-3"><span className="truncate">{row.product}</span></span>
+                    <span className="flex items-center justify-end px-3 py-3 font-medium tabular-nums">{money(row.consumption)}</span>
+                    <span className="flex items-center justify-end px-3 py-3 font-medium tabular-nums">{money(row.netProduction)}</span>
+                    <span className="flex min-w-0 items-center px-3 py-3"><span className="truncate">{row.buyer}</span></span>
+                    <span className="flex items-center px-3 py-3">
+                      <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", row.hod === "Approved" ? "bg-success/15 text-success" : "bg-warning/15 text-warning-foreground")}>{row.hod || "Pending"}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
         )}
       </section>
       </>
