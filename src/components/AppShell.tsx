@@ -405,8 +405,8 @@ export function AppShell() {
           {
             to: "/plant-reports" as const,
             icon: ScrollText,
-            label: "Plant Reports",
-            shortLabel: "Plant",
+            label: "Plant Report Entry",
+            shortLabel: "Reports",
             match: (p: string) =>
               p.startsWith("/plant-reports") ||
               p.startsWith("/loom-report") ||

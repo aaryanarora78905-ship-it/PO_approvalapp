@@ -245,19 +245,53 @@ function uid() {
   return crypto.randomUUID();
 }
 
-function allocation(loom: string, masters: LoomMaster[] = ALLOCATIONS) {
-  return masters.find((row) => row.loom === loom) ?? masters[0] ?? ALLOCATIONS[0];
+function emptyMaster(loom = ""): LoomMaster {
+  return {
+    loom,
+    quality: "",
+    mesh: "",
+    gsm: "",
+    sector: "",
+    party: "",
+    order: "",
+    warp: "",
+    weft: "",
+    warpCode: "",
+    weftCode: "",
+    fg: "",
+    fgName: "",
+    size: 0,
+    warpMesh: 0,
+    weftMesh: 0,
+    warpDnr: 0,
+    weftDnr: 0,
+    rfWidth: 0,
+    rfNo: 0,
+    shrinkage: 0,
+    tube: false,
+  };
+}
+
+function allocation(loom: string, masters: LoomMaster[]) {
+  if (masters.length === 0) return emptyMaster(loom);
+  return masters.find((row) => row.loom === loom) ?? masters[0];
 }
 
 function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
 
-function stockOf(item: string, stock = BOBBIN_STOCK) {
-  return stock.find((row) => row.item === item)?.stock ?? 0;
+function stockOf(item: string, stock: { item: string; stock: number; itemCode?: string }[]) {
+  const byName = stock.find((row) => row.item === item);
+  if (byName) return byName.stock;
+  return stock.find((row) => row.itemCode === item)?.stock ?? 0;
 }
 
-function calculateLoom(rolls: LoomRoll[], masters: LoomMaster[] = ALLOCATIONS, stock = BOBBIN_STOCK) {
+function calculateLoom(
+  rolls: LoomRoll[],
+  masters: LoomMaster[],
+  stock: { item: string; stock: number; itemCode?: string }[],
+) {
   const next = rolls.map((row) => ({ ...row }));
   const consumed = new Map<string, number>();
   for (const row of next) {
@@ -295,8 +329,8 @@ function calculateLoom(rolls: LoomRoll[], masters: LoomMaster[] = ALLOCATIONS, s
   return { rolls: next, summary, stockError: over ? `Consumption is above Loom Godown stock for ${over.item}.` : null };
 }
 
-function loomRoll(loom = "12", masters: LoomMaster[] = ALLOCATIONS): LoomRoll {
-  const row = allocation(loom, masters);
+function loomRoll(loom = "", masters: LoomMaster[] = []): LoomRoll {
+  const row = allocation(loom || (masters[0]?.loom ?? ""), masters);
   return {
     key: uid(),
     ...row,
@@ -346,13 +380,16 @@ export function LoomPanel({
   userName: string;
   onSaved: () => void;
 }) {
-  const [masters, setMasters] = useState<LoomMaster[]>(ALLOCATIONS);
-  const [fgItems, setFgItems] = useState<LoomFgItem[]>(
-    ALLOCATIONS.map((row) => ({ code: row.fg, name: row.fgName })),
+  const [masters, setMasters] = useState<LoomMaster[]>(() => (company ? [] : ALLOCATIONS));
+  const [fgItems, setFgItems] = useState<LoomFgItem[]>(() =>
+    company ? [] : ALLOCATIONS.map((row) => ({ code: row.fg, name: row.fgName })),
   );
-  const [stock, setStock] = useState<{ item: string; stock: number; itemCode?: string }[]>(BOBBIN_STOCK);
-  const [loom, setLoom] = useState("12");
-  const [rolls, setRolls] = useState<LoomRoll[]>([loomRoll()]);
+  const [stock, setStock] = useState<{ item: string; stock: number; itemCode?: string }[]>(() =>
+    company ? [] : BOBBIN_STOCK,
+  );
+  const [loom, setLoom] = useState(() => (company ? "" : "12"));
+  const [rolls, setRolls] = useState<LoomRoll[]>(() => [loomRoll(company ? "" : "12", company ? [] : ALLOCATIONS)]);
+  const [setupLoading, setSetupLoading] = useState(Boolean(company));
   /** Mobile roll cards stay collapsed until the user opens them deliberately. */
   const [expandedRollKeys, setExpandedRollKeys] = useState<Set<string>>(() => new Set());
   const [summary, setSummary] = useState<BobbinSummary[] | null>(null);
@@ -369,34 +406,53 @@ export function LoomPanel({
   }
 
   useEffect(() => {
-    if (!company) return;
+    if (!company) {
+      setSetupLoading(false);
+      return;
+    }
     let cancel = false;
+    setSetupLoading(true);
+    setMasters([]);
+    setStock([]);
+    setFgItems([]);
     getLoomSetup(company, date, userName)
       .then((data) => {
-        if (cancel || data.allocations.length === 0) return;
+        if (cancel) return;
+        if (data.allocations.length === 0) {
+          setMasters([]);
+          setRolls([loomRoll("", [])]);
+          setLoom("");
+          toast.error("No active loom allocation for this unit / date in ERP.");
+          return;
+        }
         const mapped = data.allocations.map(toLoomMaster);
         setMasters(mapped);
         const fromApi = (data.fgItems ?? []).filter((row) => row.code);
         if (fromApi.length > 0) {
           setFgItems(fromApi);
         } else {
-          // Fallback: allocation FG only (never invent a cross-loom party/FG picker)
           setFgItems(
             mapped
               .filter((row) => row.fg)
               .map((row) => ({ code: row.fg, name: row.fgName || row.fg })),
           );
         }
-        if (data.bobbins.length > 0) setStock(data.bobbins.map((row) => ({ item: row.item, stock: row.stock, itemCode: row.itemCode })));
-        setLoom((current) => (mapped.some((row) => row.loom === current) ? current : mapped[0].loom));
-        setRolls((rows) => {
-          if (rows.length === 1 && !rows[0].metre && !rows[0].gross && !rows[0].net) {
-            return [loomRoll(mapped.some((row) => row.loom === rows[0].loom) ? rows[0].loom : mapped[0].loom, mapped)];
-          }
-          return rows;
-        });
+        setStock(data.bobbins.map((row) => ({ item: row.item, stock: row.stock, itemCode: row.itemCode })));
+        const nextLoom = mapped[0].loom;
+        setLoom(nextLoom);
+        setRolls([loomRoll(nextLoom, mapped)]);
+        setSavedId(null);
+        setSummary(null);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (cancel) return;
+        setMasters([]);
+        setRolls([loomRoll("", [])]);
+        toast.error(err instanceof Error ? err.message : "Could not load loom allocation from ERP");
+      })
+      .finally(() => {
+        if (!cancel) setSetupLoading(false);
+      });
     getLoomRecent(company, date, userName)
       .then((rows) => {
         if (cancel) return;
@@ -465,6 +521,10 @@ export function LoomPanel({
   }
 
   function runCalculate(show: boolean) {
+    if (company && masters.length === 0) {
+      toast.error("Wait for ERP loom allocation to load, then try again.");
+      return null;
+    }
     const weighed = rolls.filter((row) => num(row.net) > 0);
     if (weighed.length === 0) {
       toast.error("Enter at least one roll with a net weight.");
@@ -476,6 +536,10 @@ export function LoomPanel({
     }
     if (weighed.some((row) => row.fg.trim().length === 0)) {
       toast.error("Select an FG code.");
+      return null;
+    }
+    if (company && weighed.some((row) => !row.warpCode.trim() || !row.weftCode.trim())) {
+      toast.error("Warp/weft bobbin codes missing from allocation — pick a loom from ERP list.");
       return null;
     }
     const result = calculateLoom(rolls, masters, stock);
@@ -605,6 +669,14 @@ export function LoomPanel({
 
   return (
     <div className="space-y-5">
+      {company && setupLoading ? (
+        <p className="text-sm text-muted-foreground">Loading ERP loom allocation…</p>
+      ) : null}
+      {company && !setupLoading && masters.length === 0 ? (
+        <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          No ERP allocation loaded for this unit/date. Change unit/date or retry — demo looms are disabled when a company is selected.
+        </p>
+      ) : null}
       <section className="shadow-soft overflow-hidden rounded-2xl">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 px-4 py-4 md:px-5">
           <div>
