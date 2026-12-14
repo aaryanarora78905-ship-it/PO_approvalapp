@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
@@ -143,12 +143,33 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
   const [sections, setSections] = useState<Record<FabricSection, CuttingRow[]>>(emptySections);
   const [busy, setBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<FabricSection>("Body Fabric");
+  /** Portrait cutting cards stay collapsed until the user opens them. */
+  const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => new Set());
   const [registerFrom, setRegisterFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   });
   const [registerTo, setRegisterTo] = useState(todayIso);
+  /** Register body stays closed on phones until the user opens it. */
+  const [registerOpen, setRegisterOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sync = () => setRegisterOpen(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  function toggleRowExpanded(key: string) {
+    setExpandedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   const register = useQuery({
     queryKey: ["cutting-register", unit, viewAll, registerFrom, registerTo, user?.username],
@@ -323,119 +344,131 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
   const activeRows = sections[activeSection];
 
   return (
-    <div className="space-y-4 md:space-y-5">
+    <div className="space-y-5 md:space-y-6">
       {!embedded ? (
-        <div>
+        <div className="space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Plant entry</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">Order Wise Cutting Entry</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
             Saves to ERP <span className="font-medium text-foreground">CuttingEntry</span> like FrmCuttingEntry; with FG codes also posts stock journal, warehouse, and Prod_RMD_InOut.
           </p>
         </div>
       ) : null}
 
       {viewAll ? (
-        <section className="rounded-xl border-2 border-primary/30 bg-card shadow-sm">
-          <div className="space-y-3 border-b border-border bg-primary/5 px-3 py-3 sm:px-4 md:flex md:flex-wrap md:items-end md:justify-between md:gap-3">
-            <div>
+        <section className="rounded-xl border border-primary/25 bg-card shadow-sm">
+          <button
+            type="button"
+            className="flex w-full items-start justify-between gap-3 bg-primary/5 px-3 py-3 text-left sm:px-4"
+            aria-expanded={registerOpen}
+            onClick={() => setRegisterOpen((value) => !value)}
+          >
+            <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">ERP register</p>
               <h2 className="text-sm font-semibold">Cutting production register (all units)</h2>
-              <p className="text-xs text-muted-foreground">Live from ERP CuttingEntry — last 30 days by default</p>
+              <p className="text-xs text-muted-foreground">
+                Live from ERP CuttingEntry — last 30 days by default. Tap to {registerOpen ? "hide" : "show"}.
+              </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
-              <div className="space-y-1">
-                <Label htmlFor="cut-from" className="text-[11px]">
-                  From
-                </Label>
-                <Input id="cut-from" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="cut-to" className="text-[11px]">
-                  To
-                </Label>
-                <Input id="cut-to" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
-              </div>
-              <Button type="button" variant="outline" className="col-span-2 h-10 sm:h-9 sm:w-auto" onClick={() => void register.refetch()}>
-                Refresh
-              </Button>
-            </div>
-          </div>
-          <div>
-            {register.isLoading ? (
-              <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-              </div>
-            ) : register.isError ? (
-              <div className="px-4 py-6 text-sm text-destructive">{(register.error as Error)?.message || "Failed to load."}</div>
-            ) : (register.data?.length ?? 0) === 0 ? (
-              <div className="px-4 py-6 text-sm text-muted-foreground">No CuttingEntry rows in this range. Widen From/To and Refresh.</div>
-            ) : (
-              <>
-                <div className="space-y-2 p-3 md:hidden">
-                  {(register.data ?? []).map((e, i) => (
-                    <article key={`${e.companyName}-${e.entryDate}-${e.poNo}-${i}`} className="rounded-xl border border-border bg-background px-3 py-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {e.shift}</span>
-                        <span className="text-sm font-medium">{e.entryDate}</span>
-                      </div>
-                      <p className="mt-1 truncate text-sm" title={e.companyName}>{e.companyName}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {e.buyerName || "—"} · {e.poNo || "—"}
-                      </p>
-                      <div className="mt-2 grid grid-cols-4 gap-2 text-center">
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Rolls</div>
-                          <div className="text-sm font-semibold tabular-nums">{e.rolls}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Net</div>
-                          <div className="text-sm font-semibold tabular-nums">{fmt(e.netWt)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Pcs</div>
-                          <div className="text-sm font-semibold tabular-nums">{fmt(e.cutPcs)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] uppercase text-muted-foreground">Waste</div>
-                          <div className="text-sm font-semibold tabular-nums">{fmt(e.wastageKg)}</div>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
+            <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition", registerOpen && "rotate-180")} />
+          </button>
+          {registerOpen ? (
+            <>
+              <div className="grid grid-cols-2 gap-2 border-t border-border px-3 py-3 sm:flex sm:flex-wrap sm:items-end sm:gap-3 sm:px-4">
+                <div className="space-y-1">
+                  <Label htmlFor="cut-from" className="text-[11px]">
+                    From
+                  </Label>
+                  <Input id="cut-from" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
                 </div>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="min-w-[980px] w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-secondary/40 text-left">
-                        {["Date", "Shift", "Unit", "Party", "W.O.", "Rolls", "Net Wt", "Cut Pcs", "Wastage"].map((h) => (
-                          <th key={h} className="whitespace-nowrap px-2 py-2 font-semibold">
-                            {h}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className="space-y-1">
+                  <Label htmlFor="cut-to" className="text-[11px]">
+                    To
+                  </Label>
+                  <Input id="cut-to" type="date" className="h-10 w-full sm:h-9 sm:w-[10.5rem]" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
+                </div>
+                <Button type="button" variant="outline" className="col-span-2 h-10 sm:h-9 sm:w-auto" onClick={() => void register.refetch()}>
+                  Refresh
+                </Button>
+              </div>
+              <div className="border-t border-border">
+                {register.isLoading ? (
+                  <div className="flex items-center gap-2 px-4 py-6 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+                  </div>
+                ) : register.isError ? (
+                  <div className="px-4 py-6 text-sm text-destructive">{(register.error as Error)?.message || "Failed to load."}</div>
+                ) : (register.data?.length ?? 0) === 0 ? (
+                  <div className="px-4 py-6 text-sm text-muted-foreground">No CuttingEntry rows in this range. Widen From/To and Refresh.</div>
+                ) : (
+                  <>
+                    <div className="plant-portrait-cards space-y-2 p-3">
                       {(register.data ?? []).map((e, i) => (
-                        <tr key={`${e.companyName}-${e.entryDate}-${e.poNo}-${i}`} className="border-t border-border">
-                          <td className="px-2 py-1.5 whitespace-nowrap">{e.entryDate}</td>
-                          <td className="px-2 py-1.5">{e.shift}</td>
-                          <td className="px-2 py-1.5 max-w-[14rem] truncate" title={e.companyName}>
-                            {e.companyName}
-                          </td>
-                          <td className="px-2 py-1.5 max-w-[10rem] truncate">{e.buyerName || "—"}</td>
-                          <td className="px-2 py-1.5">{e.poNo || "—"}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{e.rolls}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{fmt(e.netWt)}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{fmt(e.cutPcs)}</td>
-                          <td className="px-2 py-1.5 tabular-nums">{fmt(e.wastageKg)}</td>
-                        </tr>
+                        <article key={`${e.companyName}-${e.entryDate}-${e.poNo}-${i}`} className="rounded-xl border border-border bg-background px-3 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium">{e.entryDate}</span>
+                            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {e.shift}</span>
+                          </div>
+                          <p className="mt-1.5 truncate text-sm" title={e.companyName}>{e.companyName}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {e.buyerName || "—"} · {e.poNo || "—"}
+                          </p>
+                          <div className="mt-2.5 grid grid-cols-4 gap-2 border-t border-border/50 pt-2.5 text-center">
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Rolls</div>
+                              <div className="text-sm font-semibold tabular-nums">{e.rolls}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Net</div>
+                              <div className="text-sm font-semibold tabular-nums">{fmt(e.netWt)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Pcs</div>
+                              <div className="text-sm font-semibold tabular-nums">{fmt(e.cutPcs)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] uppercase text-muted-foreground">Waste</div>
+                              <div className="text-sm font-semibold tabular-nums">{fmt(e.wastageKg)}</div>
+                            </div>
+                          </div>
+                        </article>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
+                    </div>
+                    <div className="plant-wide-layout overflow-x-auto">
+                      <table className="min-w-[980px] w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-secondary/40 text-left">
+                            {["Date", "Shift", "Unit", "Party", "W.O.", "Rolls", "Net Wt", "Cut Pcs", "Wastage"].map((h) => (
+                              <th key={h} className="whitespace-nowrap px-2 py-2 font-semibold">
+                                {h}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(register.data ?? []).map((e, i) => (
+                            <tr key={`${e.companyName}-${e.entryDate}-${e.poNo}-${i}`} className="border-t border-border">
+                              <td className="px-2 py-1.5 whitespace-nowrap">{e.entryDate}</td>
+                              <td className="px-2 py-1.5">{e.shift}</td>
+                              <td className="px-2 py-1.5 max-w-[14rem] truncate" title={e.companyName}>
+                                {e.companyName}
+                              </td>
+                              <td className="px-2 py-1.5 max-w-[10rem] truncate">{e.buyerName || "—"}</td>
+                              <td className="px-2 py-1.5">{e.poNo || "—"}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{e.rolls}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{fmt(e.netWt)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{fmt(e.cutPcs)}</td>
+                              <td className="px-2 py-1.5 tabular-nums">{fmt(e.wastageKg)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          ) : null}
         </section>
       ) : null}
 
@@ -446,9 +479,9 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
       )}
 
       {showEntryForms && (
-      <div className="space-y-4 md:space-y-5">
-      <section className="rounded-xl border border-border bg-card p-3 shadow-sm sm:p-4">
-        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-4">
+      <div className="space-y-5 md:space-y-6">
+      <section className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+        <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-4">
           <div className="space-y-1.5">
             <Label>Unit / Plant</Label>
             <SearchableSelect options={unitOptions} value={unit} onChange={setUnit} placeholder={unitPlaceholder} searchPlaceholder="Search unit…" />
@@ -534,7 +567,10 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
             <button
               key={section}
               type="button"
-              onClick={() => setActiveSection(section)}
+              onClick={() => {
+                setActiveSection(section);
+                setExpandedRowKeys(new Set());
+              }}
               className={cn(
                 "shrink-0 rounded-md px-3 py-2 text-xs font-medium",
                 activeSection === section ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary/50",
@@ -559,7 +595,11 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
             <Button
               type="button"
               variant="outline"
-              onClick={() => setSections((prev) => ({ ...prev, [activeSection]: [...prev[activeSection], blankRow()] }))}
+              onClick={() => {
+                const next = blankRow();
+                setSections((prev) => ({ ...prev, [activeSection]: [...prev[activeSection], next] }));
+                setExpandedRowKeys((prev) => new Set(prev).add(next.key));
+              }}
             >
               <Plus className="mr-1.5 h-3.5 w-3.5" />
               Add row
@@ -567,65 +607,99 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
           </div>
         </div>
 
-        {/* Mobile cutting cards */}
-        <div className="space-y-3 p-3 md:hidden">
-          {activeRows.map((row, index) => (
-            <article key={row.key} className="rounded-xl border border-border bg-background p-3">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Row {index + 1}</p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-10 text-muted-foreground"
-                  disabled={activeRows.length <= 1}
-                  onClick={() =>
-                    setSections((prev) => ({
-                      ...prev,
-                      [activeSection]:
-                        prev[activeSection].length <= 1
-                          ? prev[activeSection]
-                          : prev[activeSection].filter((r) => r.key !== row.key),
-                    }))
-                  }
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  Remove
-                </Button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    ["rollNo", "Roll No", true],
-                    ["size", "Size", false],
-                    ["reqGsm", "Req GSM", false],
-                    ["color", "Color", false],
-                    ["netWt", "Net Wt", false],
-                    ["mtr", "Mtr", false],
-                    ["cutPcs", "Cut Pcs", false],
-                    ["cutSize", "Cut Size", false],
-                    ["balance", "Balance", false],
-                    ["wastageKg", "Wastage kg", false],
-                    ["fgItemCode", "FG Item", true],
-                    ["fgCutItemCode", "FG Cut", true],
-                    ["remarks", "Remarks", true],
-                  ] as const
-                ).map(([field, label, wide]) => (
-                  <label key={field} className={cn("block space-y-1", wide && "col-span-2")}>
-                    <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
-                    <Input
-                      value={row[field]}
-                      placeholder={label}
-                      onChange={(e) => updateRow(activeSection, row.key, { [field]: e.target.value })}
-                    />
-                  </label>
-                ))}
-              </div>
-            </article>
-          ))}
+        {/* Portrait phone: collapsed cutting cards */}
+        <div className="plant-portrait-cards space-y-3 p-3">
+          {activeRows.map((row, index) => {
+            const expanded = expandedRowKeys.has(row.key);
+            return (
+              <article key={row.key} className="rounded-xl border border-border bg-background">
+                <div className="flex items-center gap-2 px-3 py-3">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    aria-expanded={expanded}
+                    onClick={() => toggleRowExpanded(row.key)}
+                  >
+                    <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition", expanded && "rotate-180")} />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Row {index + 1}</p>
+                      <p className="truncate text-xs text-muted-foreground">{row.rollNo || "Tap to enter roll"}</p>
+                    </div>
+                    <div className="ml-auto grid shrink-0 grid-cols-3 gap-3 text-right">
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Net</p>
+                        <p className="text-sm font-medium tabular-nums">{row.netWt || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Mtr</p>
+                        <p className="text-sm font-medium tabular-nums">{row.mtr || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Pcs</p>
+                        <p className="text-sm font-medium tabular-nums">{row.cutPcs || "—"}</p>
+                      </div>
+                    </div>
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-10 shrink-0 text-muted-foreground"
+                    disabled={activeRows.length <= 1}
+                    onClick={() => {
+                      setSections((prev) => ({
+                        ...prev,
+                        [activeSection]:
+                          prev[activeSection].length <= 1
+                            ? prev[activeSection]
+                            : prev[activeSection].filter((r) => r.key !== row.key),
+                      }));
+                      setExpandedRowKeys((prev) => {
+                        const next = new Set(prev);
+                        next.delete(row.key);
+                        return next;
+                      });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                {expanded ? (
+                  <div className="grid grid-cols-2 gap-3 border-t border-border/60 px-3 pb-3 pt-3">
+                    {(
+                      [
+                        ["rollNo", "Roll No", true],
+                        ["size", "Size", false],
+                        ["reqGsm", "Req GSM", false],
+                        ["color", "Color", false],
+                        ["netWt", "Net Wt", false],
+                        ["mtr", "Mtr", false],
+                        ["cutPcs", "Cut Pcs", false],
+                        ["cutSize", "Cut Size", false],
+                        ["balance", "Balance", false],
+                        ["wastageKg", "Wastage kg", false],
+                        ["fgItemCode", "FG Item", true],
+                        ["fgCutItemCode", "FG Cut", true],
+                        ["remarks", "Remarks", true],
+                      ] as const
+                    ).map(([field, label, wide]) => (
+                      <label key={field} className={cn("block space-y-1", wide && "col-span-2")}>
+                        <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
+                        <Input
+                          value={row[field]}
+                          placeholder={label}
+                          onChange={(e) => updateRow(activeSection, row.key, { [field]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
 
-        <div className="hidden overflow-x-auto md:block">
+        <div className="plant-wide-layout overflow-x-auto">
           <table className="min-w-[1300px] w-full border-collapse text-xs">
             <thead>
               <tr className="bg-secondary/40 text-left">
@@ -727,18 +801,19 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
             <div className="text-lg font-semibold tabular-nums">{fmt(totals.wastage)}</div>
           </div>
         </div>
-        <div className="app-sticky-actions fixed inset-x-0 z-20 flex gap-2 border-t border-border bg-surface/95 p-3 backdrop-blur md:static md:border-t md:bg-transparent md:p-4 md:backdrop-blur-none">
-          <Button type="button" className="flex-1 md:flex-none" onClick={() => void onSave()} disabled={busy}>
+        <div className="app-sticky-actions plant-portrait-only fixed inset-x-0 z-20 flex gap-2 border-t border-border bg-surface/95 p-3 backdrop-blur">
+          <Button type="button" className="flex-1" onClick={() => void onSave()} disabled={busy}>
             {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
             Save to ERP
           </Button>
           <Button
             type="button"
             variant="outline"
-            className="flex-1 md:flex-none"
+            className="flex-1"
             disabled={busy}
             onClick={() => {
               setSections(emptySections());
+              setExpandedRowKeys(new Set());
               setPartyName("");
               setWoNo("");
               setOrderQty("");
@@ -749,7 +824,29 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
             Clear
           </Button>
         </div>
-        <div className="pb-action md:hidden" aria-hidden />
+        <div className="hidden gap-2 border-t border-border p-4 md:flex landscape:flex">
+          <Button type="button" onClick={() => void onSave()} disabled={busy}>
+            {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : null}
+            Save to ERP
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setSections(emptySections());
+              setExpandedRowKeys(new Set());
+              setPartyName("");
+              setWoNo("");
+              setOrderQty("");
+              setBagSize("");
+              toast.success("Form cleared");
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+        <div className="pb-action plant-portrait-only" aria-hidden />
       </section>
       </div>
       )}

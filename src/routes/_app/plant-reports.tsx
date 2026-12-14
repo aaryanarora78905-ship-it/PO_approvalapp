@@ -82,13 +82,13 @@ function PlantReportsPage() {
   );
 
   return (
-    <div className="space-y-4 md:space-y-5">
-      <div>
+    <div className="space-y-5 md:space-y-6">
+      <div className="space-y-1.5">
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Plant reports</p>
         <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">
           {tab === "cutting" ? "Order Wise Cutting Entry" : "Loom Entry"}
         </h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+        <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
           {viewAll
             ? readOnlyRegister
               ? "Production admin view — ERP register across units (read-only). Save still needs CrLoomEntry / DisRoll."
@@ -99,7 +99,7 @@ function PlantReportsPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {visibleTabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.key;
@@ -109,9 +109,9 @@ function PlantReportsPage() {
               type="button"
               onClick={() => void navigate({ search: { tab: item.key }, replace: true })}
               className={cn(
-                "flex min-h-12 items-start gap-2 rounded-xl border px-3 py-2.5 text-left transition sm:min-w-[12rem] sm:flex-1 sm:flex-none",
+                "flex min-h-14 items-start gap-3 rounded-xl border px-4 py-3 text-left transition",
                 active
-                  ? "border-primary bg-primary/10 text-foreground"
+                  ? "border-primary bg-primary/10 text-foreground shadow-sm"
                   : "border-border bg-card text-muted-foreground hover:bg-secondary/40",
               )}
             >

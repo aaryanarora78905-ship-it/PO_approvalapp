@@ -14,9 +14,10 @@ public class PlantProductionService
         await using var conn = _db.CreateConnection();
         var companyId = await ScalarInt(conn, null, "SELECT TOP 1 srno FROM FactoryInfo WHERE Name = @c", ct, ("@c", company));
         var allocations = new List<object>();
+        // Formula fields live on prod_LoomformulaMaster; allocation has asize/color/bobbins/FG.
         await using (var cmd = new SqlCommand("""
-            SELECT LA.LoomNo, LA.Material, LA.Type, LA.Size, LA.WarpDNR, LA.WeftDNR, LA.WarpMesh, LA.WeftMesh,
-                   LA.RFWidth, LA.RFNo, LA.ReqGSM, LA.Sector, LA.PartyName, LA.PONO, LA.Shrinkage,
+            SELECT LA.LoomNo, LF.Material, LF.Type, ISNULL(LA.asize, LF.Size), LF.WarpDNR, LF.WeftDNR, LF.WarpMesh, LF.WeftMesh,
+                   LF.RFWidth, LF.RfNo, LA.ReqGSM, LA.Sector, LA.PartyName, LA.PONO, LF.Shrinkage,
                    LA.WarpBobin, LA.WeftBobin, LA.FGItemCode,
                    WI.ItemName, WE.ItemName, FG.ItemName,
                    ISNULL(LA.Color, ''), ISNULL(LA.AllocationType, '')
