@@ -4,13 +4,13 @@ import { useAuth } from "@/lib/auth-context";
 import { canViewAllLoomReports } from "@/lib/feature-flags";
 
 /**
- * ERP-aligned plant rights (same LoginRights / erp_security flags as production ERP menu).
+ * ERP-aligned plant rights (same LoginRights / erp_security flags as production ERP menu)
+ * plus plantmaster entryuser/approvalauth allocation for which plants appear.
  *
- * | Portal surface              | ERP form                         | Right column / access_name      |
+ * | Portal surface              | ERP form                         | Right + allocation              |
  * |-----------------------------|----------------------------------|---------------------------------|
- * | Loom Entry                  | FrmMISLOOMProductionEntryNew     | CrLoomEntry (open/save)         |
- * | Cutting Entry               | FrmCuttingEntry                  | DisRoll (menu open) / CrRoll    |
- * | Plant entry (consumption)   | FrmConsumptionMaster / tape plant| CrPlantConsumption              |
+ * | Loom Entry                  | FrmMISLOOMProductionEntryNew     | CrLoomEntry                     |
+ * | Tape Plant Consumption      | frmProductionTapePlantConsumption| CrPlantConsumption + Tape Plant |
  * | View all units              | FrmMain.IsProductionadmin        | isproductionadmin (+ Prakash)   |
  */
 export type PlantAccess = {
@@ -29,6 +29,9 @@ export type PlantAccess = {
   canViewAllUnits: boolean;
   canAccessPlantReports: boolean;
   canAccessPlantEntry: boolean;
+  /** CrPlantConsumption and Tape Plant allocated on plantmaster (or view-all). */
+  canAccessTapePlant: boolean;
+  allocatedPlants: string[];
   sourceNotes?: string;
 };
 
@@ -48,17 +51,51 @@ const EMPTY: PlantAccess = {
   canViewAllUnits: false,
   canAccessPlantReports: false,
   canAccessPlantEntry: false,
+  canAccessTapePlant: false,
+  allocatedPlants: [],
 };
+
+function normalizeAccess(raw: Partial<PlantAccess> & Record<string, unknown>, username: string): PlantAccess {
+  const allocated = Array.isArray(raw.allocatedPlants)
+    ? (raw.allocatedPlants as unknown[]).map((p) => String(p ?? "").trim()).filter(Boolean)
+    : Array.isArray(raw.AllocatedPlants)
+      ? (raw.AllocatedPlants as unknown[]).map((p) => String(p ?? "").trim()).filter(Boolean)
+      : [];
+  const canConsumption = Boolean(raw.canAccessPlantConsumption);
+  const viewAll = Boolean(raw.canViewAllUnits || raw.isProductionAdmin);
+  const hasTape = allocated.some((p) => p.toLowerCase() === "tape plant");
+  const canTapePlant =
+    raw.canAccessTapePlant !== undefined
+      ? Boolean(raw.canAccessTapePlant)
+      : canConsumption && (viewAll || hasTape);
+
+  return {
+    ...EMPTY,
+    ...raw,
+    username: (raw.username as string) || username,
+    allocatedPlants: allocated,
+    canAccessTapePlant: canTapePlant,
+    canAccessPlantConsumption: canConsumption,
+  };
+}
 
 /** Apply ViewAllUsers / isproductionadmin so register viewers always get Plant Reports. */
 function withViewAllReports(access: PlantAccess, username: string): PlantAccess {
   const legacyViewAll = canViewAllLoomReports(username);
   const canViewAllUnits = access.canViewAllUnits || access.isProductionAdmin || legacyViewAll;
+  const hasTape = access.allocatedPlants.some((p) => p.toLowerCase() === "tape plant");
+  const canAccessTapePlant =
+    access.canAccessPlantConsumption && (canViewAllUnits || hasTape || access.canAccessTapePlant);
   return {
     ...access,
     username: access.username || username,
     canViewAllUnits,
-    canAccessPlantReports: access.canAccessPlantReports || canViewAllUnits,
+    canAccessTapePlant,
+    canAccessPlantReports:
+      access.canAccessPlantReports ||
+      canViewAllUnits ||
+      access.canAccessLoomEntry ||
+      canAccessTapePlant,
   };
 }
 
@@ -88,14 +125,14 @@ export async function getPlantAccess(username: string): Promise<PlantAccess> {
     const res = await fetch(getApiUrl(`/api/plant-access?username=${encodeURIComponent(key)}`));
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      return withViewAllReports({ ...EMPTY, ...(data as PlantAccess), username: key }, key);
+      return withViewAllReports(normalizeAccess(data as Partial<PlantAccess> & Record<string, unknown>, key), key);
     }
   } catch {
     // Fall through to legacy endpoint / allow-list.
   }
 
   const legacy = await getLoomReportAccessFallback(key);
-  return withViewAllReports({ ...EMPTY, ...legacy, username: key }, key);
+  return withViewAllReports(normalizeAccess({ ...EMPTY, ...legacy }, key), key);
 }
 
 export function usePlantAccess() {
@@ -118,8 +155,8 @@ export function plantAccessDeniedMessage(access: PlantAccess | undefined, area: 
     case "cutting":
       return "No ERP right for Cutting Entry (DisRoll). Ask IT to grant the same right used in production ERP.";
     case "plant":
-      return "No ERP right for Plant Consumption (CrPlantConsumption). Ask IT to grant the same right used in production ERP.";
+      return "No ERP right / plantmaster allocation for Plant Consumption. Ask IT to grant CrPlantConsumption and allocate plants.";
     case "reports":
-      return "No ERP right for Loom Entry or Cutting Entry, and you are not a production-admin viewer. Ask IT to grant CrLoomEntry / DisRoll or isproductionadmin.";
+      return "No ERP plant rights for this login (CrLoomEntry / CrPlantConsumption + plantmaster allocation), and you are not a production-admin viewer.";
   }
 }

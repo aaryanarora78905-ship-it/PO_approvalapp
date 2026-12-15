@@ -18,9 +18,16 @@ public class PlantConsumptionController : ControllerBase
     }
 
     [HttpGet("companies")]
-    public async Task<IActionResult> Companies(CancellationToken ct)
+    public async Task<IActionResult> Companies([FromQuery] string? username, CancellationToken ct)
     {
-        try { return Ok(await _service.GetCompaniesAsync(ct)); }
+        try
+        {
+            var access = string.IsNullOrWhiteSpace(username)
+                ? null
+                : await _access.ResolveAsync(username, ct);
+            var viewAll = access?.CanViewAllUnits ?? false;
+            return Ok(await _service.GetCompaniesAsync(username, viewAll, ct));
+        }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 
@@ -33,7 +40,8 @@ public class PlantConsumptionController : ControllerBase
         try
         {
             await _access.EnsureCanAccessPlantConsumptionAsync(username, requireCreate: false, ct);
-            return Ok(await _service.GetLookupsAsync(company, ct));
+            var access = await _access.ResolveAsync(username, ct);
+            return Ok(await _service.GetLookupsAsync(company, username, access.CanViewAllUnits, ct));
         }
         catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
@@ -50,7 +58,8 @@ public class PlantConsumptionController : ControllerBase
         try
         {
             await _access.EnsureCanAccessPlantConsumptionAsync(username, requireCreate: false, ct);
-            return Ok(await _service.GetPlantSetupAsync(company, plant, date, ct));
+            var access = await _access.ResolveAsync(username, ct);
+            return Ok(await _service.GetPlantSetupAsync(company, plant, date, username, access.CanViewAllUnits, ct));
         }
         catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
@@ -130,7 +139,17 @@ public class PlantConsumptionController : ControllerBase
     {
         try
         {
-            await _access.EnsureCanAccessPlantConsumptionAsync(request.UserName, requireCreate: true, ct);
+            var access = await _access.ResolveAsync(request.UserName, ct);
+            if (!access.CanCreatePlantConsumption)
+                return StatusCode(403, new { message = "No ERP right to create Plant Consumption (CrPlantConsumption)." });
+            if (!await _access.UserCanAccessPlantAsync(
+                    request.UserName, request.Company, request.Plant, access.CanViewAllUnits, ct))
+            {
+                return StatusCode(403, new
+                {
+                    message = $"{request.Plant} is not allocated to this login on plantmaster for {request.Company}.",
+                });
+            }
             return Ok(new { groupSrNo = await _service.SaveAsync(request, ct) });
         }
         catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
@@ -144,7 +163,7 @@ public class PlantConsumptionController : ControllerBase
     {
         try
         {
-            await _access.EnsureCanAccessPlantConsumptionAsync(request.UserName, requireCreate: true, ct);
+            await _access.EnsureCanDeletePlantConsumptionAsync(request.UserName, ct);
             await _service.DeleteAsync(request, ct);
             return Ok(new { ok = true });
         }

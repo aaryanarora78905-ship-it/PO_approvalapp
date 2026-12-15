@@ -33,16 +33,9 @@ export const Route = createFileRoute("/_app/plant-consumption")({
 type EntryFamily = "consumption" | "loom" | "needle" | "lam-rolls";
 type EntryBranch = "production" | "consumption";
 
-const SAMPLE_PLANTS = ["Tape Plant", "Filler", "Yarn", "Liner Roll Plant", "Lamination"];
-const SAMPLE_COMPANIES = ["K.P. WOVEN PRIVATE LIMITED", "Plastene India Limited"];
 const NO_NAMES: string[] = [];
 const EMPTY_MATERIALS: PlantMaterial[] = [];
-const SAMPLE_MATERIALS: PlantMaterial[] = [
-  { quality: "PP", grade: "PP Raffia Natural", itemCode: "RM-PP-01", stock: 2450 },
-  { quality: "PP", grade: "PP Raffia White", itemCode: "RM-PP-02", stock: 860 },
-  { quality: "Filler", grade: "CaCO3 Filler", itemCode: "RM-FL-01", stock: 1200 },
-  { quality: "Yarn", grade: "PP Yarn 1100", itemCode: "RM-YN-01", stock: 640 },
-];
+const DEFAULT_UNIT = "Plastene India Limited (Unit -II)";
 
 const PRODUCTION_TILES: { id: Exclude<EntryFamily, "consumption">; label: string; hint: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: "loom", label: "Loom", hint: "Rolls and bobbins", icon: Factory },
@@ -90,17 +83,24 @@ function applyTape(rows: PlantLine[], tape: boolean) {
   return next;
 }
 
-function PlantConsumptionPage() {
+export function PlantConsumptionPage({
+  embedded = false,
+  lockedPlant,
+}: {
+  embedded?: boolean;
+  /** When set (e.g. "Tape Plant"), skip the wizard and open that plant form. */
+  lockedPlant?: string;
+} = {}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [company, setCompany] = useState("");
+  const [company, setCompany] = useState(DEFAULT_UNIT);
   const [entryDate, setEntryDate] = useState(todayIso);
   const [searchDate, setSearchDate] = useState(todayIso);
   const [shift, setShift] = useState("A");
   const [productionType, setProductionType] = useState("Sell");
   const [timeIn, setTimeIn] = useState("08:00:00");
   const [timeOut, setTimeOut] = useState("20:00:00");
-  const [plant, setPlant] = useState("");
+  const [plant, setPlant] = useState(lockedPlant ?? "");
   const [plantSub, setPlantSub] = useState("");
   const [product, setProduct] = useState("");
   const [sector, setSector] = useState("");
@@ -119,16 +119,23 @@ function PlantConsumptionPage() {
   const [lines, setLines] = useState<PlantLine[]>([blankLine()]);
   const [groupSrNo, setGroupSrNo] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [branch, setBranch] = useState<EntryBranch | null>(null);
-  const [family, setFamily] = useState<EntryFamily | null>(null);
+  const [branch, setBranch] = useState<EntryBranch | null>(lockedPlant ? "consumption" : null);
+  const [family, setFamily] = useState<EntryFamily | null>(lockedPlant ? "consumption" : null);
 
   const plantAccess = usePlantAccess();
   const username = user?.username ?? "";
   const canConsumption = plantAccess.data?.canAccessPlantConsumption ?? false;
   const canLoomFamily = plantAccess.data?.canAccessLoomEntry ?? false;
+  const canDelete =
+    (plantAccess.data?.isProductionAdmin ?? false) || (plantAccess.data?.canViewAllUnits ?? false);
   const canPlantPage = canConsumption || canLoomFamily;
 
-  const companies = useQuery({ queryKey: ["plant-companies"], queryFn: getPlantCompanies, staleTime: Infinity });
+  const companies = useQuery({
+    queryKey: ["plant-companies", username],
+    queryFn: () => getPlantCompanies(username),
+    staleTime: 5 * 60_000,
+    enabled: username.length > 0,
+  });
   const lookups = useQuery({
     queryKey: ["plant-lookups", company, username],
     queryFn: () => getPlantLookups(company, username),
@@ -159,10 +166,18 @@ function PlantConsumptionPage() {
   });
 
   const livePlants = lookups.data?.plants ?? NO_NAMES;
-  const plants = lookups.isLoading ? NO_NAMES : livePlants.length > 0 ? livePlants : SAMPLE_PLANTS;
+  const plants = livePlants;
   const companyNames = companies.data?.map((item) => item.name) ?? NO_NAMES;
-  const shownCompanies = companies.isLoading ? NO_NAMES : companyNames.length > 0 ? companyNames : SAMPLE_COMPANIES;
-  const connected = livePlants.includes(plant);
+  const shownCompanies = companyNames.length > 0 ? companyNames : company ? [company] : NO_NAMES;
+  const connected = Boolean(company) && plant.length > 0 && !lookups.isLoading && livePlants.includes(plant);
+
+  useEffect(() => {
+    if (lockedPlant) {
+      setBranch("consumption");
+      setFamily("consumption");
+      setPlant(lockedPlant);
+    }
+  }, [lockedPlant]);
 
   useEffect(() => {
     if (!company && shownCompanies[0]) setCompany(shownCompanies[0]);
@@ -170,8 +185,13 @@ function PlantConsumptionPage() {
 
   useEffect(() => {
     if (family !== "consumption" || lookups.isLoading || plants.length === 0) return;
+    if (lockedPlant) {
+      const match = plants.find((name) => name.toLowerCase() === lockedPlant.toLowerCase());
+      if (match && plant !== match) setPlant(match);
+      return;
+    }
     if (!plants.includes(plant)) setPlant(plants.find((name) => name.toLowerCase() === "tape plant") ?? plants[0]);
-  }, [family, lookups.isLoading, plant, plants]);
+  }, [family, lookups.isLoading, plant, plants, lockedPlant]);
 
   useEffect(() => {
     if (!setup.data) return;
@@ -181,7 +201,7 @@ function PlantConsumptionPage() {
     if (!setup.data.products.includes(product)) setProduct(setup.data.products[0] ?? "");
   }, [setup.data, plantSub, fromWh, toWh, product]);
 
-  const materialRows = materials.data && materials.data.length > 0 ? materials.data : connected ? EMPTY_MATERIALS : SAMPLE_MATERIALS;
+  const materialRows = materials.data && materials.data.length > 0 ? materials.data : EMPTY_MATERIALS;
   const qualities = useMemo(
     () => [...new Set(materialRows.map((m) => m.quality))].sort(),
     [materialRows],
@@ -311,7 +331,11 @@ function PlantConsumptionPage() {
 
   async function onSave() {
     if (!connected) {
-      toast.success("Kept on this screen. Saving starts once this plant is loaded from the server.");
+      toast.error(
+        plants.length === 0
+          ? "No ERP plant allocation for this login / unit. Check plantmaster entryuser rights."
+          : "Wait for ERP plant setup to load, then try again.",
+      );
       return;
     }
     setBusy(true);
@@ -409,17 +433,31 @@ function PlantConsumptionPage() {
 
   return (
     <div className="space-y-5">
-      <header className="app-glass flex flex-col gap-4 rounded-2xl px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Plant entry</p>
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-            {step === 1 ? "Plant entry" : step === 2 ? (branch === "production" ? "Production" : "Consumption") : productionLabel || plant || "Entry"}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {company ? `${company} · Shift ${shift}` : "Choose a company and a shift"}
-          </p>
-        </div>
-        <div className="grid w-full gap-3 sm:grid-cols-3 lg:w-[34rem]">
+      {!embedded ? (
+        <header className="app-glass flex flex-col gap-4 rounded-2xl px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">Plant entry</p>
+            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+              {step === 1 ? "Plant entry" : step === 2 ? (branch === "production" ? "Production" : "Consumption") : productionLabel || plant || "Entry"}
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {company ? `${company} · Shift ${shift}` : "Choose a company and a shift"}
+            </p>
+          </div>
+          <div className="grid w-full gap-3 sm:grid-cols-3 lg:w-[34rem]">
+            <Field label="Company">
+              <Pick value={company} onChange={setCompany} options={shownCompanies} placeholder="Company" />
+            </Field>
+            <Field label="Date">
+              <Input type="date" max={todayIso()} value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
+            </Field>
+            <Field label="Shift">
+              <Pick value={shift} onChange={setShift} options={["A", "B"]} placeholder="Shift" />
+            </Field>
+          </div>
+        </header>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Company">
             <Pick value={company} onChange={setCompany} options={shownCompanies} placeholder="Company" />
           </Field>
@@ -430,21 +468,23 @@ function PlantConsumptionPage() {
             <Pick value={shift} onChange={setShift} options={["A", "B"]} placeholder="Shift" />
           </Field>
         </div>
-      </header>
+      )}
 
-      <StepRail
-        step={step}
-        branch={branch}
-        material={step === 3 ? (family === "consumption" ? plant : productionLabel ?? "") : ""}
-        onType={() => {
-          setBranch(null);
-          setFamily(null);
-          setPlant("");
-        }}
-        onMaterial={backToMaterials}
-      />
+      {!lockedPlant ? (
+        <StepRail
+          step={step}
+          branch={branch}
+          material={step === 3 ? (family === "consumption" ? plant : productionLabel ?? "") : ""}
+          onType={() => {
+            setBranch(null);
+            setFamily(null);
+            setPlant("");
+          }}
+          onMaterial={backToMaterials}
+        />
+      ) : null}
 
-      {step === 1 && (
+      {!lockedPlant && step === 1 && (
         <section className={cn("grid gap-4", canLoomFamily && canConsumption ? "md:grid-cols-2" : "md:grid-cols-1")}>
           {canLoomFamily ? (
             <button type="button" onClick={() => chooseBranch("production")} className="flex min-h-[16rem] items-center rounded-3xl p-8 text-left card-3d">
@@ -459,15 +499,19 @@ function PlantConsumptionPage() {
         </section>
       )}
 
-      {step === 2 && branch === "consumption" && (
+      {!lockedPlant && step === 2 && branch === "consumption" && (
         <section className="space-y-3">
           <BackLink label="Production or consumption" onClick={() => { setBranch(null); setFamily(null); setPlant(""); }} />
-          {plants.length === 0 ? (
+          {lookups.isLoading ? (
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
               {Array.from({ length: 5 }, (_, index) => (
                 <div key={index} className="min-h-[11rem] animate-pulse rounded-3xl bg-card" />
               ))}
             </div>
+          ) : plants.length === 0 ? (
+            <p className="rounded-xl border border-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+              No plants allocated to this login for {company || "this unit"} (plantmaster entryuser / approvalauth).
+            </p>
           ) : (
             <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
               {plants.map((name) => {
@@ -483,7 +527,7 @@ function PlantConsumptionPage() {
         </section>
       )}
 
-      {step === 2 && branch === "production" && (
+      {!lockedPlant && step === 2 && branch === "production" && (
         <section className="space-y-3">
           <BackLink label="Production or consumption" onClick={() => { setBranch(null); setFamily(null); setPlant(""); }} />
           <div className="grid gap-4 md:grid-cols-3">
@@ -496,7 +540,7 @@ function PlantConsumptionPage() {
         </section>
       )}
 
-      {step === 3 && (
+      {!lockedPlant && step === 3 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-muted-foreground">
             {branch === "production" ? "Production" : "Consumption"}
@@ -509,6 +553,14 @@ function PlantConsumptionPage() {
           </button>
         </div>
       )}
+
+      {lockedPlant && !connected && !lookups.isLoading && company ? (
+        <p className="rounded-xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
+          {plants.length === 0
+            ? `No ERP plant allocation for this login on ${company}. Ask IT to set entryuser on plantmaster (Tape Plant).`
+            : `${lockedPlant} is not in your allocated plant list for this unit.`}
+        </p>
+      ) : null}
 
       {family === "loom" && <LoomPanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} onSaved={() => undefined} />}
       {family === "needle" && <NeedlePanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} />}
@@ -753,7 +805,9 @@ function PlantConsumptionPage() {
           </div>
           <div className="hidden flex-wrap items-center gap-2 md:flex">
             {groupSrNo && <span className="text-xs text-muted-foreground">Group {groupSrNo}</span>}
-            <button type="button" className="px-2 text-sm text-destructive hover:underline disabled:opacity-40" onClick={onDelete} disabled={busy || !groupSrNo}>Delete</button>
+            {canDelete ? (
+              <button type="button" className="px-2 text-sm text-destructive hover:underline disabled:opacity-40" onClick={onDelete} disabled={busy || !groupSrNo}>Delete</button>
+            ) : null}
             <Button type="button" variant="outline" onClick={clearForm} disabled={busy}>Clear</Button>
             <Button type="button" onClick={onSave} disabled={busy || !plant}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
