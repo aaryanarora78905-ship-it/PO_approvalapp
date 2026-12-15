@@ -48,8 +48,11 @@ function withUser(params: Record<string, string>, username?: string | null) {
   return new URLSearchParams(params).toString();
 }
 
-export function getPlantCompanies() {
-  return fetch(getApiUrl("/api/plant-consumption/companies")).then((r) =>
+export function getPlantCompanies(username?: string | null) {
+  const qs = username?.trim()
+    ? `?${new URLSearchParams({ username: username.trim() }).toString()}`
+    : "";
+  return fetch(getApiUrl(`/api/plant-consumption/companies${qs}`)).then((r) =>
     read<{ srNo: number; name: string }[]>(r),
   );
 }

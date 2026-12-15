@@ -21,7 +21,8 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_app/cutting-report")({
   beforeLoad: () => {
-    throw redirect({ to: "/plant-reports", search: { tab: "cutting" } });
+    // Cutting entry temporarily hidden from Plant Report Entry.
+    throw redirect({ to: "/plant-reports", search: { tab: "loom" } });
   },
 });
 

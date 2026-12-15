@@ -40,11 +40,12 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
   const canEnter = plantAccess.data?.canAccessLoomEntry ?? false;
   const showEntryForms = canEnter || !viewAll;
   const companies = useQuery({
-    queryKey: ["plant-companies"],
-    queryFn: getPlantCompanies,
+    queryKey: ["plant-companies", user?.username],
+    queryFn: () => getPlantCompanies(user?.username),
     staleTime: 5 * 60_000,
     retry: 2,
     refetchOnMount: "always",
+    enabled: Boolean(user?.username),
   });
   const unitOptions = useMemo(() => {
     const fromApi = (companies.data ?? []).map((c) => ({ value: c.name, label: c.name }));

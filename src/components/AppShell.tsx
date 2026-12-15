@@ -111,10 +111,13 @@ export function AppShell() {
   const routerState = useRouterState();
   const path = routerState.location.pathname;
   const plantAccess = usePlantAccess();
+  // Menu mirrors ERP: LoginRights + plantmaster allocation (fail closed while loading).
   const canPlantEntry = plantAccess.data?.canAccessPlantEntry ?? false;
-  // View-all / production admin must see this even without CrLoomEntry save rights.
   const canPlantReports =
-    (plantAccess.data?.canAccessPlantReports ?? false) || (plantAccess.data?.canViewAllUnits ?? false);
+    (plantAccess.data?.canAccessPlantReports ?? false) ||
+    (plantAccess.data?.canViewAllUnits ?? false) ||
+    (plantAccess.data?.canAccessLoomEntry ?? false) ||
+    (plantAccess.data?.canAccessTapePlant ?? false);
   const hrOnly = isHrPortalOnlyUser(user?.username);
   const exhibitionOnly = isExhibitionOnlyUser(user?.username);
   const quoteOnly = isBagQuoteOnlyUser(user?.username);

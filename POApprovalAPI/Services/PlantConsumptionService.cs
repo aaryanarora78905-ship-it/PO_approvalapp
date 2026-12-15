@@ -17,26 +17,80 @@ public class PlantConsumptionService
         _db = db;
     }
 
-    public async Task<List<object>> GetCompaniesAsync(CancellationToken ct)
+    public async Task<List<object>> GetCompaniesAsync(string? username, bool viewAll, CancellationToken ct)
     {
-        const string sql = "SELECT srno, Name FROM FactoryInfo ORDER BY Name";
+        var user = (username ?? "").Trim();
+        var sql = viewAll || user.Length == 0
+            ? "SELECT srno, Name FROM FactoryInfo ORDER BY Name"
+            : """
+              SELECT fi.srno, fi.Name
+              FROM FactoryInfo fi
+              WHERE EXISTS (
+                SELECT 1 FROM plantmaster pm WITH (NOLOCK)
+                WHERE pm.companyname = fi.Name
+                  AND (
+                    LOWER(LTRIM(RTRIM(ISNULL(pm.entryuser1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.entryuser2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.entryuser3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.entryuser4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.entryuser5, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.approvalauth1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.approvalauth2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.approvalauth3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.approvalauth4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(pm.approvalauth5, '')))) = LOWER(@u)
+                  )
+              )
+              ORDER BY fi.Name
+              """;
         var rows = new List<object>();
         await using var conn = _db.CreateConnection();
-        await using var cmd = new SqlCommand(sql, conn);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            rows.Add(new { srNo = reader.GetInt32(0), name = reader.GetString(1) });
+        await using (var cmd = new SqlCommand(sql, conn))
+        {
+            if (!viewAll && user.Length > 0)
+                cmd.Parameters.AddWithValue("@u", user);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                rows.Add(new { srNo = reader.GetInt32(0), name = reader.GetString(1) });
+        }
+        // Loom-only users may have CrLoomEntry but no plantmaster rows — fall back to all units.
+        if (rows.Count == 0 && !viewAll && user.Length > 0)
+        {
+            await using var all = new SqlCommand("SELECT srno, Name FROM FactoryInfo ORDER BY Name", conn);
+            await using var allReader = await all.ExecuteReaderAsync(ct);
+            while (await allReader.ReadAsync(ct))
+                rows.Add(new { srNo = allReader.GetInt32(0), name = allReader.GetString(1) });
+        }
         return rows;
     }
 
-    public async Task<object> GetLookupsAsync(string company, CancellationToken ct)
+    public async Task<object> GetLookupsAsync(string company, string? username, bool viewAll, CancellationToken ct)
     {
         await using var conn = _db.CreateConnection();
-        var plants = await Strings(conn, """
-            SELECT DISTINCT plantname FROM plantmaster
-            WHERE companyname = @c AND plantname IS NOT NULL AND plantname <> ''
-            ORDER BY plantname
-            """, company, ct);
+        var plants = viewAll || string.IsNullOrWhiteSpace(username)
+            ? await Strings(conn, """
+                SELECT DISTINCT plantname FROM plantmaster
+                WHERE companyname = @c AND plantname IS NOT NULL AND plantname <> ''
+                ORDER BY plantname
+                """, company, ct)
+            : await Strings(conn, """
+                SELECT DISTINCT PlantName FROM plantmaster
+                WHERE companyname = @c
+                  AND PlantName IS NOT NULL AND PlantName <> ''
+                  AND (
+                    LOWER(LTRIM(RTRIM(ISNULL(entryuser1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser5, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth5, '')))) = LOWER(@u)
+                  )
+                ORDER BY PlantName
+                """, company, ct, ("@u", username.Trim()));
         var sectors = await Strings(conn, """
             SELECT SectorName FROM sectormaster
             WHERE SectorName IS NOT NULL AND SectorName <> ''
@@ -46,24 +100,49 @@ public class PlantConsumptionService
         return new { plants, sectors, buyers };
     }
 
-    public async Task<object> GetPlantSetupAsync(string company, string plant, DateTime onDate, CancellationToken ct)
+    public async Task<object> GetPlantSetupAsync(
+        string company, string plant, DateTime onDate, string? username, bool viewAll, CancellationToken ct)
     {
         await using var conn = _db.CreateConnection();
+        var userFilter = viewAll || string.IsNullOrWhiteSpace(username)
+            ? ""
+            : """
+                  AND (
+                    LOWER(LTRIM(RTRIM(ISNULL(entryuser1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser5, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth5, '')))) = LOWER(@u)
+                  )
+                """;
+        var userParam = viewAll || string.IsNullOrWhiteSpace(username)
+            ? Array.Empty<(string, object)>()
+            : new[] { ("@u", (object)username.Trim()) };
+
         var subs = await Strings(conn, """
             SELECT DISTINCT plantsubname FROM plantsubmaster
             WHERE companyname = @c AND plantname = @p AND plantsubname IS NOT NULL
             ORDER BY plantsubname
             """, company, ct, ("@p", plant));
-        var fromWh = await Strings(conn, """
+        var fromWh = await Strings(conn, $"""
             SELECT DISTINCT fromwarehouse FROM plantmaster
-            WHERE companyname = @c AND plantname = @p AND fromwarehouse IS NOT NULL AND fromwarehouse <> ''
+            WHERE companyname = @c AND plantname = @p
+              AND fromwarehouse IS NOT NULL AND fromwarehouse <> ''
+              {userFilter}
             ORDER BY fromwarehouse
-            """, company, ct, ("@p", plant));
-        var toWh = await Strings(conn, """
+            """, company, ct, Combine(("@p", plant), userParam));
+        var toWh = await Strings(conn, $"""
             SELECT DISTINCT towarehouse FROM plantmaster
-            WHERE companyname = @c AND plantname = @p AND towarehouse IS NOT NULL AND towarehouse <> ''
+            WHERE companyname = @c AND plantname = @p
+              AND towarehouse IS NOT NULL AND towarehouse <> ''
+              {userFilter}
             ORDER BY towarehouse
-            """, company, ct, ("@p", plant));
+            """, company, ct, Combine(("@p", plant), userParam));
         var products = await Strings(conn, """
             SELECT DISTINCT itemname FROM warehouse WITH (NOLOCK)
             WHERE companyname = @c
@@ -77,6 +156,15 @@ public class PlantConsumptionService
             ORDER BY itemname
             """, company, ct, ("@p", plant), ("@d", onDate.Date));
         return new { subs, fromWarehouses = fromWh, toWarehouses = toWh, products };
+    }
+
+    private static (string, object)[] Combine((string, object) first, (string, object)[] rest)
+    {
+        if (rest.Length == 0) return [first];
+        var all = new (string, object)[rest.Length + 1];
+        all[0] = first;
+        Array.Copy(rest, 0, all, 1, rest.Length);
+        return all;
     }
 
     public async Task<List<object>> GetMaterialsAsync(string company, string warehouse, DateTime onDate, CancellationToken ct)
@@ -235,6 +323,7 @@ public class PlantConsumptionService
         var plant = request.Plant.Trim();
         var isLam = plant.Equals("Lamination", StringComparison.OrdinalIgnoreCase);
         var isTape = plant.Equals("Tape Plant", StringComparison.OrdinalIgnoreCase);
+        // Allocation check is enforced by the controller via PlantAccessService.
         var lines = PrepareLines(request.Lines, isTape);
         if (lines.Count == 0)
             throw new ArgumentException("Add at least one material with a quantity.");
@@ -260,10 +349,12 @@ public class PlantConsumptionService
             if (request.GroupSrNo is > 0)
                 await ReverseAsync(conn, tx, request.Company, request.Plant, request.FromWarehouse, request.ToWarehouse, request.GroupSrNo.Value, ct);
 
+            // Avoid UPDLOCK/HOLDLOCK here — those wait on ERP locks and were timing out saves.
+            // Stock is re-checked by the UPDATE rowcount below (same practical pattern as ERP).
             foreach (var line in lines)
             {
                 var stock = await ScalarDecimal(conn, tx, """
-                    SELECT ROUND(ISNULL(StkInHand, 0), 2) FROM warehouse WITH (UPDLOCK, HOLDLOCK)
+                    SELECT ROUND(ISNULL(StkInHand, 0), 2) FROM warehouse WITH (NOLOCK)
                     WHERE companyname = @c AND warehousename = @w AND subgroupname = @q AND itemname = @g
                     """, ct,
                     ("@c", request.Company), ("@w", request.FromWarehouse), ("@q", line.quality), ("@g", line.grade));
@@ -273,7 +364,7 @@ public class PlantConsumptionService
 
             var group = request.GroupSrNo is > 0
                 ? request.GroupSrNo.Value
-                : await ScalarInt(conn, tx, "SELECT ISNULL(MAX(GroupSrNo), 0) + 1 FROM TapePlantConsumption WITH (UPDLOCK, HOLDLOCK)", ct);
+                : await ScalarInt(conn, tx, "SELECT ISNULL(MAX(GroupSrNo), 0) + 1 FROM TapePlantConsumption WITH (NOLOCK)", ct);
 
             var hod = await IsApprover(conn, tx, request, ct) ? "Approved" : "Pending";
             var exciseBlank = await ScalarString(conn, tx, """
@@ -578,7 +669,7 @@ public class PlantConsumptionService
         SqlConnection conn, SqlTransaction tx, PlantConsumptionSaveRequest request,
         List<(string quality, string grade, decimal qty)> lines, decimal net, decimal waste, bool isLam, CancellationToken ct, int group)
     {
-        var journalNo = await ScalarInt(conn, tx, "SELECT ISNULL(MAX(srno), 0) + 1 FROM stockJournalProd WITH (UPDLOCK, HOLDLOCK)", ct);
+        var journalNo = await ScalarInt(conn, tx, "SELECT ISNULL(MAX(srno), 0) + 1 FROM stockJournalProd WITH (NOLOCK)", ct);
         var outside = request.ProductionType.Equals("Outside Job", StringComparison.OrdinalIgnoreCase);
         var prodType = outside ? "Outside Production" : "Production";
         var consType = outside ? "Outside consumption" : "consumption";
@@ -613,7 +704,11 @@ public class PlantConsumptionService
     private static async Task<int> SaveRecordLogAsync(
         SqlConnection conn, SqlTransaction tx, PlantConsumptionSaveRequest request, string year, CancellationToken ct)
     {
-        await using var cmd = new SqlCommand("dbo.sp_SaveRecordLog", conn, tx) { CommandType = System.Data.CommandType.StoredProcedure };
+        await using var cmd = new SqlCommand("dbo.sp_SaveRecordLog", conn, tx)
+        {
+            CommandType = System.Data.CommandType.StoredProcedure,
+            CommandTimeout = SaveCommandTimeoutSeconds,
+        };
         cmd.Parameters.AddWithValue("@RecordLogId", DBNull.Value);
         cmd.Parameters.AddWithValue("@UserName", string.IsNullOrWhiteSpace(request.UserName) ? "" : request.UserName.Trim());
         cmd.Parameters.AddWithValue("@Flag", "RG");
@@ -672,21 +767,24 @@ public class PlantConsumptionService
     private static async Task BlockIfYesterdayPending(SqlConnection conn, SqlTransaction tx, PlantConsumptionSaveRequest request, CancellationToken ct)
     {
         var flag = await ScalarInt(conn, tx, """
-            SELECT ISNULL(FlagValue, 0) FROM ProfileFlag
+            SELECT ISNULL(FlagValue, 0) FROM ProfileFlag WITH (NOLOCK)
             WHERE Flagname = 'IsApproval' AND Companyname = @c
             """, ct, ("@c", request.Company));
         if (flag != 1) return;
         var yesterday = request.EntryDate.Date.AddDays(-1);
+        var dayEnd = yesterday.AddDays(1);
         var hod = await ScalarInt(conn, tx, """
-            SELECT COUNT(*) FROM TapePlantConsumption
-            WHERE hodapprove = 'Pending' AND PlantName = @p AND CAST(sysDate AS date) = @d AND companyname = @c
-            """, ct, ("@p", request.Plant.Trim()), ("@d", yesterday), ("@c", request.Company));
+            SELECT COUNT(*) FROM TapePlantConsumption WITH (NOLOCK)
+            WHERE hodapprove = 'Pending' AND PlantName = @p AND companyname = @c
+              AND sysDate >= @d AND sysDate < @d2
+            """, ct, ("@p", request.Plant.Trim()), ("@d", yesterday), ("@d2", dayEnd), ("@c", request.Company));
         if (hod > 0)
             throw new InvalidOperationException("Plant HOD approval is pending for the previous date.");
         var excise = await ScalarInt(conn, tx, """
-            SELECT COUNT(*) FROM TapePlantConsumption
-            WHERE exciseapprove = 'Pending' AND PlantName = @p AND CAST(sysDate AS date) = @d AND companyname = @c
-            """, ct, ("@p", request.Plant.Trim()), ("@d", yesterday), ("@c", request.Company));
+            SELECT COUNT(*) FROM TapePlantConsumption WITH (NOLOCK)
+            WHERE exciseapprove = 'Pending' AND PlantName = @p AND companyname = @c
+              AND sysDate >= @d AND sysDate < @d2
+            """, ct, ("@p", request.Plant.Trim()), ("@d", yesterday), ("@d2", dayEnd), ("@c", request.Company));
         if (excise > 0)
             throw new InvalidOperationException("Excise approval is pending for the previous date.");
     }
@@ -749,9 +847,11 @@ public class PlantConsumptionService
         }).ToList();
     }
 
+    private const int SaveCommandTimeoutSeconds = 120;
+
     private static async Task<int> Exec(SqlConnection conn, SqlTransaction tx, string sql, CancellationToken ct, params (string, object)[] args)
     {
-        await using var cmd = new SqlCommand(sql, conn, tx);
+        await using var cmd = new SqlCommand(sql, conn, tx) { CommandTimeout = SaveCommandTimeoutSeconds };
         foreach (var (name, value) in args)
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return await cmd.ExecuteNonQueryAsync(ct);
@@ -777,7 +877,7 @@ public class PlantConsumptionService
 
     private static async Task<object?> Scalar(SqlConnection conn, SqlTransaction tx, string sql, CancellationToken ct, params (string, object)[] args)
     {
-        await using var cmd = new SqlCommand(sql, conn, tx);
+        await using var cmd = new SqlCommand(sql, conn, tx) { CommandTimeout = SaveCommandTimeoutSeconds };
         foreach (var (name, value) in args)
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return await cmd.ExecuteScalarAsync(ct);

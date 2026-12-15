@@ -53,6 +53,16 @@ public class PlantAccessService
         var viewAll = prodAdmin || viewAllConfig;
         var canLoom = crLoom || disLoom;
         var canCutting = disRoll || crRoll;
+        var canConsumption = crPlant || disPlant;
+        // Skip full plant list for production-admin / view-all (was slow and not needed for menu flags).
+        var allocatedPlants = viewAll
+            ? new List<string>()
+            : await LoadAllocatedPlantNamesAsync(user, viewAll: false, ct);
+        var hasTapePlant = viewAll || allocatedPlants.Any(p =>
+            p.Equals("Tape Plant", StringComparison.OrdinalIgnoreCase));
+        // Cutting UI is temporarily hidden — do not surface Plant Reports for DisRoll-only logins.
+        var canReports = canLoom || (canConsumption && (viewAll || allocatedPlants.Count > 0)) || viewAll;
+        var canTapeUi = canConsumption && (viewAll || hasTapePlant);
 
         return new PlantAccessDto
         {
@@ -65,16 +75,109 @@ public class PlantAccessService
             CanAccessCuttingEntry = canCutting,
             CanCreateRoll = crRoll,
             CanDisplayRoll = disRoll,
-            CanAccessPlantConsumption = crPlant || disPlant,
+            CanAccessPlantConsumption = canConsumption,
             CanCreatePlantConsumption = crPlant,
             IsProductionAdmin = prodAdmin,
             CanViewAllUnits = viewAll,
-            // View-all / production admin must see Plant Reports + ERP register without save rights.
-            CanAccessPlantReports = canLoom || canCutting || viewAll,
-            CanAccessPlantEntry = crPlant || disPlant || crLoom || disLoom,
+            CanAccessPlantReports = canReports,
+            CanAccessPlantEntry = canConsumption || canLoom,
+            CanAccessTapePlant = canTapeUi,
+            AllocatedPlants = allocatedPlants,
             SourceNotes =
-                "LoginRights CrLoomEntry/DisRoll/CrPlantConsumption/isproductionadmin + erp_security ACCESS_TYPE.DISPLAY + LoomReport:ViewAllUsers",
+                "LoginRights + plantmaster entryuser/approvalauth + erp_security DISPLAY + LoomReport:ViewAllUsers",
         };
+    }
+
+    /// <summary>Same plantmaster entryuser/approvalauth filter ERP GetPlantList_userWise uses.</summary>
+    public async Task<bool> UserCanAccessPlantAsync(
+        string? username, string company, string plant, bool viewAll, CancellationToken ct = default)
+    {
+        if (viewAll) return true;
+        var user = (username ?? "").Trim();
+        var plantName = (plant ?? "").Trim();
+        var companyName = (company ?? "").Trim();
+        if (user.Length == 0 || plantName.Length == 0 || companyName.Length == 0) return false;
+
+        try
+        {
+            await using var conn = _db.CreateConnection();
+            await using var cmd = new SqlCommand("""
+                SELECT COUNT(*) FROM plantmaster WITH (NOLOCK)
+                WHERE companyname = @c
+                  AND LOWER(LTRIM(RTRIM(PlantName))) = LOWER(@p)
+                  AND (
+                    LOWER(LTRIM(RTRIM(ISNULL(entryuser1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(entryuser5, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth1, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth2, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth3, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth4, '')))) = LOWER(@u)
+                    OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth5, '')))) = LOWER(@u)
+                  )
+                """, conn);
+            cmd.Parameters.AddWithValue("@c", companyName);
+            cmd.Parameters.AddWithValue("@p", plantName);
+            cmd.Parameters.AddWithValue("@u", user);
+            var count = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct) ?? 0);
+            return count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<List<string>> LoadAllocatedPlantNamesAsync(string username, bool viewAll, CancellationToken ct)
+    {
+        var plants = new List<string>();
+        try
+        {
+            await using var conn = _db.CreateConnection();
+            await using var cmd = new SqlCommand(
+                viewAll
+                    ? """
+                      SELECT DISTINCT LTRIM(RTRIM(PlantName))
+                      FROM plantmaster WITH (NOLOCK)
+                      WHERE PlantName IS NOT NULL AND LTRIM(RTRIM(PlantName)) <> ''
+                      ORDER BY 1
+                      """
+                    : """
+                      SELECT DISTINCT LTRIM(RTRIM(PlantName))
+                      FROM plantmaster WITH (NOLOCK)
+                      WHERE PlantName IS NOT NULL AND LTRIM(RTRIM(PlantName)) <> ''
+                        AND (
+                          LOWER(LTRIM(RTRIM(ISNULL(entryuser1, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(entryuser2, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(entryuser3, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(entryuser4, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(entryuser5, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth1, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth2, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth3, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth4, '')))) = LOWER(@u)
+                          OR LOWER(LTRIM(RTRIM(ISNULL(approvalauth5, '')))) = LOWER(@u)
+                        )
+                      ORDER BY 1
+                      """,
+                conn);
+            if (!viewAll)
+                cmd.Parameters.AddWithValue("@u", username);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                if (reader.IsDBNull(0)) continue;
+                var name = Convert.ToString(reader.GetValue(0))?.Trim() ?? "";
+                if (name.Length > 0) plants.Add(name);
+            }
+        }
+        catch
+        {
+            // Allocation lookup optional if plantmaster briefly unavailable.
+        }
+        return plants;
     }
 
     public async Task EnsureCanAccessLoomAsync(string? username, bool requireCreate, CancellationToken ct = default)
@@ -118,6 +221,14 @@ public class PlantAccessService
 
         if (!access.CanAccessPlantConsumption)
             throw new UnauthorizedAccessException("No ERP right to open Plant Consumption (CrPlantConsumption).");
+    }
+
+    /// <summary>ERP frmProductionTapePlantConsumption delete is production-admin only.</summary>
+    public async Task EnsureCanDeletePlantConsumptionAsync(string? username, CancellationToken ct = default)
+    {
+        var access = await ResolveAsync(username, ct);
+        if (!access.IsProductionAdmin && !access.CanViewAllUnits)
+            throw new UnauthorizedAccessException("Only production admin can delete Tape Plant / plant consumption entries.");
     }
 
     public bool IsViewAllAllowlisted(string? username)
@@ -237,5 +348,9 @@ public class PlantAccessDto
     public bool CanViewAllUnits { get; set; }
     public bool CanAccessPlantReports { get; set; }
     public bool CanAccessPlantEntry { get; set; }
+    /// <summary>CrPlantConsumption and Tape Plant appears on plantmaster for this login (or view-all).</summary>
+    public bool CanAccessTapePlant { get; set; }
+    /// <summary>Distinct plant names from plantmaster for this login (all companies when view-all).</summary>
+    public List<string> AllocatedPlants { get; set; } = new();
     public string SourceNotes { get; set; } = "";
 }
