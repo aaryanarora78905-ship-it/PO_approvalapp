@@ -112,7 +112,6 @@ export function AppShell() {
   const path = routerState.location.pathname;
   const plantAccess = usePlantAccess();
   // Menu mirrors ERP: LoginRights + plantmaster allocation (fail closed while loading).
-  const canPlantEntry = plantAccess.data?.canAccessPlantEntry ?? false;
   const canPlantReports =
     (plantAccess.data?.canAccessPlantReports ?? false) ||
     (plantAccess.data?.canViewAllUnits ?? false) ||
@@ -392,17 +391,6 @@ export function AppShell() {
       label: "Daily Production",
       match: (p) => p.startsWith("/daily-production"),
     },
-    ...(canPlantEntry
-      ? [
-          {
-            to: "/plant-consumption" as const,
-            icon: Factory,
-            label: "Plant entry",
-            shortLabel: "Entry",
-            match: (p: string) => p.startsWith("/plant-consumption"),
-          },
-        ]
-      : []),
     ...(canPlantReports
       ? [
           {
@@ -526,9 +514,7 @@ export function AppShell() {
     };
     const po = approvalNav.find((item) => item.to === "/pending");
     const pay = approvalNav.find((item) => item.to === "/payments");
-    const plant =
-      reportNav.find((item) => item.to === "/plant-reports") ??
-      reportNav.find((item) => item.to === "/plant-consumption");
+    const plant = reportNav.find((item) => item.to === "/plant-reports");
     return [dash, po, pay, plant].filter(Boolean) as NavItem[];
   })();
 

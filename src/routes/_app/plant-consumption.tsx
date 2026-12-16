@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, Cable, ChevronLeft, Cylinder, Factory, Layers, Loader2, ScrollText, Spline } from "lucide-react";
 import { toast } from "sonner";
@@ -26,8 +26,10 @@ import {
 } from "@/lib/plant-consumption-api";
 
 export const Route = createFileRoute("/_app/plant-consumption")({
-  head: () => ({ meta: [{ title: "Plant entry — PO Portal" }] }),
-  component: PlantConsumptionPage,
+  beforeLoad: () => {
+    // Standalone Plant entry wizard removed — Loom/Tape live under Plant Report Entry.
+    throw redirect({ to: "/plant-reports", search: { tab: "loom" } });
+  },
 });
 
 type EntryFamily = "consumption" | "loom" | "needle" | "lam-rolls";
