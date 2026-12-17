@@ -1643,7 +1643,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
 
         var from = dateFrom.Date;
         var to = dateTo.Date;
-        var cacheKey = $"sales-ic-products-v2:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}";
+        var cacheKey = $"sales-ic-products-v4:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}";
         var loaded = await CachedAsync(
             cacheKey,
             refresh,
@@ -1655,10 +1655,17 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
 
         var slice = await ResolveSliceCompaniesAsync(company);
         var rows = FilterByCompany(loaded.Rows, slice, r => r.FromCompany)
+            .Select(r =>
+            {
+                r.Deptt = NormalizeIcDeptt(r.Deptt);
+                return r;
+            })
+            .Where(r => IsIcSalesDeptt(r.Deptt))
             .OrderByDescending(r => r.Amount)
             .ThenBy(r => r.FromCompany, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.ToCompany, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.SaleType, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Deptt, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.ProductName, StringComparer.OrdinalIgnoreCase)
             .Select((r, i) => new IntercompanySalesProductRowDto
             {
@@ -1667,6 +1674,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
                 FromCompany = r.FromCompany,
                 ToCompany = r.ToCompany,
                 SaleType = r.SaleType,
+                Deptt = r.Deptt,
                 ProductName = r.ProductName,
                 Quantity = Math.Round(r.Quantity, 2),
                 Amount = Math.Round(r.Amount, 0),
@@ -1683,7 +1691,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
             DateTo = to.ToString("yyyy-MM-dd"),
             Source = loaded.Source,
             Note =
-                "Intercompany buyers only (IsInterCompany=yes); excludes inter-unit via fn_Get_Ledger_InterUnit and InterUnit InvType.",
+                "Intercompany buyers only (IsInterCompany=yes); excludes inter-unit via fn_Get_Ledger_InterUnit and InterUnit InvType. Item Deptt RM/SF/FG from Item master (SM treated as SF).",
         };
     }
 
@@ -1695,7 +1703,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
         {
             var fromVoucher = await TryLoadIntercompanySalesFromVoucherAsync(viewName, dateFrom, dateTo);
             if (fromVoucher is { Count: > 0 })
-                return (fromVoucher, $"{viewName}+SalesVoucherItem");
+                return (fromVoucher, $"{viewName}+SalesVoucherItem+Item");
         }
 
         var fromEbidta = await TryLoadIntercompanySalesFromEbidtaAsync(dateFrom, dateTo);
@@ -1728,10 +1736,23 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
         var masterCols = await GetViewColumnsAsync(connection, "CommonLedgerMaster");
         var icCol = FirstExisting(masterCols, new[] { "IsInterCompany" });
         var countryCol = FirstExisting(masterCols, CountryColumnCandidates);
+        var itemMasterCols = await GetViewColumnsAsync(connection, "Item");
+        var masterDeptCol = FirstExisting(itemMasterCols, new[] { "Deptt", "Dept", "Department" });
+        var masterItemCodeCol = FirstExisting(itemMasterCols, new[] { "ItemCode", "ITEMCODE", "itemcode" });
+        var masterCompanyCol = FirstExisting(itemMasterCols, CompanyColumnCandidates);
+        var masterItemNameCol = FirstExisting(itemMasterCols, new[] { "ItemName", "ITEMNAME", "itemMasterName" });
+        var lineDeptCol = FirstExisting(itemCols, new[] { "Deptt", "Dept", "Department" });
 
         if (partyCol == null || dateCol == null || companyCol == null || invCol == null
             || itemNameCol == null || qtyCol == null || amountCol == null
             || itemInvCol == null || itemCompanyCol == null || icCol == null)
+            return null;
+
+        var canJoinItemByCode = masterDeptCol != null && masterCompanyCol != null
+            && masterItemCodeCol != null && itemCodeCol != null;
+        var canJoinItemByName = masterDeptCol != null && masterCompanyCol != null
+            && masterItemNameCol != null;
+        if (!canJoinItemByCode && !canJoinItemByName && lineDeptCol == null)
             return null;
 
         var partySql = Bracket(partyCol);
@@ -1783,11 +1804,47 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
             saleTypeExpr = "N'Domestic'";
         }
 
+        string deptJoinSql;
+        string deptRawExpr;
+        if (canJoinItemByCode || canJoinItemByName)
+        {
+            var itemKeyCol = canJoinItemByCode ? Bracket(masterItemCodeCol!) : Bracket(masterItemNameCol!);
+            var lineKeySql = canJoinItemByCode ? $"svi.{Bracket(itemCodeCol!)}" : $"svi.{itemNameSql}";
+            deptJoinSql = $@"
+LEFT JOIN (
+    SELECT
+        {Bracket(masterCompanyCol!)} AS CompanyName,
+        {itemKeyCol} AS ItemKey,
+        MAX(LTRIM(RTRIM(ISNULL({Bracket(masterDeptCol!)}, N'')))) AS Deptt
+    FROM dbo.Item WITH (NOLOCK)
+    GROUP BY {Bracket(masterCompanyCol!)}, {itemKeyCol}
+) itmDept
+    ON itmDept.CompanyName = svi.{itemCompanySql}
+   AND itmDept.ItemKey = {lineKeySql}";
+            deptRawExpr = lineDeptCol == null
+                ? "LTRIM(RTRIM(ISNULL(itmDept.Deptt, N'')))"
+                : $"LTRIM(RTRIM(ISNULL(NULLIF(itmDept.Deptt, N''), ISNULL(svi.{Bracket(lineDeptCol)}, N''))))";
+        }
+        else
+        {
+            deptJoinSql = "";
+            deptRawExpr = $"LTRIM(RTRIM(ISNULL(svi.{Bracket(lineDeptCol!)}, N'')))";
+        }
+
+        var deptExpr = $@"CASE UPPER({deptRawExpr})
+            WHEN N'SM' THEN N'SF'
+            WHEN N'RM' THEN N'RM'
+            WHEN N'SF' THEN N'SF'
+            WHEN N'FG' THEN N'FG'
+            ELSE N''
+        END";
+
         var sql = $@"
 SELECT
     LTRIM(RTRIM(ISNULL(pv.{companySql}, N''))) AS FromCompany,
     LTRIM(RTRIM(ISNULL(pv.{partySql}, N''))) AS ToCompany,
     {saleTypeExpr} AS SaleType,
+    {deptExpr} AS Deptt,
     CASE WHEN {productExpr} = N'' THEN N'(No product name)' ELSE {productExpr} END AS ProductName,
     SUM(CAST(ISNULL(svi.{qtySql}, 0) AS float)) AS Quantity,
     SUM(CAST(ISNULL(svi.{amountSql}, 0) AS float)) AS Amount
@@ -1797,6 +1854,7 @@ INNER JOIN dbo.SalesVoucherItem svi WITH (NOLOCK)
    AND svi.{itemInvSql} = pv.{invSql}
 INNER JOIN dbo.CommonLedgerMaster cm WITH (NOLOCK)
     ON cm.LedgerName = pv.{partySql}
+{deptJoinSql}
 WHERE CAST(pv.{dateSql} AS date) BETWEEN @DateFrom AND @DateTo
   AND pv.{partySql} IS NOT NULL
   AND pv.{partySql} <> N''
@@ -1804,10 +1862,12 @@ WHERE CAST(pv.{dateSql} AS date) BETWEEN @DateFrom AND @DateTo
   AND dbo.fn_Get_Ledger_InterUnit(pv.{companySql}, pv.{partySql}, CONVERT(date, pv.{dateSql})) <> 1
   {interUnitInvSql}
   AND {productExpr} <> N''
+  AND {deptExpr} IN (N'RM', N'SF', N'FG')
 GROUP BY
     LTRIM(RTRIM(ISNULL(pv.{companySql}, N''))),
     LTRIM(RTRIM(ISNULL(pv.{partySql}, N''))),
     {saleTypeExpr},
+    {deptExpr},
     CASE WHEN {productExpr} = N'' THEN N'(No product name)' ELSE {productExpr} END";
 
         try
@@ -1837,6 +1897,14 @@ GROUP BY
         var partyCol = FirstExisting(ebidtaCols, PartyColumnCandidates)
             ?? FirstExisting(ebidtaCols, PurchasePartyColumnCandidates);
         var saleTypeCol = FirstExisting(ebidtaCols, new[] { "SalesPurchase", "Sales_Type", "SaleType" });
+        var ebidtaDeptCol = FirstExisting(ebidtaCols, new[] { "Deptt", "Dept", "Department" });
+        var ebidtaItemNameCol = FirstExisting(ebidtaCols, new[] { "ItemName", "ITEMNAME", "ProductName" });
+        var ebidtaItemCodeCol = FirstExisting(ebidtaCols, new[] { "ItemCode", "ITEMCODE", "itemcode" });
+        var itemMasterCols = await GetViewColumnsAsync(connection, "Item");
+        var masterDeptCol = FirstExisting(itemMasterCols, new[] { "Deptt", "Dept", "Department" });
+        var masterItemCodeCol = FirstExisting(itemMasterCols, new[] { "ItemCode", "ITEMCODE", "itemcode" });
+        var masterCompanyCol = FirstExisting(itemMasterCols, CompanyColumnCandidates);
+        var masterItemNameCol = FirstExisting(itemMasterCols, new[] { "ItemName", "ITEMNAME", "itemMasterName" });
         var productExpr = ebidtaCols.Contains("SubGroupName") && ebidtaCols.Contains("Groupname")
             ? @"LTRIM(RTRIM(
                 ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(SubGroupName, N''))), N''),
@@ -1857,22 +1925,68 @@ GROUP BY
             : $"LTRIM(RTRIM(ISNULL({Bracket(partyCol)}, N'')))";
         var toCompanyGroup = partyCol == null ? "" : $", {toCompanyExpr}";
 
+        string deptJoinSql = "";
+        string deptRawExpr;
+        if (ebidtaDeptCol != null)
+        {
+            deptRawExpr = $"LTRIM(RTRIM(ISNULL({Bracket(ebidtaDeptCol)}, N'')))";
+        }
+        else if (masterDeptCol != null && masterCompanyCol != null
+                 && ((ebidtaItemCodeCol != null && masterItemCodeCol != null)
+                     || (masterItemNameCol != null && (ebidtaItemNameCol != null || ebidtaCols.Contains("SubGroupName")))))
+        {
+            var itemKeyCol = ebidtaItemCodeCol != null && masterItemCodeCol != null
+                ? Bracket(masterItemCodeCol)
+                : Bracket(masterItemNameCol!);
+            var ebidtaKeySql = ebidtaItemCodeCol != null && masterItemCodeCol != null
+                ? Bracket(ebidtaItemCodeCol)
+                : (ebidtaItemNameCol != null ? Bracket(ebidtaItemNameCol) : "SubGroupName");
+            deptJoinSql = $@"
+LEFT JOIN (
+    SELECT
+        {Bracket(masterCompanyCol)} AS CompanyName,
+        {itemKeyCol} AS ItemKey,
+        MAX(LTRIM(RTRIM(ISNULL({Bracket(masterDeptCol)}, N'')))) AS Deptt
+    FROM dbo.Item WITH (NOLOCK)
+    GROUP BY {Bracket(masterCompanyCol)}, {itemKeyCol}
+) itmDept
+    ON itmDept.CompanyName = CompanyName
+   AND itmDept.ItemKey = {ebidtaKeySql}";
+            deptRawExpr = "LTRIM(RTRIM(ISNULL(itmDept.Deptt, N'')))";
+        }
+        else
+        {
+            return new List<IntercompanySalesProductLeaf>();
+        }
+
+        var deptExpr = $@"CASE UPPER({deptRawExpr})
+            WHEN N'SM' THEN N'SF'
+            WHEN N'RM' THEN N'RM'
+            WHEN N'SF' THEN N'SF'
+            WHEN N'FG' THEN N'FG'
+            ELSE N''
+        END";
+
         var sql = $@"
 SELECT
     LTRIM(RTRIM(ISNULL(CompanyName, N''))) AS FromCompany,
     {toCompanyExpr} AS ToCompany,
     {saleTypeExpr} AS SaleType,
+    {deptExpr} AS Deptt,
     {productExpr} AS ProductName,
     ROUND(SUM(ISNULL(netwt, 0)), 2) AS Quantity,
     ROUND(SUM(ISNULL(Amount, 0)), 0) AS Amount
 FROM dbo.vw_Sales_EBIDTA WITH (NOLOCK)
+{deptJoinSql}
 WHERE invdate BETWEEN @DateFrom AND @DateTo
   AND InterGroup = N'Intergroup'
   AND LTRIM(RTRIM(ISNULL({productExpr}, N''))) <> N''
+  AND {deptExpr} IN (N'RM', N'SF', N'FG')
   {(partyCol != null ? $"AND {toCompanyExpr} <> N''" : "")}
 GROUP BY
     LTRIM(RTRIM(ISNULL(CompanyName, N''))){toCompanyGroup},
     {saleTypeExpr},
+    {deptExpr},
     {productExpr}";
 
         try
@@ -1894,10 +2008,29 @@ GROUP BY
         public string FromCompany { get; set; } = "";
         public string ToCompany { get; set; } = "";
         public string SaleType { get; set; } = "";
+        public string Deptt { get; set; } = "";
         public string ProductName { get; set; } = "";
         public double Quantity { get; set; }
         public double Amount { get; set; }
     }
+
+    /// <summary>Item.Deptt RM/SF/FG; SM is treated as SF (ERP item master uses SF, not SM).</summary>
+    private static string NormalizeIcDeptt(string? deptt)
+    {
+        var d = (deptt ?? "").Trim();
+        if (d.Equals("SM", StringComparison.OrdinalIgnoreCase))
+            return "SF";
+        if (d.Equals("RM", StringComparison.OrdinalIgnoreCase))
+            return "RM";
+        if (d.Equals("SF", StringComparison.OrdinalIgnoreCase))
+            return "SF";
+        if (d.Equals("FG", StringComparison.OrdinalIgnoreCase))
+            return "FG";
+        return d.ToUpperInvariant();
+    }
+
+    private static bool IsIcSalesDeptt(string deptt) =>
+        deptt is "RM" or "SF" or "FG";
 
     private sealed class IntercompanySalesProductCacheEntry
     {
@@ -3803,6 +3936,7 @@ public class IntercompanySalesProductRowDto
     public string FromCompany { get; set; } = "";
     public string ToCompany { get; set; } = "";
     public string SaleType { get; set; } = "";
+    public string Deptt { get; set; } = "";
     public string ProductName { get; set; } = "";
     public double Quantity { get; set; }
     public double Amount { get; set; }

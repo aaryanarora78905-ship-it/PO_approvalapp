@@ -226,6 +226,8 @@ export interface IntercompanySalesProductItem {
   fromCompany: string;
   toCompany: string;
   saleType: "Domestic" | "Export" | string;
+  /** Item master Deptt: RM / SF / FG (SM is treated as SF). */
+  deptt: string;
   productName: string;
   quantity: number;
   amount: number;

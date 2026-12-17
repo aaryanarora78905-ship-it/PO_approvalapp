@@ -668,6 +668,7 @@ export async function getIntercompanySalesProducts(filters: {
       fromCompany,
       toCompany,
       saleType: str(row.saleType ?? row.SaleType) || "Domestic",
+      deptt: str(row.deptt ?? row.Deptt ?? row.department ?? row.Department),
       productName: str(row.productName ?? row.ProductName) || "—",
       quantity: num(row.quantity ?? row.Quantity),
       amount: num(row.amount ?? row.Amount),

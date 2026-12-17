@@ -80,8 +80,7 @@ function SalesDashboardPage() {
   const isTopSuppliers = salesPage === "top-suppliers";
   const isIntercompanySales = salesPage === "intercompany-sales";
   const companyFilter = filters.company?.trim() || "All Companies";
-  // Overview and sales tabs stay on excluded intercompany; IC detail is the Intercompany sales tab.
-  const includeIntercompany = false;
+  const includeIntercompany = filters.includeIntercompany;
 
   /**
    * Export analysis dates — follow the global Period/Date From/To by default so Custom
@@ -430,7 +429,7 @@ function SalesDashboardPage() {
   const kpis = kpisQuery.data;
 
   function patchFilters(next: Partial<SalesDashboardFilters>) {
-    setFilters((prev) => ({ ...prev, ...next, includeIntercompany: false }));
+    setFilters((prev) => ({ ...prev, ...next }));
   }
 
   const summary = useMemo<SalesDashboardSummary>(() => {
@@ -493,8 +492,10 @@ function SalesDashboardPage() {
                 : isTopSuppliers
                   ? "Top 50 suppliers by purchase with name, contact and email. Use company filter (including All Companies) above."
                   : isIntercompanySales
-                    ? "Intercompany sales only: from company, to company, type, product, quantity and amount. Same-company inter-unit transfers are excluded."
-                    : "Live ERP figures excluding intercompany. Tick companies to combine units. Intercompany sales are on their own tab."}
+                    ? "Intercompany sales only: from company, to company, type, department (RM / SF / FG), product, quantity and amount. Same-company inter-unit transfers are excluded."
+                    : includeIntercompany
+                      ? "Live ERP figures including intercompany. Tick companies to combine units. Intercompany sales detail is on its own tab."
+                      : "Live ERP figures. Switch to Incl. intercompany for the same KPIs with IC, and tick companies to combine units."}
         </p>
       </div>
 
@@ -503,6 +504,7 @@ function SalesDashboardPage() {
         companiesLoading={companiesLoading}
         filters={filters}
         isRefreshing={isRefreshing}
+        showIntercompanyToggle={!isIntercompanySales}
         onChange={patchFilters}
         onRefresh={() => {
           bypassCacheRef.current = true;
