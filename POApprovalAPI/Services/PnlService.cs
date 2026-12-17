@@ -83,6 +83,7 @@ public class PnlService
         ["miscellaneous expense"] = "Miscellaneous Expense",
         ["miscellaneous expenses"] = "Miscellaneous Expense",
         ["other administrative expenses"] = "Other Administrative Expenses",
+        ["other administrative expense"] = "Other Administrative Expenses",
         ["exchange rate difference"] = "Exchange Rate Difference",
         ["depreciation expenses"] = "Depreciation",
         ["bank charges & commission"] = "Bank Charges & Commission",
@@ -96,10 +97,19 @@ public class PnlService
     {
         ["Exchange Rate Difference - Pcfc"] = "Bank Charges & Commission",
         ["Exchange Rate Difference - PCFC"] = "Bank Charges & Commission",
-        ["Exchange Rate Difference - Finance"] = "Bank Charges & Commission",
+        // This draft's trial balance puts the finance exchange ledger on the exchange line.
+        ["Exchange Rate Difference - Finance"] = "Exchange Rate Difference",
+        ["Salary & Wages Payable"] = "Salaries, wages and  bonus",
+        ["Employers Contribution to ESI"] = "Salaries, wages and  bonus",
+        ["Gratuity Expense"] = "Salaries, wages and  bonus",
+        ["Staff Welfare Expense"] = "Salaries, wages and  bonus",
+        ["Insurance Expense - Ecgc - Pc"] = "Insurance",
+        ["Insurance Expenses - Marine"] = "Insurance",
         ["Sales - Within State - Traded Goods"] = "Sale of finished goods",
         // Group is blank in LedgerMaster. The pack puts this purchase in raw materials.
         ["Purchase Withinstate - Traded Goods"] = "Add: Purchase of raw materials",
+        // Group is blank in LedgerMaster. The pack includes this credit in purchase expenses.
+        ["Discount & Rate Difference - Purchase"] = "Add: Purchase expenses",
         ["Labour Welfare Fund Exp"] = "Contribution to provident and other funds",
         ["Export related Certification Charges"] = "Other Administrative Expenses",
         ["GST Credit-Non Eligible"] = "Other Administrative Expenses",
@@ -1041,11 +1051,24 @@ END");
 
         var companies = await ResolveCompaniesAsync(company);
         var tbOnly = !IsAggregate(company) && IsTrialBalanceOnly(company);
-        var monthBooks = await LoadBooksPlusProvisionAsync(companies, monthStart, monthEnd);
         var ytdBooks = await LoadBooksPlusProvisionAsync(companies, ytdFrom, monthEnd);
-
-        var monthHeads = SumHeads(monthBooks);
         var ytdHeads = SumHeads(ytdBooks);
+
+        // The sheet's month column is this month's year-to-date minus last month's year-to-date.
+        // Each year-to-date total includes only that month's provision, so the subtraction removes last month's provision.
+        // April is the first month of the year, so its month column is April itself.
+        Dictionary<string, double> monthHeads;
+        if (monthStart <= ytdFrom)
+        {
+            var monthBooks = await LoadBooksPlusProvisionAsync(companies, monthStart, monthEnd);
+            monthHeads = SumHeads(monthBooks);
+        }
+        else
+        {
+            var previousEnd = monthStart.AddDays(-1);
+            var previousYtdBooks = await LoadBooksPlusProvisionAsync(companies, ytdFrom, previousEnd);
+            monthHeads = SubtractHeads(ytdHeads, SumHeads(previousYtdBooks));
+        }
 
         var stock = IsAggregate(company) || tbOnly
             ? EmptyStock()
@@ -1675,10 +1698,9 @@ END");
         DateTime dateFrom,
         DateTime dateTo)
     {
-        // A month is that month's trial balance plus that month's provision.
-        // The previous month's provision is not subtracted.
-        // A longer range keeps the trial balance for the whole range and adds only the closing month's provision.
-        // YTD Apr–Oct = TB Apr–Oct + Oct provision.
+        // The trial balance covers dateFrom through dateTo.
+        // Only the closing month's provision is added. Earlier months' provisions are not stacked onto a year-to-date range.
+        // The statement month column then subtracts the previous month's year-to-date, which removes that month's provision.
         var provisionMonth = new DateTime(dateTo.Year, dateTo.Month, 1);
         var provisionEnd = provisionMonth.AddMonths(1).AddDays(-1);
         var allCompanies = companies.Count == 0;
@@ -1714,8 +1736,10 @@ GROUP BY LTRIM(RTRIM(ISNULL(L.Category, N''))),
                 ForceLedgers = new[]
                 {
                     "Purchase Withinstate - Traded Goods",
+                    "Discount & Rate Difference - Purchase",
                     "Export related Certification Charges",
                     "GST Credit-Non Eligible",
+                    "Salary & Wages Payable",
                 },
             },
             commandTimeout: TimeoutSeconds)).ToList();
@@ -1844,17 +1868,58 @@ ELSE
         };
     }
 
+    private static Dictionary<string, double> SubtractHeads(
+        Dictionary<string, double> current,
+        Dictionary<string, double> previous)
+    {
+        var result = new Dictionary<string, double>(current, StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in previous)
+        {
+            result.TryGetValue(kv.Key, out var value);
+            var next = value - kv.Value;
+            if (Math.Abs(next) < 0.0001)
+                result.Remove(kv.Key);
+            else
+                result[kv.Key] = next;
+        }
+
+        return result;
+    }
+
     private static Dictionary<string, double> SumHeads(IEnumerable<BookRow> rows)
     {
         return rows
             .GroupBy(r => CanonHead(r.Head, r.LedgerName), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Sum(PnlSignedAmount), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(
+                g => g.Key,
+                g => g.Sum(r => PnlSignedAmount(r, g.Key)),
+                StringComparer.OrdinalIgnoreCase);
     }
 
-    // TB credits are negative; P&L shows income as positive (Excel style). Expense sign is unchanged.
-    private static double PnlSignedAmount(BookRow row)
+    private static readonly HashSet<string> IncomeHeads = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (row.Category.Equals("Income", StringComparison.OrdinalIgnoreCase))
+        "Sale of finished goods",
+        "Sale of traded goods",
+        "Income from Jobwork charges",
+        "Export incentives",
+        "Commission income",
+        "Scrap sales",
+        "Wind mill income",
+        "- on fixed deposits with Banks",
+        "- from others",
+        "Rent Income",
+        "Interest Received From Customers",
+        "Profit on sale of fixed assets",
+        "Profit on sale of investments",
+        "Sundry balance written off",
+        "Miscellaneous income",
+    };
+
+    // TB credits are negative. Income heads are shown as positive, including an expense-category
+    // debit that sits on a sales head, such as Discount & Rate Difference - Sales.
+    private static double PnlSignedAmount(BookRow row, string canonHead)
+    {
+        if (IncomeHeads.Contains(canonHead) || row.Category.Equals("Income", StringComparison.OrdinalIgnoreCase))
             return -row.Amount;
         return row.Amount;
     }

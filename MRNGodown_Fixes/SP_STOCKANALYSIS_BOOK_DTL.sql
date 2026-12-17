@@ -7,7 +7,7 @@
 -- and a needle-loom roll that still has a needle-loom card or an outside needle-loom card.
 -- Despatch keeps a roll sent on or after 1 Dec 2026.
 -- A packing-list map alone is not removed: that took rolls still on the book.
--- The screen shows these rolls only while their weight still equals the line.
+-- The screen keeps the mismatch note and still lists every roll under that godown.
 -- Older Despatch cards were never added to the book, so they are not listed.
 --
 -- A line is one production godown. Store and Store Department are not included.
@@ -208,11 +208,6 @@ BEGIN
         GROUP BY Place
     ) C ON C.Place = L.Place
     WHERE ABS(C.CardKg - L.Kg) > 0.05;
-
-    DELETE R
-    FROM #rolls R
-    INNER JOIN #lines L ON L.Place = R.Place
-    WHERE L.Note <> '';
 
     SELECT Place, Kg, Note
     FROM (

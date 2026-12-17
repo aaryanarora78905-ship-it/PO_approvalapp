@@ -2108,6 +2108,7 @@ namespace ERP
             this.labelMRNGodown.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             this.labelMRNGodown.TabIndex = 500;
             this.labelMRNGodown.Text = "Godown";
+            this.labelMRNGodown.Visible = false;
             // 
             // comboMRNGodown
             // 
@@ -2117,6 +2118,7 @@ namespace ERP
             this.comboMRNGodown.Name = "comboMRNGodown";
             this.comboMRNGodown.Size = new System.Drawing.Size(228, 21);
             this.comboMRNGodown.TabIndex = 501;
+            this.comboMRNGodown.Visible = false;
             this.Controls.Add(this.comboMRNGodown); // MRN-GODOWN
             this.Controls.Add(this.labelMRNGodown); // MRN-GODOWN
             this.Controls.Add(this.button1);

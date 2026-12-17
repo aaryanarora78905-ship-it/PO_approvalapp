@@ -30,6 +30,14 @@ export function canAccessGstBillReco(username?: string | null): boolean {
   return GST_BILL_RECO_ALLOWED_USERS.some((u) => u.toLowerCase() === key);
 }
 
+/** IndiaMART indent sourcing. Empty AllowedUsers in appsettings = all logged-in users. */
+export const INDIA_MART_SOURCING_ENABLED = true;
+
+export function canAccessIndiaMartSourcing(username?: string | null): boolean {
+  if (!INDIA_MART_SOURCING_ENABLED) return false;
+  return Boolean(username?.trim());
+}
+
 /** Prakash's PO/WO approval dashboard. Keep in sync with appsettings.json → ApprovalInsights:AllowedUsers. */
 export const APPROVAL_INSIGHTS_USERS = ["prakash"] as const;
 

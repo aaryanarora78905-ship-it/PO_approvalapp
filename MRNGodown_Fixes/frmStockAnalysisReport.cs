@@ -18,9 +18,27 @@ namespace ERP
         filter.filterData filterData;
         DataSet dsdsop = new DataSet();
         DataSet dsall = new DataSet();
+        DataGridView bookLines;
+        int bookRow = -1;
+        int bookRowHeight = 22;
+        const int bookPanelHeight = 180;
+
         public frmStockAnalysisReport()
         {
             InitializeComponent();
+            bookLines = new DataGridView();
+            bookLines.Visible = false;
+            bookLines.ReadOnly = true;
+            bookLines.AllowUserToAddRows = false;
+            bookLines.AllowUserToDeleteRows = false;
+            bookLines.RowHeadersVisible = false;
+            bookLines.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            bookLines.BackgroundColor = Color.White;
+            bookLines.BorderStyle = BorderStyle.FixedSingle;
+            dataGridView1.Controls.Add(bookLines);
+            dataGridView1.RowHeaderMouseClick += new DataGridViewCellMouseEventHandler(BookHeaderClick);
+            dataGridView1.CellPainting += new DataGridViewCellPaintingEventHandler(BookHeaderPaint);
+            dataGridView1.Scroll += new ScrollEventHandler(BookScroll);
             form_Load();
         }
 
@@ -34,6 +52,7 @@ namespace ERP
 
         public void FillProductionStock(DateTime dtfrom, DateTime dtto)
         {
+            CloseBook();
             try
             {
                 DataTable CompanyList = new DataTable("CompanyList");
@@ -160,16 +179,109 @@ namespace ERP
             FillProductionStock(dtFrom.Value, dateTimeDateTo.Value);
         }
 
-        private void ShowStockBookLines(string company, string itemName, DateTime asOf)
+        private static bool HasText(string value)
         {
+            return value != null && value.Trim().Length > 0;
+        }
+
+        private bool BookItemRow(int row)
+        {
+            if (!radioButton2.Checked || row < 0 || row >= dataGridView1.Rows.Count)
+                return false;
+            if (dataGridView1.Rows[row].IsNewRow)
+                return false;
+            string itemname = Convert.ToString(dataGridView1.Rows[row].Cells[3].Value);
+            return HasText(itemname) && itemname.IndexOf("Total") < 0;
+        }
+
+        private void BookHeaderPaint(object sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.ColumnIndex != -1 || e.RowIndex < 0 || !BookItemRow(e.RowIndex))
+                return;
+            e.PaintBackground(e.ClipBounds, true);
+            string mark = e.RowIndex == bookRow ? "-" : "+";
+            TextRenderer.DrawText(e.Graphics, mark, dataGridView1.Font, e.CellBounds, Color.Black,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            e.Handled = true;
+        }
+
+        private void BookHeaderClick(object sender, DataGridViewCellMouseEventArgs e)
+        {
+            if (e.ColumnIndex != -1 || !BookItemRow(e.RowIndex))
+                return;
+            ToggleBook(e.RowIndex);
+        }
+
+        private void BookScroll(object sender, ScrollEventArgs e)
+        {
+            PlaceBook();
+        }
+
+        private void CloseBook()
+        {
+            if (bookRow >= 0 && bookRow < dataGridView1.Rows.Count)
+                dataGridView1.Rows[bookRow].Height = bookRowHeight;
+            bookRow = -1;
+            bookLines.Visible = false;
+            bookLines.DataSource = null;
+        }
+
+        private void ToggleBook(int row)
+        {
+            if (bookRow == row)
+            {
+                CloseBook();
+                dataGridView1.Invalidate();
+                return;
+            }
+            CloseBook();
+            bookRowHeight = dataGridView1.Rows[row].Height;
+            if (bookRowHeight < 18)
+                bookRowHeight = 22;
+            dataGridView1.Rows[row].Height = bookRowHeight + bookPanelHeight;
+            bookRow = row;
+            try
+            {
+                LoadBook(row);
+            }
+            catch (Exception ex)
+            {
+                CloseBook();
+                MessageBox.Show(ex.Message);
+                return;
+            }
+            PlaceBook();
+            bookLines.Visible = true;
+            bookLines.BringToFront();
+            dataGridView1.Invalidate();
+        }
+
+        private void PlaceBook()
+        {
+            if (bookRow < 0 || bookRow >= dataGridView1.Rows.Count)
+                return;
+            Rectangle rect = dataGridView1.GetRowDisplayRectangle(bookRow, false);
+            if (rect.Height <= bookRowHeight)
+            {
+                bookLines.Visible = false;
+                return;
+            }
+            bookLines.SetBounds(rect.Left + 4, rect.Top + bookRowHeight, Math.Max(200, rect.Width - 8), bookPanelHeight - 6);
+            bookLines.Visible = true;
+        }
+
+        private void LoadBook(int row)
+        {
+            string company = Convert.ToString(dataGridView1.Rows[row].Cells[0].Value);
+            string itemName = Convert.ToString(dataGridView1.Rows[row].Cells[3].Value);
             string itemCode = "";
             if (dataGridView1.Columns.Contains("ItemCode"))
-                itemCode = Convert.ToString(dataGridView1.Rows[dataGridView1.CurrentCell.RowIndex].Cells["ItemCode"].Value);
-            if (string.IsNullOrWhiteSpace(itemCode))
+                itemCode = Convert.ToString(dataGridView1.Rows[row].Cells["ItemCode"].Value).Trim();
+            if (!HasText(itemCode))
                 itemCode = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun(
                     "select top 1 ItemCode from Item with (nolock) where CompanyName='" + company.Replace("'", "''")
-                    + "' and ItemName='" + itemName.Replace("'", "''") + "' and ToDate is null"));
-            if (string.IsNullOrWhiteSpace(itemCode))
+                    + "' and ItemName='" + itemName.Replace("'", "''") + "' and ToDate is null")).Trim();
+            if (!HasText(itemCode))
             {
                 MessageBox.Show("Item code was not found for " + itemName);
                 return;
@@ -177,7 +289,7 @@ namespace ERP
             DataSet lines = Database.GetDataSet("SP_STOCKANALYSIS_BOOK_DTL", CommandType.StoredProcedure,
                 new Database.Parameter("@CompanyName", company),
                 new Database.Parameter("@ItemCode", itemCode),
-                new Database.Parameter("@AsOf", asOf.ToString("yyyy-MM-dd")));
+                new Database.Parameter("@AsOf", dateTimeDateTo.Value.ToString("yyyy-MM-dd")));
 
             DataTable show = new DataTable();
             show.Columns.Add("Place");
@@ -195,10 +307,9 @@ namespace ERP
                     continue;
                 }
                 DataRow[] rolls = lines.Tables[1].Select("Place='" + name.Replace("'", "''") + "'");
-                decimal rollKg = 0;
-                foreach (DataRow roll in rolls)
-                    rollKg += Convert.ToDecimal(roll["Kg"]);
-                if (rolls.Length > 0 && Math.Abs(rollKg - kg) < 0.05m)
+                if (rolls.Length > 0 && note.Length > 0)
+                    show.Rows.Add(name, "", kg.ToString("0.000"), note);
+                if (rolls.Length > 0)
                 {
                     foreach (DataRow roll in rolls)
                         show.Rows.Add(name, roll["RollNo"], Convert.ToDecimal(roll["Kg"]).ToString("0.000"), "");
@@ -206,10 +317,7 @@ namespace ERP
                 else
                     show.Rows.Add(name, "", kg.ToString("0.000"), note);
             }
-            dataGridView2.DataSource = null;
-            dataGridView2.DataSource = show;
-            groupBox1.Text = itemName + "  " + asOf.ToString("dd-MMM-yyyy");
-            groupBox1.Visible = true;
+            bookLines.DataSource = show;
         }
 
         private void dataGridView1_KeyDown(object sender, KeyEventArgs e)
@@ -230,14 +338,7 @@ namespace ERP
                         FrmMisStokAnlyDtl.Date1 = dtFrom.Value;
                         FrmMisStokAnlyDtl.Date2 = dateTimeDateTo.Value;
                         if (radioButton2.Checked)
-                        {
                             itemname = Convert.ToString(dataGridView1.Rows[dataGridView1.CurrentCell.RowIndex].Cells[3].Value);
-                            if (!string.IsNullOrWhiteSpace(itemname) && !itemname.Contains("Total"))
-                            {
-                                ShowStockBookLines(comp, itemname, dateTimeDateTo.Value.Date);
-                                return;
-                            }
-                        }
 
                         if (grpname.Contains("Fabric") && dataGridView1.Columns[dataGridView1.CurrentCell.ColumnIndex].Name.Contains("Cl."))
                             TabClass.OpenForm(new FrmWareHouseTransferNew(Convert.ToDateTime("2010-01-01"), dateTimeDateTo.Value, "", grpname));
@@ -773,6 +874,103 @@ namespace ERP
                 TabClass.OpenForm(new frmStockJV());
             else
                 MessageBox.Show("You don't have right to access Stock JV");
+        }
+
+        private void button11_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                CloseBook();
+                Database.OpenConnection(Utility.MaterialConnectionString);
+                DataTable CompanyList = new DataTable("CompanyList");
+                CompanyList.Columns.Add("StringValue");
+                for (int j = 0; j < comboCompanyName.CheckedItems.Count; j++)
+                    CompanyList.Rows.Add(comboCompanyName.CheckedItems[j].ToString());
+                DataTable CompanyName = CompanyList;
+
+                DataSet dsPurchase = Database.GetDataSet("SP_Purchase_EBIDTA_Pivot", CommandType.StoredProcedure,
+                    new Database.Parameter("@companyname", CompanyName),
+                    new Database.Parameter("@DateFrom", dtFrom.Value.ToString("yyyy-MM-dd")),
+                    new Database.Parameter("@DateTo", dateTimeDateTo.Value.ToString("yyyy-MM-dd")));
+                DataTable dtPurchase = dsPurchase.Tables[0].Copy();
+                dtPurchase.Columns.Add("RecordType", typeof(string));
+                foreach (DataRow r in dtPurchase.Rows)
+                    r["RecordType"] = "Purchase";
+
+                DataSet dsSales = Database.GetDataSet("SP_Sales_EBIDTA_Pivot", CommandType.StoredProcedure,
+                    new Database.Parameter("@companyname", CompanyName),
+                    new Database.Parameter("@DateFrom", dtFrom.Value.ToString("yyyy-MM-dd")),
+                    new Database.Parameter("@DateTo", dateTimeDateTo.Value.ToString("yyyy-MM-dd")));
+                DataTable dtSales = dsSales.Tables[0].Copy();
+                dtSales.Columns.Add("RecordType", typeof(string));
+                foreach (DataRow r in dtSales.Rows)
+                    r["RecordType"] = "Sales";
+
+                DataTable finalTable = dtPurchase.Clone();
+                finalTable.Merge(dtPurchase);
+                finalTable.Merge(dtSales);
+                dataGridView1.DataSource = null;
+                dataGridView1.DataSource = finalTable;
+
+                foreach (DataGridViewColumn col in this.dataGridView1.Columns)
+                {
+                    try
+                    {
+                        if (col.Name.ToLower().Contains("date"))
+                            dataGridView1.Columns[col.Index].DefaultCellStyle.Format = mmCommonFunction.ERPDateSettings();
+                        else
+                        {
+                            double result;
+                            string v = Convert.ToString(dataGridView1[col.Index, 0].Value);
+                            if (double.TryParse(v, out result))
+                            {
+                                dataGridView1.Columns[col.Index].DefaultCellStyle.Alignment = DataGridViewContentAlignment.BottomRight;
+                                dataGridView1.Columns[col.Index].DefaultCellStyle.Format = "N2";
+                            }
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+
+                for (int i = 0; i < dataGridView1.Rows.Count; i++)
+                {
+                    try
+                    {
+                        string type = Convert.ToString(dataGridView1.Rows[i].Cells["RecordType"].Value);
+                        if (type == "HEADER_PURCHASE")
+                        {
+                            dataGridView1.Rows[i].DefaultCellStyle.BackColor = Color.SteelBlue;
+                            dataGridView1.Rows[i].DefaultCellStyle.ForeColor = Color.White;
+                            dataGridView1.Rows[i].DefaultCellStyle.Font = new Font(dataGridView1.Font, FontStyle.Bold);
+                        }
+                        else if (type == "HEADER_SALES")
+                        {
+                            dataGridView1.Rows[i].DefaultCellStyle.BackColor = Color.IndianRed;
+                            dataGridView1.Rows[i].DefaultCellStyle.ForeColor = Color.White;
+                            dataGridView1.Rows[i].DefaultCellStyle.Font = new Font(dataGridView1.Font, FontStyle.Bold);
+                        }
+                        else if (type == "Purchase")
+                        {
+                            dataGridView1.Rows[i].DefaultCellStyle.BackColor = Color.LightBlue;
+                            dataGridView1.Rows[i].DefaultCellStyle.Font = new Font(dataGridView1.Font, FontStyle.Bold);
+                        }
+                        else if (type == "Sales")
+                        {
+                            dataGridView1.Rows[i].DefaultCellStyle.BackColor = Color.LightPink;
+                            dataGridView1.Rows[i].DefaultCellStyle.Font = new Font(dataGridView1.Font, FontStyle.Bold);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.ToString());
+            }
         }
     }
 }

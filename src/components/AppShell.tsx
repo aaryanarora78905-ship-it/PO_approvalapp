@@ -36,6 +36,7 @@ import {
   Upload,
   TrendingUp,
   ScrollText,
+  ShoppingBag,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
@@ -48,6 +49,7 @@ import {
   allowedPathsFor,
   BILL_PAYMENT_ENTRY_ENABLED,
   canAccessApprovalInsights,
+  canAccessIndiaMartSourcing,
   canAccessExhibitionLeads,
   canAccessOrderBookSummary,
   canOperateGate,
@@ -66,6 +68,7 @@ type AppPath =
   | "/payments"
   | "/advance-payments"
   | "/indents"
+  | "/indiamart-sourcing"
   | "/approval-insights"
   | "/sales-dashboard"
   | "/bank-requirements"
@@ -269,9 +272,20 @@ export function AppShell() {
       icon: FileText,
       label: "Indent Approval",
       shortLabel: "Indent",
-      match: (p) => p.startsWith("/indent"),
+      match: (p) => p.startsWith("/indent") && !p.startsWith("/indiamart"),
       badge: "indent",
     },
+    ...(canAccessIndiaMartSourcing(user?.username)
+      ? [
+          {
+            to: "/indiamart-sourcing" as const,
+            icon: ShoppingBag,
+            label: "IndiaMART Sourcing",
+            shortLabel: "IM",
+            match: (p: string) => p.startsWith("/indiamart-sourcing"),
+          },
+        ]
+      : []),
     ...(canAccessApprovalInsights(user?.username)
       ? [
           {

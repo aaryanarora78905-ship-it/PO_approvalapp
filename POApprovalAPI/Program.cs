@@ -123,6 +123,8 @@ builder.Services.AddScoped<GstBillRecoService>();
 builder.Services.AddScoped<GstErpVoucherService>();
 builder.Services.AddScoped<GstJournalEditService>();
 builder.Services.AddSingleton<GstPortalBrowserService>();
+builder.Services.AddScoped<IndiaMartSourcingService>();
+builder.Services.AddSingleton<IndiaMartPortalService>();
 builder.Services.AddScoped<PnlService>();
 builder.Services.AddScoped<IntercompanyBalanceService>();
 builder.Services.AddScoped<IntercompanyTransactionService>();

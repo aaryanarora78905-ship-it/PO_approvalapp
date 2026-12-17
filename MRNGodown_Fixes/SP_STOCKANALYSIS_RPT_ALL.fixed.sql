@@ -1,907 +1,661 @@
-﻿-- =============================================================================
--- S3 COPY — RM Consumables Stock Adjustment sign on Cl.Factory Owned.
--- STOCK-BOOK: item-wise Cl.Factory Owned is the store book plus every godown book
--- as of @DATEto, from dbo.fn_StockBookAsOn. Deploy SP_STOCKANALYSIS_BOOK_DTL.sql first.
--- S1, S2 and S3 stay. Subgroup and date views keep the movement closing.
--- New object: dbo.SP_STOCKANALYSIS_RPT_ALL_BOOK on MaterialProcessing.
--- dbo.SP_STOCKANALYSIS_RPT_ALL is left unchanged. The form copy calls the new name.
--- Search tag: S3-CONSUMABLES
---
--- BUG: RM/SF/FG closing is  ... - NetCons - Adj
---      RM Consumables @RptType 0 and 1 was  ... - (NetCons - Adj)
---      which is  ... - NetCons + Adj  (write-off 100 kg -> closing +100 instead of -100).
--- FIX: Adj outside the consumption brackets, same as RM/SF/FG and as @RptType 2.
--- FY 25-26 Consumables Adj qty was 0 so this sat idle until they post one.
--- @RptType 2 date-wise Consumables was already correct — do not change that block.
---
--- LINE MAP (this copy):
---   1-20     this banner
---   277      S2 pre-sales period (not Consumables)
---   326-327  S1 stockjv from-date (not Consumables)
---   615-627  S3 @RptType 0 RM Consumables Cl.Factory Owned (Adj outside NetCons)
---   751-763  S3 @RptType 1 RM Consumables Cl.Factory Owned (Adj outside NetCons)
--- =============================================================================
+﻿-- Warehouse ledger for dbo.SP_STOCKANALYSIS_RPT_ALL_BOOK.
+-- Opening is the warehouse at the end of the day before Date From.
+-- Closing is the warehouse at the end of Date To.
+-- Purchase, production, consumption, sales, godown transfers and adjustments
+-- are the kilograms written to WarehouseStoreinwards / WarehouseStoreoutwards.
+-- Today's WareHouse.StkInHand (Store and Store Department excluded) is the anchor,
+-- so any From/To uses the same rows. dbo.SP_STOCKANALYSIS_RPT_ALL is not changed.
+-- The form reads the second result set.
 
 CREATE OR ALTER PROCEDURE [dbo].[SP_STOCKANALYSIS_RPT_ALL_BOOK]
 (
-	@companyname StringArray READONLY, 
+	@companyname StringArray READONLY,
 	@DATEFROM DATE,
 	@DATEto DATE,
-	@RptType int =0,
-	@intOp int =0
+	@RptType int = 0,
+	@intOp int = 0,
+	-- Aditya, 15 Dec 2026. 1 = return only the grid, so the 10:00 mail job can read it.
+	-- The stock screen does not pass this, so it still receives both result sets.
+	@SkipReady bit = 0
 ) WITH RECOMPILE
- as
+AS
 BEGIN
-	CHECKPOINT
-	DBCC DROPCLEANBUFFERS 
-	DBCC FREEPROCCACHE
-	
-
-
-		declare @TempCompany varchar(max)
-		select @TempCompany = STUFF((SELECT ',' +  (StringValue) 
-                    from @companyname
-                    group by StringValue 
-                    order by StringValue
-            FOR XML PATH(''), TYPE
-            ).value('.', 'NVARCHAR(MAX)') 
-        ,1,1,'') 
-
-		
-
-		declare @openingdate date = (select min(OpeningBalanceDate) from OpeningBalanceCommoditywise)
-		declare @qtyPar int  =3--(select value from Loginentry.dbo.erp_setting where name='qty') 
-	    declare @ParaDATEFROM DATE =@DATEFROM
-		declare @ParaDATEto DATE =@DATEto
-		declare @ParaRptType int =@RptType
-		declare @Paraopdate DATE  = dateadd(DD,-1, @DATEFROM)
-
-		declare @temp table (companyname varchar(150),sysdate date,MainGroup varchar(50),GroupName varchar(50),
-		SubGroupName varchar(50),Qty float ,Type varchar(50),ItemName varchar(500) ,OrderType int ,Sort int,itemcode varchar(50),ItemDtl varchar(50) )
-
-		declare @optemp table (companyname varchar(150),sysdate date,MainGroup varchar(50),GroupName varchar(50),
-		SubGroupName varchar(50),Qty float ,Type varchar(50),ItemName varchar(500) ,OrderType int ,Sort int,itemcode varchar(50) )
-		
-		insert into @optemp 
-		select companyname,sysdate,A.Deptt,GroupName,SubGroupName,A.BalanceQty,Type,ItemName,0,0,ItemCode 
-		from dbo.[FN_STOCKANALYSIS_RPT_ALL_OP] ( @TempCompany,@ParaDATEFROM ,@RptType,@intOp) A
-
-		--insert into @optemp 		 
-		--EXEC [dbo].[SP_STOCKANALYSIS_RPT_ALL_OP]  @companyname,@ParaDATEFROM ,@ParaDATEFROM		 		 
-
-		 --FOR JOB WORK OWN OPENING
-		 INSERT INTO @optemp
-		 select CompanyName  ,@Paraopdate  ,Deptt  ,Groupname  ,SubGroupname  , BalanceQty,'Op.At JW (Own)', ItemName,0,0,itemcode 
-		 from Despatch.[dbo].[fn_JobWork_Own_op] (@ParaDATEFROM,@TempCompany)
-		 inner join @companyname C on C.StringValue=CompanyName
-
-		  --FOR JOB WORK OTHER OPENING
-
-		  if(@TempCompany = 'HCP Plastene Bulkpack Ltd') 
-		  begin
-				 INSERT INTO @optemp
-				 select CompanyName  ,@Paraopdate  ,MainGroup  ,Groupname  ,SubGroupname  , Qty,'Op.Factory JW (Others)', ItemName,0,0,itemcode 
-				 from Despatch.dbo.fn_JobWork_Other (@ParaDATEFROM,@ParaDATEFROM,@TempCompany)
-				 inner join @companyname C on C.StringValue=CompanyName
-		 end
-		 else
-		 begin
-		    INSERT INTO @optemp
-			 select CompanyName  ,@Paraopdate  ,MainGroup  ,Groupname  ,SubGroupname  , Qty,'Op.Factory JW (Others)', ItemName,0,0,itemcode 
-			 from Despatch.dbo.fn_JobWork_Other_thanHCP (@ParaDATEFROM,@ParaDATEFROM,@TempCompany)
-			 inner join @companyname C on C.StringValue=CompanyName
-		 end
-
-		 --ADDED PROD/CON FIRST IN TEMP TABLE
-		 
-		 declare @sql NVARCHAR(MAX)
-		 SET @sql ='	 
-			select 
-			Companyname,sysdate,deptt,GroupName,SubGroupName,  (QTY) AS QTY,Type,itemname,OtherT,			
-			case when deptt=''RM'' then 1 when deptt=''SF'' then 2 when deptt=''FG'' then 3 else 4 end Srno,itemcode,0 as Itemdt
-			from (
-			select Deptt,round(qty,2) as QTY,GroupName,SubGroupName,ITEMNAME,ItemCode, ''Total Production Own+JW'' Type ,8 as OtherT,sysdate,companyname
-			from vw_production_stk_FG with(nolock) where (Deptt =''RM'' OR Deptt =''SF'' OR Deptt =''FG'') AND companyname in (''' + @TempCompany +''') and sysdate between ''' 
-			+ CONVERT(char(10),@DATEFROM,120) + ''' and ''' + CONVERT(char(10),@DATEto,120) + '''
-			union all
-			select Deptt, round(qty,2) as QTY ,GroupName, SubGroupName,ITEMNAME,ItemCode, ''Total Consumption Own+JW'' Type ,9 as OtherT,sysdate,companyname
-			from vw_consumption_stk_FG  with(nolock) where (Deptt =''RM'' OR Deptt =''SF'' OR Deptt =''FG'') AND companyname in (''' + @TempCompany +''') and sysdate between  ''' 
-			+ CONVERT(char(10),@DATEFROM,120) + ''' and ''' + CONVERT(char(10),@DATEto,120) + '''
-			 ) A 
-			 --GROUP BY Companyname,sysdate,deptt,GroupName,SubGroupName,Type,itemname,OtherT,itemcode 
-			 ' 
-
-		  insert into @temp EXECUTE sp_executesql  @sql;
-
-
-		-- SELECT  companyname,sysdate,Deptt,GroupName,
-		--SubGroupName,SUM(qty) QTY,'Total Production Own+JW' ,ITEMNAME ,8 as OtherT,0,ITEMCODE
-		--FROM VW_PRODUCTION_STK_FG [VW_PRODUCTION_STK] with(nolock) --change VW_PRODUCTION_STK to VW_PRODUCTION_STK_FG 20.04.2022
-		--inner join @companyname t on [VW_PRODUCTION_STK].companyname = t.StringValue
-		--where CAST( sysdate AS DATE) between @DATEFROM and @DATEto 
-		----and Deptt in ('RM','SF','FG','RM Consumables')  
-		--GROUP BY companyname,sysdate,Deptt,GroupName,SubGroupName,ITEMNAME,ITEMCODE
-
-		--UNION ALL
-		--SELECT  companyname,sysdate,Deptt,GroupName,
-		--SubGroupName,SUM(qty) QTY,'Total Consumption Own+JW',VW_Consumption_STK.itemname ,9 as OtherT,0,ITEMCODE
-		--FROM VW_Consumption_STK_FG VW_Consumption_STK with(nolock)  --change VW_Consumption_STK to VW_Consumption_STK_FG 20.04.2022
-		--inner join @companyname t on VW_Consumption_STK.companyname = t.StringValue
-		--where CAST( sysdate AS DATE) between @DATEFROM and @DATEto 
-		----and  Deptt in ('RM','SF','FG','RM Consumables') 
-		--GROUP BY companyname,sysdate,Deptt,GroupName,SubGroupName,VW_Consumption_STK.itemname,ITEMCODE
-
-
-		 --END
-		insert into @temp
-		select 
-		companyname,CAST(sysdate AS DATE),MainGroup,A.GroupName,
-		case when isnull(SubGroupName,'')='' then A.GroupName else isnull(SubGroupName,'') end SubGroupName, (Qty) AS Qty ,Type ,
-		ItemName ,OrderT,case when MainGroup='RM' then 1 when MainGroup='SF' then 2 when MainGroup='FG' then 3 else 4 end as Sort,
-		ItemCode,MRNo 
-		from (
-		select companyname,sysdate,sum(Qty) as Qty,MainGroup,GroupName,Type,SubGroupName,ItemName,OrderT,ItemCode,MRNo		
-		from 
-		(
-		select 	companyname,sysdate,MRNo,SRNO,
-		
-		case when unit != 'KGS' then isnull((netwt),0) else isnull((acceptedqty),0) end as qty,
-
-		Vw_StoreInwards.itemDeptt as MainGroup,Vw_StoreInwards.GroupName , 
-		case when  FirmGSTIn= VendorGST then 'Branch Tfr Recd'  	
-		when Categoryseries ='JBIN-SE' then 'Recd from JW (Own)' 	when Categoryseries ='JBIN-OT' then 'Recd For JW (Others)' 
-		else   'Purchase'   end as Type ,
-		SubGroupName ,ItemName ,
-		case when  FirmGSTIn= VendorGST then 1 when Categoryseries ='JBIN-SE' then 3 	
-		when Categoryseries ='JBIN-OT' then 4	else   2   end as OrderT ,ItemCode
-		from Vw_StoreInwards  with(nolock)  
-		inner join @companyname t on CompanyName = t.StringValue
-		where     Category not in ('JOB IN') and   Vw_StoreInwards.Cancel !='Cancelled'
-		and  itemDeptt  in ('RM','SF','FG','RM Consumables') 
-		and 		sysdate between @DATEFROM and @DATEto
-		--and Categoryseries ='JBIN-OT'
-		) a  group by  CompanyName,SysDate, MainGroup,GroupName,Type,SubGroupName,ItemName,OrderT,ItemCode,MRNo	
-
-		union all
-
-		select CompanyName ,SysDate,case when Unit != 'KGS' then isnull(sum(netwt),0) else isnull(sum(acceptedqty),0) end as qty,
-		Vw_StoreInwards.itemDeptt as MainGroup,Vw_StoreInwards.GroupName , 
-		case when  FirmGSTIn= VendorGST then 'Branch Tfr Recd'  	
-			when Categoryseries ='JBIN-SE' then 'Recd from JW (Own)' 	
-			when Categoryseries ='JBIN-OT' then 'Recd For JW (Others)' 
-			else   'Purchase'   end as Type ,SubGroupName,ItemName ,
-
-			case when  FirmGSTIn= VendorGST then 1	
-			when Categoryseries ='JBIN-SE' then 2	
-			when Categoryseries ='JBIN-OT' then 4 	
-			else   2   end as OrderType,ItemCode,MRNo
-
-
-		from Vw_StoreInwards  with(nolock) inner join @companyname t on CompanyName = t.StringValue 
-		where   
-		Category   in ('JOB IN') and Cancel !='Cancelled' and  itemDeptt  in ('RM','SF','FG','RM Consumables')
-		and 		sysdate between @DATEFROM and @DATEto
-	--	and Categoryseries ='JBIN-OT'
-		group by SysDate,CompanyName,GroupName ,itemDeptt ,VendorGST,Categoryseries,FirmGSTIn,SubGroupName,ItemName,ItemCode,MRNo,Unit
-
-  ---- added by manish on 16th Sep 2023
-		--union all
-
-		--select  	v.ProcessorName as CompanyName,v.MainChallanDate
-		--,sum(V.OrderQty) ,I.Deptt,i.GroupName,'Recd For JW (Others)' Type,
-		--i.SubGroupName ,i.ItemName , 4 OrderType,v.ItemCode,''
-		--from   Despatch.DBO.vw_subsidiaryChallanItem v with(nolock)  		
-		--inner join MaterialProcessing.DBO.item i on V.Itemcode=i.ItemCode and i.CompanyName=v.ProcessorName 
-		--where  CAST( V.MainChallanDate AS DATE) between @DATEFROM and @DATEto
-		--and ISNULL(v.isfreeze,0) = 0 and  i.Deptt  in ('RM','SF','FG','RM Consumables')
-		--group by v.ProcessorName ,v.MainChallanDate
-		-- ,I.Deptt,i.GroupName,		i.SubGroupName ,i.ItemName ,v.ItemCode
-	--- end	
-		
-		union all
-
-
-		select v.CompanyName ,InwardDate,sum(qty),W.Deptt as  MaingroupName,W.GroupName,'Warehouse Inwards' Type,
-		W.SubGroupName,V.ItemName,2 OrderType,w.ItemCode,''
-		from WareHouseInwards V with(nolock) inner join
-		warehouse W with(nolock)  on W.ItemCode=V.ItemCode and w.CompanyName=v.CompanyName and w.WareHouseName=v.ToWareHouse
-		   
-		inner join @companyname t on v.CompanyName = t.StringValue
-		where v.transid =0 and  W.Deptt  in ('RM','SF','FG','RM Consumables')
-		and 		InwardDate between @DATEFROM and @DATEto
-		GROUP BY W.GroupName,v.InwardDate, v.CompanyName,W.Deptt,W.SubGroupName,V.ItemName,w.ItemCode
-
-
-
-		union all
-
-		select PurchaseVoucherItem.CompanyName ,PurchaseVoucher.SysDate,
-		case when per != 'KGS' then isnull(sum(netwt),0) else isnull(sum(ActualQty),0) end as qty,
-
-		--,sum(ActualQty) as ActualQty
-		item.Deptt as  MainGroupName,item.GroupName , 
-		case when F.NewGSTNo=L.NewGSTNo then  'Branch Tfr Recd'  
-		when PurchaseVoucher.VoucherType='Job Invoice' 
-		then 'Recd from JW (Own)' else 'Purchase' end ,item.SubGroupName ,ITEM.ItemName ,
-		case when F.NewGSTNo=L.NewGSTNo then  1 	when PurchaseVoucher.VoucherType='Job Invoice' then 3 else 2 end as OtherT,
-		PurchaseVoucherItem.ItemCode,PurchaseVoucher.StoreInwardNo
-		from PurchaseVoucherItem with(nolock)  
-		inner join item with(nolock)  on item.CompanyName=PurchaseVoucherItem.CompanyName and 		item.ItemCode=PurchaseVoucherItem.ItemCode 
-		inner join PurchaseVoucher with(nolock)  on 
-		PurchaseVoucher.StoreInwardNo=PurchaseVoucherItem.StoreInwardNo and 
-		PurchaseVoucherItem.CompanyName=PurchaseVoucher.CompanyName 
-		inner join ledgermaster L with(nolock) On L.CompanyName=PurchaseVoucherItem.CompanyName and 
-		l.LedgerName=PurchaseVoucher.SupplierName
-		inner join FactoryInfo f with(nolock)  on F.Name=PurchaseVoucher.CompanyName and f.SrNo=PurchaseVoucher.companyId
-		inner join @companyname t on PurchaseVoucher.CompanyName = t.StringValue
-		where PurchaseVoucher.SysDate between @DATEFROM and @DATEto and  item.Deptt  in ('RM','SF','FG','RM Consumables')
-		and
-		PurchaseVoucher.StoreInwardNo in (
-		select distinct p.StoreInwardNo from PurchaseVoucherItem p with(nolock)  inner join PurchaseVoucher V with(nolock)  
-		on p.StoreInwardNo=v.StoreInwardNo and 
-		p.CompanyName=v.CompanyName 
-		except
-		select 	distinct SrNo
-		from Vw_StoreInwards  with(nolock)  where    Vw_StoreInwards.Cancel !='Cancelled' --and Category not in ('JOB IN')
-		) group by PurchaseVoucherItem.CompanyName ,PurchaseVoucher.SysDate,item.Deptt,item.GroupName,l.NewGSTNo,VoucherType,
-		F.NewGSTNo,item.SubGroupName,ITEM.ItemName,PurchaseVoucherItem.ItemCode,PurchaseVoucher.StoreInwardNo,PurchaseVoucherItem.Per
-
-		union all
-		---- sales voucher data---
-		select I.companyname,S.InvDate AS DespatchDate
-		-- comment by manish on 18th April 2024
-		--, SUM(ActualQty) AS qTY 
-		-- end comment
-		, SUM(Netwt) AS qTY
-		,C.Deptt,C.GroupName, 
-		case when F.NewGSTNo=L.NewGSTNo then  'Br Transfer Sent' else 'Sales' end Type,C.SubGroupName,C.ItemName ,
-		case when F.NewGSTNo=L.NewGSTNo then  6 else 5 end  as OtherT,I.ITEMCODE,S.InvNo
-
-		from 
-		SalesVoucher S with(nolock) inner join SalesVoucherItem I with(nolock) on 
-		S.companyId=I.companyId and S.CompanyName=I.CompanyName and S.InvNo=I.InvNo and s.InvDate=i.InvDate and s.InvYear=i.Invyear
-		inner join LedgerMaster L with(nolock) On L.CompanyName=S.CompanyName and L.LedgerName=S.BuyerName
-		left join Item C with(nolock) on C.CompanyName=I.CompanyName and C.itemcode=I.itemcode
-		inner join FactoryInfo F with(nolock) on f.name=s.CompanyName and f.SrNo=S.companyId 
-		inner join @companyname t on s.CompanyName = t.StringValue
-		WHERE S.InvDate between @DATEFROM and @DATEto and C.Deptt  in ('RM','SF','FG','RM Consumables') and S.VoucherType <>'Job Invoice' --13.10.2021
-		GROUP BY  I.companyname,s.InvDate,I.Commodity,s.InvNo,C.Deptt,C.GroupName,l.NewGSTNo,S.VoucherType,F.NewGSTNo,
-		C.SubGroupName,C.ItemName,i.ITEMCODE,S.InvNo
-
-		union all
-
-		--- pre sales data which is not reflected in sales voucher 14th July 2022
-		select vw_SalesRegister.companyname,vw_SalesRegister.DespatchDate, sum(Netwt),Deptt,i.GroupName, 
-		'Sales'  Type,i.SubGroupName,i.ItemName,  5  , vw_SalesRegister.Itemcode,vw_SalesRegister.invno
-		from vw_SalesRegister with(nolock)  inner join item i with(nolock)  on vw_SalesRegister.Itemcode = i.ItemCode 
-		inner join @companyname t on vw_SalesRegister.companyname = t.StringValue
-		and vw_SalesRegister.companyname = i.CompanyName
-
-		-- S2: pre-sales must use report from/to (was unbounded, extra Sales).
-		where   CAST(DespatchDate AS DATE) between @DATEFROM and @DATEto and vw_SalesRegister.Invno not in(select Invno from MaterialProcessing..salesvoucher where vw_SalesRegister.aresuffix = InvYear 
-                            and vw_SalesRegister.companyname = MaterialProcessing..salesvoucher.companyname and InvNo is not null
-                        		union select InwardNo
-		                        from Journal
-		                        where vw_SalesRegister.aresuffix=Journal.yr and vw_SalesRegister.companyname=Journal.CompanyName and InwardNo is not null
-                        ) 
-				group by vw_SalesRegister.companyname,vw_SalesRegister.DespatchDate,Deptt,i.GroupName, i.SubGroupName,i.ItemName,  vw_SalesRegister.Itemcode,vw_SalesRegister.invno
-        ---end pre sales data which is not reflected in sales voucher 14th July 2022
-		union all
-		--FORMAT SYSDATE TO ONLY DATE 
-		select vw_challan5a.companyname ,CAST(sysdate AS DATE) AS SYSDATE,sum(ItemQty)'Qty',vw_challan5a.Deptt,vw_challan5a.GroupName,
-		case when vw_challan5a.NewGSTNo=[factoryGSTNo] then 'Br Transfer Sent' else 'Sent for JW (Own)' end Type ,
-		vw_challan5a.SubGroupName,vw_challan5a.ITEMNAME ,
-		case when vw_challan5a.NewGSTNo=[factoryGSTNo] then 6 else 7 end  as OtherT,vw_challan5a.ItemCode,vw_challan5a.ChallanNo
-		from Despatch.dbo.vw_challan5a  with(nolock) 
-		
-		inner join @companyname t on vw_challan5a.companyname = t.StringValue
-		where CAST(sysdate AS DATE) between @DATEFROM and @DATEto and vw_challan5a.Deptt in ('RM','SF','FG','RM Consumables') and (iscancel is null or iscancel = '') 
-		group by vw_challan5a.companyname ,sysdate,  vw_challan5a.Deptt,vw_challan5a.GroupName,vw_challan5a.NewGSTNo,
-		[factoryGSTNo],vw_challan5a.SubGroupName,vw_challan5a.ITEMNAME,vw_challan5a.ItemCode,vw_challan5a.ChallanNo
-
-		union all
-		select f.ProcessorName, f.Date,sum(Qty) qty , f.Deptt,F.GroupName,'Return JW(Others)',
-		F.SubGroupName,F.ItemName ,8 as OtherT,f.ItemCode,f.MainChallanNo
-		from Despatch.dbo.vw_SubChallanListMulti f with(nolock) 		
-		inner join @companyname t on f.ProcessorName = t.StringValue
-		----- added by manish on 9th Sep 2023
-		inner join Despatch.dbo.[vw_subsidiaryChallanItem] VS on VS.MainChallanNo = f.mainchallanno
-		and VS.MainChallanDate = f.MainChallanDate
-		and VS.SubsidiaryBuyer = f.SubsidiaryBuyer
-		--and f.commodityname = VS.commodityname
-		----
-		where CAST( f.Date AS DATE) between @DATEFROM and @DATEto and F.Deptt in ('RM','SF','FG','RM Consumables') 
-		and ( isnull(f.iscancel,'no')='no' or  isnull(f.iscancel,'')='') --09.Mar.2022
-		--and f.MainChallanNo + format(f.MainChallanDate,'MM/dd/yyyy')+ f.SubsidiaryBuyer
-		-- comment on 14th April 2024 		and isnull(Vs.isfreeze,0) =0 -- end comment 14th April 2024 
-		--in (select  MainChallanNo + format(MainChallanDate,'MM/dd/yyyy')+ SubsidiaryBuyer 
-		--from Despatch.dbo.[vw_subsidiaryChallanItem] where  ISNULL(isfreeze,0) = 0 )  
-		group by f.Date, F.GroupName, f.ProcessorName,F.Deptt,F.GroupName,f.SubGroupName,F.ItemName,f.ItemCode,f.MainChallanNo
-
-		union all
-		
-
-		--- for internal stock JV added by manish on 13th Sep 2023
-			--- change by manish on 28th April 2025 adding condition of itemmaster
-		select stockjv.companyname,sysdate,qty,item.deptt,item.groupname,type,item.subgroupname,item.itemname,srno,stockjv.itemcode,challanno from stockjv
-			inner join @companyname t on stockjv.companyname = t.StringValue
-		inner join item on item.ItemCode = StockJV.itemcode and item.CompanyName = StockJV.companyname
-		-- S1: from-date was missing; old stockjv rows leaked into this period.
-		where sysdate >= @DATEFROM and sysdate <= @DATEto
-		--- end comment
-
-		UNION ALL
-
-		Select  
-		a.companyname,A.sysdate,SUM(A.AcceptedQty) QTY,I.Deptt,I.GroupName ,'Production at JW',i.SubGroupName,
-		i.ItemName ,10 as OtherT,a.ItemCode,a.ChallanSubCode
-		from Challan5AInward a with(nolock)  inner join item i with(nolock)  on i.ItemCode=a.Itemcode and i.CompanyName=a.companyname
-		inner join @companyname t on a.companyname = t.StringValue
-		--where Deptt not in ('RM','RM Consumables') -- added 13.10.2021
-		where CAST( A.sysdate AS DATE) between @DATEFROM and @DATEto and  I.Deptt in ('RM','SF','FG','RM Consumables') 
-		GROUP BY a.companyname,A.sysdate,I.Deptt,I.GroupName,i.SubGroupName,i.ItemName,a.ItemCode,a.ChallanSubCode
-
-		UNION ALL
-		--13.11.2021
-		 Select Challan5AInward.companyname,Challan5AInward.sysdate,SUM(Challan5AInward.AcceptedQty) QTY,
-		ITEM.Deptt,ITEM.GroupName ,'Consumption At JW',
-		item.SubGroupName,item.ItemName ,11 as OtherT
-		,ChallanItem.Itemcode,Challan5AInward.ChallanSubCode
-		from Challan5AInward with(nolock)  INNER JOIN Despatch..Vw_Challan5A ChallanItem with(nolock)  on 
-		Challan5AInward.ChallanSubCode=ChallanItem.ChallanNo + '/' + cast(ChallanItem.SubCode as varchar(2))						
-		INNER JOIN ITEM with(nolock)  ON ITEM.ItemCode=ChallanItem.ItemCode AND ITEM.CompanyName=Challan5AInward.companyname
-		inner join @companyname t on Challan5AInward.companyname = t.StringValue
-		where CAST( Challan5AInward.sysdate AS DATE) between @DATEFROM and @DATEto and ITEM.Deptt in ('RM','SF','FG','RM Consumables') 
-		GROUP BY Challan5AInward.companyname,Challan5AInward.sysdate,ITEM.Deptt,ITEM.GroupName, item.SubGroupName,item.ItemName
-		,ChallanItem.Itemcode,Challan5AInward.ChallanSubCode
-
-		--Select Challan5AInward.companyname,Challan5AInward.sysdate,SUM(Challan5AInward.AcceptedQty) QTY,
-		--ITEM.Deptt,ITEM.GroupName ,'Consumption At JW',
-		--item.SubGroupName,item.ItemName ,11 as OtherT,Challan5AInward.Itemcode
-		--from Challan5AInward INNER JOIN Despatch..ChallanItem on Challan5AInward.ChallanSubCode=ChallanItem.Code 
-		--OR Challan5AInward.CombineChallanNo=ChallanItem.Code 
-		--INNER JOIN Despatch..Challan5A on ChallanItem.Code=Challan5A.ChallanNo 
-		--INNER JOIN Despatch.dbo.CompanyMaster ON dbo.Challan5AInward.BuyerName = Despatch.dbo.CompanyMaster.CompanyName INNER JOIN
-		--dbo.FactoryInfo ON Challan5AInward.companyname = dbo.FactoryInfo.Name
-		--INNER JOIN ITEM ON ITEM.ItemCode=ChallanItem.ItemCode AND ITEM.CompanyName=Challan5AInward.companyname
-		--inner join @companyname t on Challan5AInward.companyname = t.StringValue
-		--GROUP BY Challan5AInward.companyname,Challan5AInward.sysdate,ITEM.Deptt,ITEM.GroupName, item.SubGroupName,item.ItemName
-		--,Challan5AInward.Itemcode
-		--end 13.11.2021
-		
-		-- change condition for RM and other deptt in prod of JW as per request of Mr. ANil goyal on dated 8th Dec 2022
-		UNION ALL
-
-		select  V.ProcessorName ,V.DATE,SUM(v.Qty) AS QTY,  v.Deptt,V.GroupName,'Pord. of JW',V.SubGroupName,V.ItemName 
-		,12 as OtherT,v.ItemCode,v.MainChallanNo
-		from Despatch.DBO.vw_SubChallanListMulti v with(nolock) 		
-		inner join Despatch.DBO.vw_subsidiaryChallanItem O with(nolock) on O.ProcessorName=V.ProcessorName and 
-		O.MainChallanDate=v.MainChallanDate and O.MainChallanNo=v.MainChallanNo
-		-- comment by manish on 26th July 2025
-		--inner join MaterialProcessing.dbo.item i1 with(nolock)  on i1.itemcode =o.itemcode and i1.CompanyName=O.ProcessorName
-		--end comment
-
-		inner join @companyname t on V.ProcessorName= t.StringValue
-		where CAST( V.DATE AS DATE) between @DATEFROM and @DATEto and  O.SubGroupName!=v.SubGroupName and V.Deptt = 'RM'
-			and ISNULL(O.isfreeze,0) = 0 
-		GROUP BY V.ProcessorName ,V.DATE,V.Deptt,v.GroupName,v.SubGroupName,v.ItemName,v.ItemCode,v.MainChallanNo
-
-
-		--UNION ALL
-
-		--select  'HCP Plastene Bulkpack Ltd' ,'2023-04-01',8000,  'RM'
-		--,'Granules','Consumption of JW','PP Granules','PP IOCL 1030RG' 
-		--,13 as OtherT,'RAW05155',''
-		
-		--UNION ALL
-
-		--select  'HCP Plastene Bulkpack Ltd' ,'2023-04-01',8000,  'SF'
-		--,'PP/PE Fabric','Pord. of JW','PP UL Fabric','PP UL Fabric Without UV' 
-		--,12 as OtherT,'WIP00024',''
-		
-
-		UNION ALL
-
-		select  V.ProcessorName ,V.DATE,SUM(v.Qty) AS QTY,  v.Deptt,V.GroupName,'Pord. of JW',V.SubGroupName,V.ItemName 
-		,12 as OtherT,v.ItemCode,v.MainChallanNo
-		from Despatch.DBO.vw_SubChallanListMulti v with(nolock) 		
-		inner join Despatch.DBO.vw_subsidiaryChallanItem O with(nolock) on O.ProcessorName=V.ProcessorName and 
-		O.MainChallanDate=v.MainChallanDate and O.MainChallanNo=v.MainChallanNo
-		--and v.commodityname = o.commodityname
-		-- comment by manish on 26th July 2025
-		--inner join MaterialProcessing.dbo.item i1 with(nolock)  on i1.itemcode =o.itemcode and i1.CompanyName=O.ProcessorName
-	     -- end comment
-	inner join @companyname t on V.ProcessorName= t.StringValue
-		where CAST( V.DATE AS DATE) between @DATEFROM and @DATEto and  O.Itemcode!=v.Itemcode
-		and V.Deptt in ('SF','FG','RM Consumables')
-			and ISNULL(O.isfreeze,0) = 0 
-		GROUP BY V.ProcessorName ,V.DATE,V.Deptt,v.GroupName,v.SubGroupName,v.ItemName,v.ItemCode,v.MainChallanNo
-		-- end change condition
-
-		UNION ALL
-
-		select  V.ProcessorName ,V.DATE,SUM(v.Qty) AS QTY,  O.Deptt,O.GroupName,'Consumption of JW',O.SubGroupName,O.ItemName , 
-		13 as OtherT,o.ItemCode,v.MainChallanNo
-		from Despatch.DBO.vw_SubChallanListMulti v with(nolock) 
-		--inner join MaterialProcessing.dbo.item  i with(nolock)  on i.itemcode=v.Itemcode and i.CompanyName=v.ProcessorName
-		inner join Despatch.DBO.vw_subsidiaryChallanItem O with(nolock)  on O.ProcessorName=V.ProcessorName and 
-		O.MainChallanDate=v.MainChallanDate and O.MainChallanNo=v.MainChallanNo
-		and v.commodityname = o.commodityname
-		--inner join MaterialProcessing.dbo.item i1 with(nolock)  on i1.itemcode =o.itemcode and i1.CompanyName=O.ProcessorName
-		inner join @companyname t on V.ProcessorName= t.StringValue
-		--BY raj 18.11.2021 as discuss not shown same return itemcode
-		left join Despatch.DBO.vw_subsidiaryChallanItem L with(nolock)  on L.ProcessorName=V.ProcessorName and 
-		L.MainChallanDate=v.MainChallanDate and L.MainChallanNo=v.MainChallanNo
-	
-		where  CAST( V.DATE AS DATE) between @DATEFROM and @DATEto
-		and  O.SubGroupName!=v.SubGroupName
-		and  L.Itemcode!=v.Itemcode and O.Deptt in ('RM','SF','FG','RM Consumables')
-			and ISNULL(O.isfreeze,0) = 0 
-		--end 18.11.2021
-		GROUP BY  V.ProcessorName ,V.DATE,O.Deptt,O.GroupName,O.SubGroupName,O.ItemName,o.ItemCode,v.MainChallanNo
-
-		--added Stock Adju entry 
-		union All
-
-		select p.vCompanyName,p.dSysdate, sum(fPendingQty) qty ,i.Deptt,i.GroupName,'Stock Adjustment Entry' ,i.SubGroupName,i.ItemName,
-		13 as OtherT,p.FGITEMCODE,''
-		from Prod_RMD_InOut p with(nolock) inner join item i with(nolock) on 
-		I.ItemCode=p.FGITEMCODE and i.CompanyName=p.vCompanyName
-		where   CAST( p.dSysdate AS DATE) between @DATEFROM and @DATEto and  vToGodown='Stock Adjustment Entry'   and i.Deptt in ('RM','SF','FG','RM Consumables')
-		group by  p.vCompanyName,p.dSysdate,i.Deptt,i.GroupName,i.SubGroupName,i.ItemName,p.FGITEMCODE
-		 
-
-				 
-		union all
-
-		 
-		select  v.CompanyName,sysdate,SUM(qty) AS QTY,W.Deptt,W.GroupName,'Stock Adjustment Entry' , W.SubGroupName,W.ItemName,
-		13 as OtherT,V.ItemCode,''
-		from WarehousetoWareHouse V  with(nolock)  inner join
-		WareHouse W   with(nolock)  on W.ItemCode=V.ItemCode and w.CompanyName=v.CompanyName and w.WareHouseName=v.ToWareHouse
-		--inner join item with(nolock) on item.ItemCode=v.ItemCode and item.CompanyName=v.CompanyName
-		where CAST( Sysdate AS DATE) between @DATEFROM and @DATEto and ToWareHouse = 'Stock Adjustment Entry' and 
-		W.Deptt in ('RM','SF','FG','RM Consumables')
-		 GROUP BY  v.CompanyName,sysdate,W.Deptt,W.GroupName, W.SubGroupName,W.ItemName,V.ItemCode
-
-		 -- debit note added 27th Sep 2022
-		 union all
-		select  v.CompanyName,sysdate,-SUM(QtyDifference) AS QTY,W.Deptt,W.GroupName,'Purchase' , W.SubGroupName,W.ItemName,
-		13 as OtherT,V.ItemCode,DebitNoteNumber
-		from vw_DebitNote V  with(nolock)  inner join
-		Item W   with(nolock)  on W.ItemCode=V.ItemCode and w.CompanyName=v.CompanyName 
-		--inner join item with(nolock) on item.ItemCode=v.ItemCode and item.CompanyName=v.CompanyName
-		inner join @companyname t on W.CompanyName = t.StringValue
-		where CAST( Sysdate AS DATE) between @DATEFROM and @DATEto  and 
-		W.Deptt in ('RM','SF','FG','RM Consumables') and DebitType = 'Qty Difference'
-		 GROUP BY  v.CompanyName,sysdate,W.Deptt,W.GroupName, W.SubGroupName,W.ItemName,V.ItemCode,DebitNoteNumber
-		 -- end 
-
-		-- 	 -- credt note added 17th Sep 2024 by manish
-		--	 union all
-		--select  v.CompanyName,V.invdate,-SUM(QtyDifference) AS QTY,W.Deptt,W.GroupName,'Sales' , W.SubGroupName,W.ItemName,
-		--13 as OtherT,VI.ItemCode,V.creditnotenumber
-		--from vw_creditnote V with(nolock)
-		--inner join CreditNoteItem VI with(nolock) on VI.CreditNoteNumber = V.creditnotenumber 
-		--inner join Item W   with(nolock)  on W.ItemCode=VI.ItemCode and w.CompanyName=v.CompanyName 
-		----inner join item with(nolock) on item.ItemCode=v.ItemCode and item.CompanyName=v.CompanyName
-		--inner join @companyname t on W.CompanyName = t.StringValue
-		--where CAST( V.invdate AS DATE) between @DATEFROM and @DATEto  and 
-		--W.Deptt in ('RM','SF','FG','RM Consumables') and V.credittype = 'Qty Difference'
-		-- GROUP BY  v.CompanyName,V.invdate,W.Deptt,W.GroupName, W.SubGroupName,W.ItemName,VI.ItemCode,V.creditnotenumber
-		 -- end 
-
-
-		) A 
-		--inner join FactoryInfo F with(nolock) on F.Name=A.CompanyName change on 3.12.2021
-		inner join @companyname t on A.CompanyName = t.StringValue
-		where    
-		A.SysDate BETWEEN @ParaDATEFROM AND @ParaDATEto and A.Qty!=0 
-
-		
-		 
-		union all
-		select a.companyname,a.sysdate,a.MainGroup,a.GroupName,a.SubGroupName,a.qty,a.Type,a.ItemName,1,
-		case when MainGroup='RM' then 1 when MainGroup='SF' then 2 when MainGroup='FG' then 3 else 4 end as Sort
-		,a.ITEMCODE,''
-		from @optemp a 		 
-		where  A.Qty!=0 
-
-		--union all
-		--select a.companyname,a.sysdate,a.MainGroup,a.GroupName,a.SubGroupName,a.qty,a.Type,a.ItemName,1,
-		--case when MainGroup='RM' then 1 when MainGroup='SF' then 2 when MainGroup='FG' then 3 else 4 end as Sort
-		--,a.ITEMCODE 
-		--from dbo.[GetOpStkAnaystbl](@companyname,@ParaDATEFROM) a 		 
-		--where  A.Qty!=0  
- 
-		
-		 select companyname,sysdate,MainGroup,GroupName,SubGroupName,ItemName,
-		 format(ROUND(ISNULL(sum(Qty),0),3),'0.000') as Qty ,Type,itemcode, case when ItemDtl = '0' then '' else ItemDtl end  as Itemdetails  from @temp a 		 
-		 GROUP BY GROUPING SETS ((companyname,sysdate,Sort,OrderType,MainGroup,SubGroupName,A.GroupName,Type,ItemName,itemcode,ItemDtl),()) 
-		 
-		if @intOp=0
-		begin
-			if @ParaRptType=0
-			begin
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName , 
-			A.MainGroup,A.SubGroupName,
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],		 
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,		 
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-
-			format(round(
-			ISNULL(sum([Op.Factory Owned]),0)+
-			ISNULL(sum([Branch Tfr Recd]),0) +
-			ISNULL(sum([Purchase]),0) + 
-			ISNULL(sum([Warehouse Inwards]),0) + 
-			ISNULL(sum([Recd from JW (Own)]),0) -		 
-			ISNULL(sum([Sales]),0)-
-			ISNULL(sum([Br Transfer Sent]),0) -
-			ISNULL(sum([Sent for JW (Own)]),0) +
-			(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0)) -
-			(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0)) - 
-			ISNULL(sum([Stock Adjustment Entry]),0) ,@qtyPar),'0.000')  as [Cl.Factory Owned],
-
-
-
-			format(
-			round(
-			ISNULL(sum([Op.Factory JW (Others)]),0) +
-			ISNULL(sum([Recd For JW (Others)]),0)-
-			ISNULL(sum([Return JW(Others)]),0)-
-			ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-
-			format(round(
-			ISNULL(sum([Op.At JW (Own)]),0)-
-			ISNULL(sum([Recd from JW (Own)]),0)+ 
-			ISNULL(sum([Sent for JW (Own)]),0) -
-			ISNULL(sum([Consumption At JW]),0) +
-			ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-
-			--   format(round(0+ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-			--format(round(0-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  		 ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-
-			from @temp A
- 
-			pivot
-			(
-			sum(Qty) for Type in ([Op.Factory Owned],[Op.Factory JW (Others)],[Op.At JW (Own)],[Purchase],[Warehouse Inwards],[Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-			[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-			[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW] ,[Stock Adjustment Entry])
-			) A
-			where a.MainGroup in ('RM','FG','SF'  )
-			group by GROUPING SETS ((A.CompanyName, Sort,a.MainGroup,a.SubGroupName),())
-			union all
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName , 
-			A.MainGroup,A.SubGroupName,
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],		 
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-
-			-- S3-CONSUMABLES @RptType 0 (subgroup): Adj OUTSIDE NetCons. Live SP had Adj inside = plus Adj.
-			format(round(
-			ISNULL(sum([Op.Factory Owned]),0)+
-			ISNULL(sum([Branch Tfr Recd]),0) +
-			ISNULL(sum([Purchase]),0) + 
-			ISNULL(sum([Warehouse Inwards]),0)  +
-			ISNULL(sum([Recd from JW (Own)]),0) -		 
-			ISNULL(sum([Sales]),0)-
-			ISNULL(sum([Br Transfer Sent]),0) -
-			ISNULL(sum([Sent for JW (Own)]),0) +
-			(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0)) -
-			(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0)) -
-			ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  as [Cl.Factory Owned],
-
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0) +ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)],  		  
-
-			-- comment on manish by 3rd May 2025
-			--format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  
-			--ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-			-- end comment
-
-			format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0)  
-			+ISNULL(sum([Production at JW]),0),@qtyPar),'0.000') 
-			as [Cl.At JW (Own)]
-
-			--format(round(ISNULL(sum([Op.Factory Owned]),0)+ISNULL(sum([Branch Tfr Recd]),0) +ISNULL(sum([Purchase]),0) + ISNULL(sum([Recd from JW (Own)]),0) + ISNULL(sum([Recd For JW (Others)]),0) -ISNULL(sum([Sales]),0)-ISNULL(sum([Br Transfer Sent]),0) -ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  as [Cl.Factory Owned],
-			--format(round(0+ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-			--format(round(0-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  
-			--ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-
-			from @temp A
- 
-			pivot
-			(
-			sum(Qty) for Type in ([Op.Factory Owned],[Op.Factory JW (Others)],[Op.At JW (Own)],[Purchase],[Warehouse Inwards],[Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-			[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-			[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW],[Stock Adjustment Entry])
-			) A
-			where a.MainGroup in ( 'RM Consumables')
-			group by GROUPING SETS ((A.CompanyName, Sort,a.MainGroup,a.SubGroupName),())
-			end
-			if @ParaRptType=1
-			begin 
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName , A.MainGroup,
-			A.SubGroupName,A.ItemName,A.itemcode AS ItemCode,
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],		 
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-		 
-		 
-			format(round(CASE WHEN A.itemcode IS NULL THEN
-			(SELECT ISNULL(SUM(dbo.fn_StockBookAsOn(t.companyname, t.itemcode, @ParaDATEto)),0)
-			 FROM (SELECT DISTINCT companyname, itemcode FROM @temp WHERE ISNULL(itemcode,'')<>'' AND (A.CompanyName IS NULL OR companyname = A.CompanyName)) t)
-			ELSE dbo.fn_StockBookAsOn(A.CompanyName, A.itemcode, @ParaDATEto) END,@qtyPar),'0.000') as [Cl.Factory Owned],
-
-			format(round(
-			ISNULL(sum([Op.Factory JW (Others)]),0) +
-			ISNULL(sum([Recd For JW (Others)]),0)-
-			ISNULL(sum([Return JW(Others)]),0)-
-			ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-
-			format(round(
-			ISNULL(sum([Op.At JW (Own)]),0)-
-			ISNULL(sum([Recd from JW (Own)]),0)+ 
-			ISNULL(sum([Sent for JW (Own)]),0) -
-			ISNULL(sum([Consumption At JW]),0) +
-			ISNULL(sum([Production at JW]),0) 
-			
-			,@qtyPar),'0.000')  as [Cl.At JW (Own)]  
-			from @temp A
- 
-			pivot
-			(
-				sum(Qty) for Type in (
-				[Op.Factory Owned],
-				[Op.Factory JW (Others)],
-				[Op.At JW (Own)],[Purchase],[Warehouse Inwards],[Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-				[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-				[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW],[Stock Adjustment Entry])
-			) A 
-			where a.MainGroup in ('RM','FG','SF' )
-			group by GROUPING SETS ((A.CompanyName,Sort, a.MainGroup,a.SubGroupName,A.ItemName,a.itemcode),())
-			union all
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName , A.MainGroup,
-			A.SubGroupName,A.ItemName,A.itemcode AS ItemCode,
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-
-			-- STOCK-BOOK item-wise consumables: same store + godown total. S3 sign no longer feeds this column.
-			format(round(CASE WHEN A.itemcode IS NULL THEN
-			(SELECT ISNULL(SUM(dbo.fn_StockBookAsOn(t.companyname, t.itemcode, @ParaDATEto)),0)
-			 FROM (SELECT DISTINCT companyname, itemcode FROM @temp WHERE ISNULL(itemcode,'')<>'' AND (A.CompanyName IS NULL OR companyname = A.CompanyName)) t)
-			ELSE dbo.fn_StockBookAsOn(A.CompanyName, A.itemcode, @ParaDATEto) END,@qtyPar),'0.000') as [Cl.Factory Owned],
-
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0) +ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-
-			format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0)  
-			+ISNULL(sum([Production at JW]),0),@qtyPar),'0.000') 
-			as [Cl.At JW (Own)]
-
-			-- comment by manish on 3rd May 2025
-			--format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  
-			--ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)]  
-		    -- end comment
-
-			from @temp A 
-			pivot
-			(
-			sum(Qty) for Type in ([Op.Factory Owned],[Op.Factory JW (Others)],[Op.At JW (Own)],[Purchase],[Warehouse Inwards],[Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-			[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-			[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW],[Stock Adjustment Entry])
-			) A
-			where a.MainGroup in ( 'RM Consumables')
-			group by GROUPING SETS ((A.CompanyName,Sort, a.MainGroup,a.SubGroupName,A.ItemName,a.itemcode),())
-			end
-			if @ParaRptType=2
-			begin
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName ,  sysdate as [Date],
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-			format(round(
-			ISNULL(sum([Op.Factory Owned]),0)+
-			ISNULL(sum([Branch Tfr Recd]),0) +
-			ISNULL(sum([Purchase]),0) + 
-			isnull(sum([Warehouse Inwards]),0) +
-			ISNULL(sum([Recd from JW (Own)]),0) -		 
-			ISNULL(sum([Sales]),0)-
-			ISNULL(sum([Br Transfer Sent]),0) -
-			ISNULL(sum([Sent for JW (Own)]),0) +
-			(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0)) -
-			(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0))
-			-ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  as [Cl.Factory Owned],
-
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0) +ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-			format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)  ,@qtyPar),'0.000')  as [Cl.At JW (Own)]
-			--format(round(0+ISNULL(sum([Branch Tfr Recd]),0) +ISNULL(sum([Purchase]),0) + ISNULL(sum([Recd from JW (Own)]),0) + ISNULL(sum([Recd For JW (Others)]),0) -ISNULL(sum([Sales]),0)-ISNULL(sum([Br Transfer Sent]),0) -ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  as [Cl.Factory Owned],
-
-			--format(round(0+ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-			--format(round(0-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-
-			from @temp A
- 
-			pivot
-			(
-
-			sum(Qty) for Type in ([Op.Factory Owned],[Op.Factory JW (Others)],[Op.At JW (Own)],[Purchase],[Warehouse Inwards], [Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-			[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-			[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW],[Stock Adjustment Entry])
-			) A
-			where a.MainGroup in ('RM','FG','SF' )
-			group by GROUPING SETS ((A.CompanyName,sysdate),())
-			union all
-			select case when A.CompanyName is null then 'Total ' else A.CompanyName end CompanyName ,  sysdate as [Date],
-			format(round(ISNULL(sum([Op.Factory Owned]),0),@qtyPar),'0.000') as [Op.Factory Owned],
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0),@qtyPar),'0.000') as [Op.Factory JW (Others)],
-			format(round(ISNULL(sum([Op.At JW (Own)]),0),@qtyPar),'0.000') as [Op.At JW (Own)],
-			format(round(ISNULL(sum([Branch Tfr Recd]),0),@qtyPar),'0.000') AS [Branch Tfr Recd],
-			format(round(ISNULL(sum([Purchase]),0) ,@qtyPar),'0.000')  AS [Purchase],		 
-			format(round(ISNULL(sum([Warehouse Inwards]),0) ,@qtyPar),'0.000')  AS [Warehouse Inwards],
-			format(round(ISNULL(sum([Recd from JW (Own)]),0),@qtyPar),'0.000')  AS [Recd from JW (Own)],
-			format(round(ISNULL(sum([Recd For JW (Others)]),0),@qtyPar),'0.000')  AS [Recd For JW (Others)],
-			format(round(ISNULL(sum([Sales]),0),@qtyPar),'0.000')  AS [Sales],
-			format(round(ISNULL(sum([Br Transfer Sent]),0),@qtyPar),'0.000')  AS [Br Transfer Sent],
-			format(round(ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  AS [Sent for JW (Own)],
-			format(round(ISNULL(sum([Return JW(Others)]),0),@qtyPar),'0.000')  AS [Return JW(Others)],
-			format(round(ISNULL(sum([Total Production Own+JW]),0),@qtyPar),'0.000')  AS [Total Production Own+JW],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0),@qtyPar),'0.000')  AS [Total Consumption Own+JW],
-			format(round(ISNULL(sum([Production at JW]),0),@qtyPar),'0.000')  AS [Production at JW],
-			format(round(ISNULL(sum([Consumption At JW]),0),@qtyPar),'0.000')  AS [Consumption At JW] ,
-			format(round(ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  AS [Production Of JW],
-			format(round(ISNULL(sum([Consumption of JW]),0),@qtyPar),'0.000')  AS [Consumption Of JW] ,
-			format(round(ISNULL(sum([Stock Adjustment Entry]),0),@qtyPar),'0.000')  AS [Stock Adjustment Entry] ,
-			format(round(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Net Production Own],
-			format(round(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0),@qtyPar),'0.000')  as [Net Consumption Own],
-
-			--format(round(0+ISNULL(sum([Branch Tfr Recd]),0) +ISNULL(sum([Purchase]),0) + ISNULL(sum([Recd from JW (Own)]),0) + ISNULL(sum([Recd For JW (Others)]),0) -ISNULL(sum([Sales]),0)-ISNULL(sum([Br Transfer Sent]),0) -ISNULL(sum([Sent for JW (Own)]),0),@qtyPar),'0.000')  as [Cl.Factory Owned],
-			--format(round(0+ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-			--format(round(0-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  
-			--ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)] 
-
-			format(round(
-			ISNULL(sum([Op.Factory Owned]),0)+
-			ISNULL(sum([Branch Tfr Recd]),0) +
-			ISNULL(sum([Purchase]),0) + 
-			ISNULL(sum([Warehouse Inwards]),0) + 
-			ISNULL(sum([Recd from JW (Own)]),0) -		 
-			ISNULL(sum([Sales]),0)-
-			ISNULL(sum([Br Transfer Sent]),0) -
-			ISNULL(sum([Sent for JW (Own)]),0) +
-			(ISNULL(sum([Total Production Own+JW]),0) -  ISNULL(sum([Pord. of JW]),0)) -
-			(ISNULL(sum([Total Consumption Own+JW]),0) -  ISNULL(sum([Consumption Of JW]),0)) -ISNULL(sum([Stock Adjustment Entry]),0) ,@qtyPar),'0.000')  as [Cl.Factory Owned],
-
-
-			format(round(ISNULL(sum([Op.Factory JW (Others)]),0) +ISNULL(sum([Recd For JW (Others)]),0)-ISNULL(sum([Return JW(Others)]),0)-ISNULL(sum([Consumption of JW]),0) +
-			ISNULL(sum([Pord. of JW]),0),@qtyPar),'0.000')  as [Cl.Factory JW (Others)], 
-
-			-- COMMENT BY MANISH ON 3RD MAY 2025
-			--format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0) +  
-			--ISNULL(sum([Consumption At JW]),0) ,@qtyPar),'0.000')  as [Cl.At JW (Own)]
-			-- END COMMENT
-
-			format(round(ISNULL(sum([Op.At JW (Own)]),0)-ISNULL(sum([Recd from JW (Own)]),0)+ ISNULL(sum([Sent for JW (Own)]),0)-ISNULL(sum([Consumption At JW]),0)  
-			+ISNULL(sum([Production at JW]),0),@qtyPar),'0.000') 
-			as [Cl.At JW (Own)]
-
-			from @temp A
- 
-			pivot
-			(
-			sum(Qty) for Type in ([Op.Factory Owned],[Op.Factory JW (Others)],[Op.At JW (Own)],[Purchase],[Warehouse Inwards],[Branch Tfr Recd],[Recd from JW (Own)],[Recd For JW (Others)],[Sales],
-			[Br Transfer Sent],[Sent for JW (Own)],[Return JW(Others)],[Total Production Own+JW],[Total Consumption Own+JW],
-			[Production at JW],[Consumption At JW] ,[Pord. of JW],[Consumption of JW],[Stock Adjustment Entry])
-			) A
-			where a.MainGroup in ('RM Consumables')
-			group by GROUPING SETS ((A.CompanyName,sysdate),())
-			end
-		end
-		 
-		 
-
-	 
- 
- 
+	SET NOCOUNT ON;
+
+	DECLARE @ParaDATEFROM date = @DATEFROM;
+	DECLARE @ParaDATEto date = @DATEto;
+	DECLARE @Today date = CAST(GETDATE() AS date);
+	DECLARE @qtyPar int = 3;
+
+	IF @ParaDATEto < @ParaDATEFROM
+		SET @ParaDATEto = @ParaDATEFROM;
+
+	CREATE TABLE #Co (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT PRIMARY KEY
+	);
+	INSERT INTO #Co (CompanyName)
+	SELECT DISTINCT StringValue
+	FROM @companyname
+	WHERE StringValue IS NOT NULL AND LTRIM(RTRIM(StringValue)) <> '';
+
+	CREATE TABLE #Now (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		NowKg decimal(18,3),
+		PRIMARY KEY (CompanyName, ItemCode)
+	);
+	INSERT INTO #Now (CompanyName, ItemCode, NowKg)
+	SELECT w.CompanyName, w.ItemCode, CAST(SUM(ISNULL(w.StkInHand, 0)) AS decimal(18,3))
+	FROM WareHouse w WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = w.CompanyName
+	WHERE UPPER(RTRIM(w.WareHouseName)) NOT IN ('STORE', 'STORE DEPARTMENT')
+	GROUP BY w.CompanyName, w.ItemCode;
+
+	CREATE TABLE #Mv (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		MoveDate date,
+		MoveType varchar(50) COLLATE DATABASE_DEFAULT,
+		Qty decimal(18,3),
+		Dir int
+	);
+
+	-- Kilograms added onto a counted godown.
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT i.companyname, i.Itemcode, CAST(i.sysdate AS date),
+		CASE
+			WHEN ISNULL(i.fromwarehouse, '') LIKE '%Plant%'
+				AND CASE WHEN NULLIF(RTRIM(ISNULL(i.towarehouse, '')), '') IS NULL THEN ISNULL(i.fromwarehouse, '') ELSE i.towarehouse END LIKE '%Godown%'
+				THEN 'Total Production Own+JW'
+			WHEN ISNULL(i.fromwarehouse, '') LIKE '%Raw Material%'
+				AND NULLIF(RTRIM(ISNULL(i.towarehouse, '')), '') IS NULL
+				THEN 'Purchase'
+			ELSE 'Warehouse Inwards'
+		END,
+		CAST(ABS(ISNULL(i.qty, 0)) AS decimal(18,3)),
+		1
+	FROM WarehouseStoreinwards i WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = i.companyname
+	WHERE i.sysdate >= @ParaDATEFROM
+	  AND i.sysdate < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(i.qty, 0)) > 0
+	  AND UPPER(RTRIM(CASE WHEN NULLIF(RTRIM(ISNULL(i.towarehouse, '')), '') IS NULL THEN ISNULL(i.fromwarehouse, '') ELSE i.towarehouse END))
+			NOT IN ('STORE', 'STORE DEPARTMENT');
+
+	-- Kilograms taken off a counted godown.
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT o.companyname, o.itemcode, CAST(o.sysdate AS date),
+		CASE
+			WHEN ISNULL(o.fromwarehouse, '') LIKE '%Stock Adjustment%'
+				OR ISNULL(o.towarehouse, '') LIKE '%Stock Adjustment%'
+				THEN 'Stock Adjustment Entry'
+			WHEN UPPER(RTRIM(ISNULL(o.fromwarehouse, ''))) IN ('GENERAL GODOWN', 'DESPATCH GODOWN')
+				THEN 'Sales'
+			WHEN ISNULL(o.fromwarehouse, '') LIKE '%Loom%'
+				AND (NULLIF(RTRIM(ISNULL(o.towarehouse, '')), '') IS NULL OR ISNULL(o.towarehouse, '') NOT LIKE '%Godown%')
+				THEN 'Total Consumption Own+JW'
+			ELSE 'Br Transfer Sent'
+		END,
+		CAST(ABS(ISNULL(o.qty, 0)) AS decimal(18,3)),
+		-1
+	FROM WarehouseStoreoutwards o WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = o.companyname
+	WHERE o.sysdate >= @ParaDATEFROM
+	  AND o.sysdate < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(o.qty, 0)) > 0
+	  AND UPPER(RTRIM(ISNULL(o.fromwarehouse, ''))) NOT IN ('STORE', 'STORE DEPARTMENT');
+
+	CREATE TABLE #Bal (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		ItemName varchar(500) COLLATE DATABASE_DEFAULT,
+		MainGroup varchar(50) COLLATE DATABASE_DEFAULT,
+		SubGroupName varchar(50) COLLATE DATABASE_DEFAULT,
+		Sort int,
+		OpenKg decimal(18,3),
+		CloseKg decimal(18,3),
+		PRIMARY KEY (CompanyName, ItemCode)
+	);
+
+	INSERT INTO #Bal (CompanyName, ItemCode, ItemName, MainGroup, SubGroupName, Sort, OpenKg, CloseKg)
+	SELECT x.CompanyName, x.ItemCode,
+		ISNULL(i.ItemName, ISNULL(w.ItemName, x.ItemCode)),
+		ISNULL(i.Deptt, w.Deptt),
+		CASE WHEN ISNULL(NULLIF(RTRIM(ISNULL(i.SubGroupName, '')), ''), '') = ''
+			THEN ISNULL(NULLIF(RTRIM(ISNULL(w.SubGroupName, '')), ''), ISNULL(i.GroupName, ''))
+			ELSE i.SubGroupName END,
+		CASE ISNULL(i.Deptt, w.Deptt) WHEN 'RM' THEN 1 WHEN 'SF' THEN 2 WHEN 'FG' THEN 3 ELSE 4 END,
+		x.NowKg - x.AllSigned,
+		x.NowKg - x.AfterTo
+	FROM (
+		SELECT CompanyName, ItemCode,
+			SUM(NowKg) AS NowKg,
+			SUM(AllSigned) AS AllSigned,
+			SUM(AfterTo) AS AfterTo
+		FROM (
+			SELECT CompanyName, ItemCode, NowKg,
+				CAST(0 AS decimal(18,3)) AS AllSigned,
+				CAST(0 AS decimal(18,3)) AS AfterTo
+			FROM #Now
+			UNION ALL
+			SELECT CompanyName, ItemCode, CAST(0 AS decimal(18,3)),
+				SUM(Qty * Dir),
+				SUM(CASE WHEN MoveDate > @ParaDATEto THEN Qty * Dir ELSE 0 END)
+			FROM #Mv
+			GROUP BY CompanyName, ItemCode
+		) u
+		GROUP BY CompanyName, ItemCode
+	) x
+	LEFT JOIN Item i WITH (NOLOCK) ON i.CompanyName = x.CompanyName AND i.ItemCode = x.ItemCode
+	OUTER APPLY (
+		SELECT TOP 1 wh.ItemName, wh.Deptt, wh.SubGroupName, wh.GroupName
+		FROM WareHouse wh WITH (NOLOCK)
+		WHERE wh.CompanyName = x.CompanyName AND wh.ItemCode = x.ItemCode
+		  AND UPPER(RTRIM(wh.WareHouseName)) NOT IN ('STORE', 'STORE DEPARTMENT')
+	) w
+	WHERE ISNULL(i.Deptt, w.Deptt) IN ('RM', 'SF', 'FG', 'RM Consumables');
+
+	CREATE TABLE #Agg (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		Purchase decimal(18,3),
+		WhIn decimal(18,3),
+		Sales decimal(18,3),
+		BrSent decimal(18,3),
+		Prod decimal(18,3),
+		Cons decimal(18,3),
+		Adj decimal(18,3),
+		BranchIn decimal(18,3) NOT NULL DEFAULT 0,
+		RecdOwn decimal(18,3) NOT NULL DEFAULT 0,
+		RecdOth decimal(18,3) NOT NULL DEFAULT 0,
+		SentOwn decimal(18,3) NOT NULL DEFAULT 0,
+		RetOth decimal(18,3) NOT NULL DEFAULT 0,
+		ProdAt decimal(18,3) NOT NULL DEFAULT 0,
+		ConsAt decimal(18,3) NOT NULL DEFAULT 0,
+		Pord decimal(18,3) NOT NULL DEFAULT 0,
+		ConsOf decimal(18,3) NOT NULL DEFAULT 0,
+		OpOth decimal(18,3) NOT NULL DEFAULT 0,
+		OpOwn decimal(18,3) NOT NULL DEFAULT 0,
+		PRIMARY KEY (CompanyName, ItemCode)
+	);
+	INSERT INTO #Agg (CompanyName, ItemCode, Purchase, WhIn, Sales, BrSent, Prod, Cons, Adj)
+	SELECT CompanyName, ItemCode,
+		SUM(CASE WHEN MoveType = 'Purchase' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Warehouse Inwards' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Sales' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Br Transfer Sent' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Total Production Own+JW' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Total Consumption Own+JW' THEN Qty ELSE 0 END),
+		SUM(CASE WHEN MoveType = 'Stock Adjustment Entry' THEN Qty ELSE 0 END)
+	FROM #Mv
+	WHERE MoveDate >= @ParaDATEFROM AND MoveDate <= @ParaDATEto
+	GROUP BY CompanyName, ItemCode;
+
+	-- Job work and branch transfers for the range. These columns are not added into the godown opening or closing.
+	CREATE TABLE #Doc (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		MoveDate date,
+		Kind varchar(20) COLLATE DATABASE_DEFAULT,
+		Qty decimal(18,3)
+	);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT CompanyName, ItemCode, CAST(sysdate AS date), Kind, CAST(SUM(Qty) AS decimal(18,3))
+	FROM (
+		SELECT Vw_StoreInwards.CompanyName, ItemCode, sysdate,
+			CASE WHEN FirmGSTIn = VendorGST THEN 'BranchIn'
+				WHEN Categoryseries = 'JBIN-SE' THEN 'RecdOwn'
+				WHEN Categoryseries = 'JBIN-OT' THEN 'RecdOth'
+				ELSE '' END AS Kind,
+			CASE WHEN unit <> 'KGS' THEN ISNULL(netwt, 0) ELSE ISNULL(acceptedqty, 0) END AS Qty
+		FROM Vw_StoreInwards WITH (NOLOCK)
+		INNER JOIN #Co c ON c.CompanyName = Vw_StoreInwards.CompanyName
+		WHERE Cancel <> 'Cancelled'
+		  AND itemDeptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+		  AND sysdate >= @ParaDATEFROM AND sysdate < DATEADD(day, 1, @ParaDATEto)
+		  AND (FirmGSTIn = VendorGST OR Categoryseries IN ('JBIN-SE', 'JBIN-OT'))
+	) s
+	WHERE Kind <> ''
+	GROUP BY CompanyName, ItemCode, CAST(sysdate AS date), Kind;
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT PurchaseVoucherItem.CompanyName, PurchaseVoucherItem.ItemCode, CAST(PurchaseVoucher.SysDate AS date),
+		CASE WHEN F.NewGSTNo = L.NewGSTNo THEN 'BranchIn'
+			WHEN PurchaseVoucher.VoucherType = 'Job Invoice' THEN 'RecdOwn'
+			ELSE '' END,
+		CAST(SUM(CASE WHEN PurchaseVoucherItem.Per <> 'KGS' THEN ISNULL(PurchaseVoucherItem.netwt, 0) ELSE ISNULL(PurchaseVoucherItem.ActualQty, 0) END) AS decimal(18,3))
+	FROM PurchaseVoucherItem WITH (NOLOCK)
+	INNER JOIN Item WITH (NOLOCK) ON Item.CompanyName = PurchaseVoucherItem.CompanyName AND Item.ItemCode = PurchaseVoucherItem.ItemCode
+	INNER JOIN PurchaseVoucher WITH (NOLOCK) ON PurchaseVoucher.StoreInwardNo = PurchaseVoucherItem.StoreInwardNo AND PurchaseVoucher.CompanyName = PurchaseVoucherItem.CompanyName
+	INNER JOIN LedgerMaster L WITH (NOLOCK) ON L.CompanyName = PurchaseVoucherItem.CompanyName AND L.LedgerName = PurchaseVoucher.SupplierName
+	INNER JOIN FactoryInfo F WITH (NOLOCK) ON F.Name = PurchaseVoucher.CompanyName AND F.SrNo = PurchaseVoucher.companyId
+	INNER JOIN #Co c ON c.CompanyName = PurchaseVoucher.CompanyName
+	WHERE PurchaseVoucher.SysDate >= @ParaDATEFROM AND PurchaseVoucher.SysDate < DATEADD(day, 1, @ParaDATEto)
+	  AND Item.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND (F.NewGSTNo = L.NewGSTNo OR PurchaseVoucher.VoucherType = 'Job Invoice')
+	  AND NOT EXISTS (
+		SELECT 1 FROM Vw_StoreInwards v WITH (NOLOCK)
+		WHERE v.Cancel <> 'Cancelled' AND v.SrNo = PurchaseVoucher.StoreInwardNo)
+	GROUP BY PurchaseVoucherItem.CompanyName, PurchaseVoucherItem.ItemCode, CAST(PurchaseVoucher.SysDate AS date),
+		CASE WHEN F.NewGSTNo = L.NewGSTNo THEN 'BranchIn'
+			WHEN PurchaseVoucher.VoucherType = 'Job Invoice' THEN 'RecdOwn'
+			ELSE '' END;
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT I.CompanyName, I.ItemCode, CAST(S.InvDate AS date), 'BranchOut', CAST(SUM(I.Netwt) AS decimal(18,3))
+	FROM SalesVoucher S WITH (NOLOCK)
+	INNER JOIN SalesVoucherItem I WITH (NOLOCK) ON S.companyId = I.companyId AND S.CompanyName = I.CompanyName AND S.InvNo = I.InvNo AND S.InvDate = I.InvDate AND S.InvYear = I.InvYear
+	INNER JOIN LedgerMaster L WITH (NOLOCK) ON L.CompanyName = S.CompanyName AND L.LedgerName = S.BuyerName
+	INNER JOIN Item C WITH (NOLOCK) ON C.CompanyName = I.CompanyName AND C.ItemCode = I.ItemCode
+	INNER JOIN FactoryInfo F WITH (NOLOCK) ON F.Name = S.CompanyName AND F.SrNo = S.companyId
+	INNER JOIN #Co t ON t.CompanyName = S.CompanyName
+	WHERE S.InvDate >= @ParaDATEFROM AND S.InvDate < DATEADD(day, 1, @ParaDATEto)
+	  AND C.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND S.VoucherType <> 'Job Invoice'
+	  AND F.NewGSTNo = L.NewGSTNo
+	GROUP BY I.CompanyName, I.ItemCode, CAST(S.InvDate AS date);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT w.companyname, w.ItemCode, CAST(w.sysdate AS date),
+		CASE WHEN w.NewGSTNo = w.factoryGSTNo THEN 'BranchOut' ELSE 'SentOwn' END,
+		CAST(SUM(w.ItemQty) AS decimal(18,3))
+	FROM Despatch.dbo.vw_challan5a w WITH (NOLOCK)
+	INNER JOIN #Co t ON t.CompanyName = w.companyname
+	WHERE CAST(w.sysdate AS date) >= @ParaDATEFROM AND CAST(w.sysdate AS date) <= @ParaDATEto
+	  AND w.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND (w.iscancel IS NULL OR w.iscancel = '')
+	GROUP BY w.companyname, w.ItemCode, CAST(w.sysdate AS date),
+		CASE WHEN w.NewGSTNo = w.factoryGSTNo THEN 'BranchOut' ELSE 'SentOwn' END;
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT f.ProcessorName, f.ItemCode, CAST(f.Date AS date), 'RetOth', CAST(SUM(f.Qty) AS decimal(18,3))
+	FROM Despatch.dbo.vw_SubChallanListMulti f WITH (NOLOCK)
+	INNER JOIN #Co t ON t.CompanyName = f.ProcessorName
+	INNER JOIN Despatch.dbo.vw_subsidiaryChallanItem VS WITH (NOLOCK)
+		ON VS.MainChallanNo = f.MainChallanNo AND VS.MainChallanDate = f.MainChallanDate AND VS.SubsidiaryBuyer = f.SubsidiaryBuyer
+	WHERE CAST(f.Date AS date) >= @ParaDATEFROM AND CAST(f.Date AS date) <= @ParaDATEto
+	  AND f.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND (ISNULL(f.iscancel, 'no') = 'no' OR ISNULL(f.iscancel, '') = '')
+	GROUP BY f.ProcessorName, f.ItemCode, CAST(f.Date AS date);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT a.companyname, a.ItemCode, CAST(a.sysdate AS date), 'ProdAt', CAST(SUM(a.AcceptedQty) AS decimal(18,3))
+	FROM Challan5AInward a WITH (NOLOCK)
+	INNER JOIN Item i WITH (NOLOCK) ON i.ItemCode = a.Itemcode AND i.CompanyName = a.companyname
+	INNER JOIN #Co t ON t.CompanyName = a.companyname
+	WHERE CAST(a.sysdate AS date) >= @ParaDATEFROM AND CAST(a.sysdate AS date) <= @ParaDATEto
+	  AND i.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	GROUP BY a.companyname, a.ItemCode, CAST(a.sysdate AS date);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT Challan5AInward.companyname, ChallanItem.Itemcode, CAST(Challan5AInward.sysdate AS date), 'ConsAt',
+		CAST(SUM(Challan5AInward.AcceptedQty) AS decimal(18,3))
+	FROM Challan5AInward WITH (NOLOCK)
+	INNER JOIN Despatch.dbo.Vw_Challan5A ChallanItem WITH (NOLOCK)
+		ON Challan5AInward.ChallanSubCode = ChallanItem.ChallanNo + '/' + CAST(ChallanItem.SubCode AS varchar(2))
+	INNER JOIN Item WITH (NOLOCK) ON Item.ItemCode = ChallanItem.ItemCode AND Item.CompanyName = Challan5AInward.companyname
+	INNER JOIN #Co t ON t.CompanyName = Challan5AInward.companyname
+	WHERE CAST(Challan5AInward.sysdate AS date) >= @ParaDATEFROM AND CAST(Challan5AInward.sysdate AS date) <= @ParaDATEto
+	  AND Item.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	GROUP BY Challan5AInward.companyname, ChallanItem.Itemcode, CAST(Challan5AInward.sysdate AS date);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT V.ProcessorName, V.ItemCode, CAST(V.Date AS date), 'Pord', CAST(SUM(V.Qty) AS decimal(18,3))
+	FROM Despatch.dbo.vw_SubChallanListMulti V WITH (NOLOCK)
+	INNER JOIN Despatch.dbo.vw_subsidiaryChallanItem O WITH (NOLOCK)
+		ON O.ProcessorName = V.ProcessorName AND O.MainChallanDate = V.MainChallanDate AND O.MainChallanNo = V.MainChallanNo
+	INNER JOIN #Co t ON t.CompanyName = V.ProcessorName
+	WHERE CAST(V.Date AS date) >= @ParaDATEFROM AND CAST(V.Date AS date) <= @ParaDATEto
+	  AND ISNULL(O.isfreeze, 0) = 0
+	  AND ((O.SubGroupName <> V.SubGroupName AND V.Deptt = 'RM')
+		OR (O.Itemcode <> V.Itemcode AND V.Deptt IN ('SF', 'FG', 'RM Consumables')))
+	GROUP BY V.ProcessorName, V.ItemCode, CAST(V.Date AS date);
+
+	INSERT INTO #Doc (CompanyName, ItemCode, MoveDate, Kind, Qty)
+	SELECT V.ProcessorName, O.ItemCode, CAST(V.Date AS date), 'ConsOf', CAST(SUM(V.Qty) AS decimal(18,3))
+	FROM Despatch.dbo.vw_SubChallanListMulti V WITH (NOLOCK)
+	INNER JOIN Despatch.dbo.vw_subsidiaryChallanItem O WITH (NOLOCK)
+		ON O.ProcessorName = V.ProcessorName AND O.MainChallanDate = V.MainChallanDate AND O.MainChallanNo = V.MainChallanNo
+		AND V.commodityname = O.commodityname
+	INNER JOIN #Co t ON t.CompanyName = V.ProcessorName
+	WHERE CAST(V.Date AS date) >= @ParaDATEFROM AND CAST(V.Date AS date) <= @ParaDATEto
+	  AND O.SubGroupName <> V.SubGroupName
+	  AND O.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND ISNULL(O.isfreeze, 0) = 0
+	  AND EXISTS (
+		SELECT 1 FROM Despatch.dbo.vw_subsidiaryChallanItem L WITH (NOLOCK)
+		WHERE L.ProcessorName = V.ProcessorName AND L.MainChallanDate = V.MainChallanDate AND L.MainChallanNo = V.MainChallanNo
+		  AND L.Itemcode <> V.Itemcode)
+	GROUP BY V.ProcessorName, O.ItemCode, CAST(V.Date AS date);
+
+	DECLARE @TempCompany varchar(max);
+	SELECT @TempCompany = STUFF((
+		SELECT ',' + CompanyName FROM #Co ORDER BY CompanyName FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 1, '');
+
+	CREATE TABLE #JwOp (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		OpOwn decimal(18,3),
+		OpOth decimal(18,3)
+	);
+	IF @TempCompany IS NOT NULL
+	BEGIN
+		INSERT INTO #JwOp (CompanyName, ItemCode, OpOwn, OpOth)
+		SELECT j.CompanyName, j.itemcode, CAST(SUM(ISNULL(j.BalanceQty, 0)) AS decimal(18,3)), 0
+		FROM Despatch.dbo.fn_JobWork_Own_op(@ParaDATEFROM, @TempCompany) j
+		INNER JOIN #Co c ON c.CompanyName = j.CompanyName
+		GROUP BY j.CompanyName, j.itemcode;
+
+		IF EXISTS (SELECT 1 FROM #Co WHERE CompanyName = 'HCP Plastene Bulkpack Ltd')
+			INSERT INTO #JwOp (CompanyName, ItemCode, OpOwn, OpOth)
+			SELECT CompanyName, itemcode, 0, CAST(SUM(ISNULL(Qty, 0)) AS decimal(18,3))
+			FROM Despatch.dbo.fn_JobWork_Other(@ParaDATEFROM, @ParaDATEFROM, 'HCP Plastene Bulkpack Ltd')
+			WHERE CompanyName = 'HCP Plastene Bulkpack Ltd'
+			GROUP BY CompanyName, itemcode;
+
+		INSERT INTO #JwOp (CompanyName, ItemCode, OpOwn, OpOth)
+		SELECT j.CompanyName, j.itemcode, 0, CAST(SUM(ISNULL(j.Qty, 0)) AS decimal(18,3))
+		FROM Despatch.dbo.fn_JobWork_Other_thanHCP(@ParaDATEFROM, @ParaDATEFROM, @TempCompany) j
+		INNER JOIN #Co c ON c.CompanyName = j.CompanyName
+		WHERE j.CompanyName <> 'HCP Plastene Bulkpack Ltd'
+		GROUP BY j.CompanyName, j.itemcode;
+	END
+
+	INSERT INTO #Agg (CompanyName, ItemCode, Purchase, WhIn, Sales, BrSent, Prod, Cons, Adj)
+	SELECT d.CompanyName, d.ItemCode, 0, 0, 0, 0, 0, 0, 0
+	FROM (
+		SELECT CompanyName, ItemCode FROM #Doc
+		UNION
+		SELECT CompanyName, ItemCode FROM #JwOp
+	) d
+	WHERE NOT EXISTS (SELECT 1 FROM #Agg a WHERE a.CompanyName = d.CompanyName AND a.ItemCode = d.ItemCode)
+	GROUP BY d.CompanyName, d.ItemCode;
+
+	UPDATE a
+	SET RecdOwn = ISNULL(d.RecdOwn, 0),
+		RecdOth = ISNULL(d.RecdOth, 0),
+		SentOwn = ISNULL(d.SentOwn, 0),
+		RetOth = ISNULL(d.RetOth, 0),
+		ProdAt = ISNULL(d.ProdAt, 0),
+		ConsAt = ISNULL(d.ConsAt, 0),
+		Pord = ISNULL(d.Pord, 0),
+		ConsOf = ISNULL(d.ConsOf, 0)
+	FROM #Agg a
+	INNER JOIN (
+		SELECT CompanyName, ItemCode,
+			SUM(CASE WHEN Kind = 'RecdOwn' THEN Qty ELSE 0 END) RecdOwn,
+			SUM(CASE WHEN Kind = 'RecdOth' THEN Qty ELSE 0 END) RecdOth,
+			SUM(CASE WHEN Kind = 'SentOwn' THEN Qty ELSE 0 END) SentOwn,
+			SUM(CASE WHEN Kind = 'RetOth' THEN Qty ELSE 0 END) RetOth,
+			SUM(CASE WHEN Kind = 'ProdAt' THEN Qty ELSE 0 END) ProdAt,
+			SUM(CASE WHEN Kind = 'ConsAt' THEN Qty ELSE 0 END) ConsAt,
+			SUM(CASE WHEN Kind = 'Pord' THEN Qty ELSE 0 END) Pord,
+			SUM(CASE WHEN Kind = 'ConsOf' THEN Qty ELSE 0 END) ConsOf
+		FROM #Doc
+		GROUP BY CompanyName, ItemCode
+	) d ON d.CompanyName = a.CompanyName AND d.ItemCode = a.ItemCode;
+
+	UPDATE a
+	SET OpOwn = ISNULL(j.OpOwn, 0),
+		OpOth = ISNULL(j.OpOth, 0)
+	FROM #Agg a
+	INNER JOIN (
+		SELECT CompanyName, ItemCode, SUM(OpOwn) OpOwn, SUM(OpOth) OpOth
+		FROM #JwOp
+		GROUP BY CompanyName, ItemCode
+	) j ON j.CompanyName = a.CompanyName AND j.ItemCode = a.ItemCode;
+
+	-- Branch receipts leave Purchase, then Warehouse Inwards. Branch sends leave Sales and join Br Transfer Sent.
+	SELECT a.CompanyName, a.ItemCode,
+		CASE WHEN a.Purchase < 0 THEN 0 WHEN a.Purchase < ISNULL(b.BranchIn, 0) THEN a.Purchase ELSE ISNULL(b.BranchIn, 0) END AS TakeP,
+		CASE WHEN a.Sales < 0 THEN 0 WHEN a.Sales < ISNULL(b.BranchOut, 0) THEN a.Sales ELSE ISNULL(b.BranchOut, 0) END AS TakeS,
+		CASE WHEN a.WhIn < 0 THEN 0 ELSE a.WhIn END AS WhPos,
+		ISNULL(b.BranchIn, 0) AS DocIn
+	INTO #Move
+	FROM #Agg a
+	INNER JOIN (
+		SELECT CompanyName, ItemCode,
+			SUM(CASE WHEN Kind = 'BranchIn' THEN Qty ELSE 0 END) AS BranchIn,
+			SUM(CASE WHEN Kind = 'BranchOut' THEN Qty ELSE 0 END) AS BranchOut
+		FROM #Doc
+		GROUP BY CompanyName, ItemCode
+	) b ON b.CompanyName = a.CompanyName AND b.ItemCode = a.ItemCode
+	WHERE ISNULL(b.BranchIn, 0) > 0 OR ISNULL(b.BranchOut, 0) > 0;
+
+	UPDATE a
+	SET Purchase = a.Purchase - m.TakeP,
+		WhIn = a.WhIn - CASE WHEN (m.DocIn - m.TakeP) < m.WhPos THEN (m.DocIn - m.TakeP) ELSE m.WhPos END,
+		Sales = a.Sales - m.TakeS,
+		BranchIn = m.TakeP + CASE WHEN (m.DocIn - m.TakeP) < m.WhPos THEN (m.DocIn - m.TakeP) ELSE m.WhPos END,
+		BrSent = a.BrSent + m.TakeS
+	FROM #Agg a
+	INNER JOIN #Move m ON m.CompanyName = a.CompanyName AND m.ItemCode = a.ItemCode;
+
+	INSERT INTO #Bal (CompanyName, ItemCode, ItemName, MainGroup, SubGroupName, Sort, OpenKg, CloseKg)
+	SELECT a.CompanyName, a.ItemCode,
+		ISNULL(i.ItemName, a.ItemCode),
+		ISNULL(i.Deptt, ''),
+		ISNULL(NULLIF(RTRIM(ISNULL(i.SubGroupName, '')), ''), ISNULL(i.GroupName, '')),
+		CASE i.Deptt WHEN 'RM' THEN 1 WHEN 'SF' THEN 2 WHEN 'FG' THEN 3 ELSE 4 END,
+		0, 0
+	FROM #Agg a
+	LEFT JOIN Item i WITH (NOLOCK) ON i.CompanyName = a.CompanyName AND i.ItemCode = a.ItemCode
+	WHERE NOT EXISTS (SELECT 1 FROM #Bal b WHERE b.CompanyName = a.CompanyName AND b.ItemCode = a.ItemCode)
+	  AND ISNULL(i.Deptt, '') IN ('RM', 'SF', 'FG', 'RM Consumables');
+
+	-- First result set is unused. The form binds the second.
+	-- Aditya, 15 Dec 2026. Skipped when the 10:00 mail job calls this procedure.
+	IF ISNULL(@SkipReady, 0) = 0
+		SELECT CAST(1 AS int) AS LedgerReady;
+
+	IF @RptType = 0
+	BEGIN
+		SELECT CASE WHEN b.CompanyName IS NULL THEN 'Total ' ELSE b.CompanyName END AS CompanyName,
+			b.MainGroup, b.SubGroupName,
+			format(round(ISNULL(SUM(b.OpenKg), 0), @qtyPar), '0.000') AS [Op.Factory Owned],
+			format(round(ISNULL(SUM(a.OpOth), 0), @qtyPar), '0.000') AS [Op.Factory JW (Others)],
+			format(round(ISNULL(SUM(a.OpOwn), 0), @qtyPar), '0.000') AS [Op.At JW (Own)],
+			format(round(ISNULL(SUM(a.BranchIn), 0), @qtyPar), '0.000') AS [Branch Tfr Recd],
+			format(round(ISNULL(SUM(a.Purchase), 0), @qtyPar), '0.000') AS [Purchase],
+			format(round(ISNULL(SUM(a.WhIn), 0), @qtyPar), '0.000') AS [Warehouse Inwards],
+			format(round(ISNULL(SUM(a.RecdOwn), 0), @qtyPar), '0.000') AS [Recd from JW (Own)],
+			format(round(ISNULL(SUM(a.RecdOth), 0), @qtyPar), '0.000') AS [Recd For JW (Others)],
+			format(round(ISNULL(SUM(a.Sales), 0), @qtyPar), '0.000') AS [Sales],
+			format(round(ISNULL(SUM(a.BrSent), 0), @qtyPar), '0.000') AS [Br Transfer Sent],
+			format(round(ISNULL(SUM(a.SentOwn), 0), @qtyPar), '0.000') AS [Sent for JW (Own)],
+			format(round(ISNULL(SUM(a.RetOth), 0), @qtyPar), '0.000') AS [Return JW(Others)],
+			format(round(ISNULL(SUM(a.Prod), 0), @qtyPar), '0.000') AS [Total Production Own+JW],
+			format(round(ISNULL(SUM(a.Cons), 0), @qtyPar), '0.000') AS [Total Consumption Own+JW],
+			format(round(ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Production at JW],
+			format(round(ISNULL(SUM(a.ConsAt), 0), @qtyPar), '0.000') AS [Consumption At JW],
+			format(round(ISNULL(SUM(a.Pord), 0), @qtyPar), '0.000') AS [Production Of JW],
+			format(round(ISNULL(SUM(a.ConsOf), 0), @qtyPar), '0.000') AS [Consumption Of JW],
+			format(round(ISNULL(SUM(a.Adj), 0), @qtyPar), '0.000') AS [Stock Adjustment Entry],
+			format(round(ISNULL(SUM(a.Prod), 0), @qtyPar), '0.000') AS [Net Production Own],
+			format(round(ISNULL(SUM(a.Cons), 0), @qtyPar), '0.000') AS [Net Consumption Own],
+			format(round(ISNULL(SUM(b.CloseKg), 0), @qtyPar), '0.000') AS [Cl.Factory Owned],
+			format(round(ISNULL(SUM(a.OpOth), 0) + ISNULL(SUM(a.RecdOth), 0) - ISNULL(SUM(a.RetOth), 0) - ISNULL(SUM(a.ConsOf), 0) + ISNULL(SUM(a.Pord), 0), @qtyPar), '0.000') AS [Cl.Factory JW (Others)],
+			format(round(ISNULL(SUM(a.OpOwn), 0) - ISNULL(SUM(a.RecdOwn), 0) + ISNULL(SUM(a.SentOwn), 0) - ISNULL(SUM(a.ConsAt), 0) + ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Cl.At JW (Own)]
+		FROM #Bal b
+		LEFT JOIN #Agg a ON a.CompanyName = b.CompanyName AND a.ItemCode = b.ItemCode
+		WHERE ABS(b.OpenKg) > 0.001 OR ABS(b.CloseKg) > 0.001
+		   OR ABS(ISNULL(a.Purchase, 0)) + ABS(ISNULL(a.WhIn, 0)) + ABS(ISNULL(a.Sales, 0))
+			  + ABS(ISNULL(a.BrSent, 0)) + ABS(ISNULL(a.Prod, 0)) + ABS(ISNULL(a.Cons, 0)) + ABS(ISNULL(a.Adj, 0))
+			  + ABS(ISNULL(a.BranchIn, 0)) + ABS(ISNULL(a.OpOwn, 0)) + ABS(ISNULL(a.OpOth, 0))
+			  + ABS(ISNULL(a.RecdOwn, 0)) + ABS(ISNULL(a.RecdOth, 0)) + ABS(ISNULL(a.SentOwn, 0))
+			  + ABS(ISNULL(a.RetOth, 0)) + ABS(ISNULL(a.ProdAt, 0)) + ABS(ISNULL(a.ConsAt, 0))
+			  + ABS(ISNULL(a.Pord, 0)) + ABS(ISNULL(a.ConsOf, 0)) > 0.001
+		GROUP BY GROUPING SETS ((b.CompanyName, b.Sort, b.MainGroup, b.SubGroupName), ())
+		ORDER BY CASE WHEN b.CompanyName IS NULL THEN 1 ELSE 0 END, b.Sort, b.SubGroupName;
+	END
+	ELSE IF @RptType = 2
+	BEGIN
+		CREATE TABLE #Day (
+			CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+			MoveDate date,
+			Purchase decimal(18,3),
+			WhIn decimal(18,3),
+			Sales decimal(18,3),
+			BrSent decimal(18,3),
+			Prod decimal(18,3),
+			Cons decimal(18,3),
+			Adj decimal(18,3),
+			NetSigned decimal(18,3)
+		);
+		INSERT INTO #Day
+		SELECT CompanyName, MoveDate,
+			SUM(CASE WHEN MoveType = 'Purchase' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Warehouse Inwards' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Sales' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Br Transfer Sent' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Total Production Own+JW' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Total Consumption Own+JW' THEN Qty ELSE 0 END),
+			SUM(CASE WHEN MoveType = 'Stock Adjustment Entry' THEN Qty ELSE 0 END),
+			SUM(Qty * Dir)
+		FROM #Mv m
+		WHERE MoveDate <= @ParaDATEto
+		  AND EXISTS (SELECT 1 FROM #Bal b WHERE b.CompanyName = m.CompanyName AND b.ItemCode = m.ItemCode)
+		GROUP BY CompanyName, MoveDate;
+
+		SELECT CompanyName, MoveDate,
+			SUM(CASE WHEN Kind = 'BranchIn' THEN Qty ELSE 0 END) BranchIn,
+			SUM(CASE WHEN Kind = 'BranchOut' THEN Qty ELSE 0 END) BranchOut,
+			SUM(CASE WHEN Kind = 'RecdOwn' THEN Qty ELSE 0 END) RecdOwn,
+			SUM(CASE WHEN Kind = 'RecdOth' THEN Qty ELSE 0 END) RecdOth,
+			SUM(CASE WHEN Kind = 'SentOwn' THEN Qty ELSE 0 END) SentOwn,
+			SUM(CASE WHEN Kind = 'RetOth' THEN Qty ELSE 0 END) RetOth,
+			SUM(CASE WHEN Kind = 'ProdAt' THEN Qty ELSE 0 END) ProdAt,
+			SUM(CASE WHEN Kind = 'ConsAt' THEN Qty ELSE 0 END) ConsAt,
+			SUM(CASE WHEN Kind = 'Pord' THEN Qty ELSE 0 END) Pord,
+			SUM(CASE WHEN Kind = 'ConsOf' THEN Qty ELSE 0 END) ConsOf
+		INTO #DocDay
+		FROM #Doc
+		GROUP BY CompanyName, MoveDate;
+
+		SELECT CompanyName, SUM(OpOwn) OpOwn, SUM(OpOth) OpOth
+		INTO #JwCo
+		FROM #Agg
+		GROUP BY CompanyName;
+
+		;WITH n AS (
+			SELECT TOP (DATEDIFF(day, @ParaDATEFROM, @ParaDATEto) + 1)
+				DATEADD(day, ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) - 1, @ParaDATEFROM) AS MoveDate
+			FROM WareHouse WITH (NOLOCK)
+		),
+		co AS (
+			SELECT CompanyName, SUM(OpenKg) AS OpenFrom, SUM(CloseKg) AS CloseTo, SUM(OpenKg) AS NowAnchor
+			FROM #Bal
+			GROUP BY CompanyName
+		)
+		SELECT CASE WHEN z.CompanyName IS NULL THEN 'Total ' ELSE z.CompanyName END AS CompanyName,
+			z.MoveDate AS [Date],
+			format(round(z.OpenKg, @qtyPar), '0.000') AS [Op.Factory Owned],
+			format(round(z.OpOth, @qtyPar), '0.000') AS [Op.Factory JW (Others)],
+			format(round(z.OpOwn, @qtyPar), '0.000') AS [Op.At JW (Own)],
+			format(round(z.BranchIn, @qtyPar), '0.000') AS [Branch Tfr Recd],
+			format(round(z.Purchase, @qtyPar), '0.000') AS [Purchase],
+			format(round(z.WhIn, @qtyPar), '0.000') AS [Warehouse Inwards],
+			format(round(z.RecdOwn, @qtyPar), '0.000') AS [Recd from JW (Own)],
+			format(round(z.RecdOth, @qtyPar), '0.000') AS [Recd For JW (Others)],
+			format(round(z.Sales, @qtyPar), '0.000') AS [Sales],
+			format(round(z.BrSent, @qtyPar), '0.000') AS [Br Transfer Sent],
+			format(round(z.SentOwn, @qtyPar), '0.000') AS [Sent for JW (Own)],
+			format(round(z.RetOth, @qtyPar), '0.000') AS [Return JW(Others)],
+			format(round(z.Prod, @qtyPar), '0.000') AS [Total Production Own+JW],
+			format(round(z.Cons, @qtyPar), '0.000') AS [Total Consumption Own+JW],
+			format(round(z.ProdAt, @qtyPar), '0.000') AS [Production at JW],
+			format(round(z.ConsAt, @qtyPar), '0.000') AS [Consumption At JW],
+			format(round(z.Pord, @qtyPar), '0.000') AS [Production Of JW],
+			format(round(z.ConsOf, @qtyPar), '0.000') AS [Consumption Of JW],
+			format(round(z.Adj, @qtyPar), '0.000') AS [Stock Adjustment Entry],
+			format(round(z.Prod, @qtyPar), '0.000') AS [Net Production Own],
+			format(round(z.Cons, @qtyPar), '0.000') AS [Net Consumption Own],
+			format(round(z.CloseKg, @qtyPar), '0.000') AS [Cl.Factory Owned],
+			format(round(z.OpOth + z.RecdOthRun - z.RetOthRun - z.ConsOfRun + z.PordRun, @qtyPar), '0.000') AS [Cl.Factory JW (Others)],
+			format(round(z.OpOwn - z.RecdOwnRun + z.SentOwnRun - z.ConsAtRun + z.ProdAtRun, @qtyPar), '0.000') AS [Cl.At JW (Own)]
+		FROM (
+			SELECT c.CompanyName, n.MoveDate,
+				c.OpenFrom + ISNULL((
+					SELECT SUM(d.NetSigned) FROM #Day d
+					WHERE d.CompanyName = c.CompanyName AND d.MoveDate >= @ParaDATEFROM AND d.MoveDate < n.MoveDate
+				), 0) AS OpenKg,
+				ISNULL(d.Purchase, 0) AS Purchase,
+				ISNULL(d.WhIn, 0) AS WhIn,
+				ISNULL(d.Sales, 0) AS Sales,
+				ISNULL(d.BrSent, 0) AS BrSent,
+				ISNULL(d.Prod, 0) AS Prod,
+				ISNULL(d.Cons, 0) AS Cons,
+				ISNULL(d.Adj, 0) AS Adj,
+				c.OpenFrom + ISNULL((
+					SELECT SUM(d2.NetSigned) FROM #Day d2
+					WHERE d2.CompanyName = c.CompanyName AND d2.MoveDate >= @ParaDATEFROM AND d2.MoveDate <= n.MoveDate
+				), 0) AS CloseKg,
+				ISNULL(j.OpOth, 0) AS OpOth,
+				ISNULL(j.OpOwn, 0) AS OpOwn,
+				ISNULL(g.BranchIn, 0) AS BranchIn,
+				ISNULL(g.RecdOwn, 0) AS RecdOwn,
+				ISNULL(g.RecdOth, 0) AS RecdOth,
+				ISNULL(g.SentOwn, 0) AS SentOwn,
+				ISNULL(g.RetOth, 0) AS RetOth,
+				ISNULL(g.ProdAt, 0) AS ProdAt,
+				ISNULL(g.ConsAt, 0) AS ConsAt,
+				ISNULL(g.Pord, 0) AS Pord,
+				ISNULL(g.ConsOf, 0) AS ConsOf,
+				ISNULL((SELECT SUM(x.RecdOth) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS RecdOthRun,
+				ISNULL((SELECT SUM(x.RetOth) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS RetOthRun,
+				ISNULL((SELECT SUM(x.ConsOf) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS ConsOfRun,
+				ISNULL((SELECT SUM(x.Pord) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS PordRun,
+				ISNULL((SELECT SUM(x.RecdOwn) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS RecdOwnRun,
+				ISNULL((SELECT SUM(x.SentOwn) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS SentOwnRun,
+				ISNULL((SELECT SUM(x.ConsAt) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS ConsAtRun,
+				ISNULL((SELECT SUM(x.ProdAt) FROM #DocDay x WHERE x.CompanyName = c.CompanyName AND x.MoveDate <= n.MoveDate), 0) AS ProdAtRun
+			FROM n
+			CROSS JOIN co c
+			LEFT JOIN #Day d ON d.CompanyName = c.CompanyName AND d.MoveDate = n.MoveDate
+			LEFT JOIN #DocDay g ON g.CompanyName = c.CompanyName AND g.MoveDate = n.MoveDate
+			LEFT JOIN #JwCo j ON j.CompanyName = c.CompanyName
+		) z
+		ORDER BY CASE WHEN z.CompanyName IS NULL THEN 1 ELSE 0 END, z.CompanyName, z.MoveDate;
+	END
+	ELSE
+	BEGIN
+		SELECT CASE WHEN b.CompanyName IS NULL THEN 'Total ' ELSE b.CompanyName END AS CompanyName,
+			b.MainGroup, b.SubGroupName, b.ItemName, b.ItemCode AS ItemCode,
+			format(round(ISNULL(SUM(b.OpenKg), 0), @qtyPar), '0.000') AS [Op.Factory Owned],
+			format(round(ISNULL(SUM(a.OpOth), 0), @qtyPar), '0.000') AS [Op.Factory JW (Others)],
+			format(round(ISNULL(SUM(a.OpOwn), 0), @qtyPar), '0.000') AS [Op.At JW (Own)],
+			format(round(ISNULL(SUM(a.BranchIn), 0), @qtyPar), '0.000') AS [Branch Tfr Recd],
+			format(round(ISNULL(SUM(a.Purchase), 0), @qtyPar), '0.000') AS [Purchase],
+			format(round(ISNULL(SUM(a.WhIn), 0), @qtyPar), '0.000') AS [Warehouse Inwards],
+			format(round(ISNULL(SUM(a.RecdOwn), 0), @qtyPar), '0.000') AS [Recd from JW (Own)],
+			format(round(ISNULL(SUM(a.RecdOth), 0), @qtyPar), '0.000') AS [Recd For JW (Others)],
+			format(round(ISNULL(SUM(a.Sales), 0), @qtyPar), '0.000') AS [Sales],
+			format(round(ISNULL(SUM(a.BrSent), 0), @qtyPar), '0.000') AS [Br Transfer Sent],
+			format(round(ISNULL(SUM(a.SentOwn), 0), @qtyPar), '0.000') AS [Sent for JW (Own)],
+			format(round(ISNULL(SUM(a.RetOth), 0), @qtyPar), '0.000') AS [Return JW(Others)],
+			format(round(ISNULL(SUM(a.Prod), 0), @qtyPar), '0.000') AS [Total Production Own+JW],
+			format(round(ISNULL(SUM(a.Cons), 0), @qtyPar), '0.000') AS [Total Consumption Own+JW],
+			format(round(ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Production at JW],
+			format(round(ISNULL(SUM(a.ConsAt), 0), @qtyPar), '0.000') AS [Consumption At JW],
+			format(round(ISNULL(SUM(a.Pord), 0), @qtyPar), '0.000') AS [Production Of JW],
+			format(round(ISNULL(SUM(a.ConsOf), 0), @qtyPar), '0.000') AS [Consumption Of JW],
+			format(round(ISNULL(SUM(a.Adj), 0), @qtyPar), '0.000') AS [Stock Adjustment Entry],
+			format(round(ISNULL(SUM(a.Prod), 0), @qtyPar), '0.000') AS [Net Production Own],
+			format(round(ISNULL(SUM(a.Cons), 0), @qtyPar), '0.000') AS [Net Consumption Own],
+			format(round(ISNULL(SUM(b.CloseKg), 0), @qtyPar), '0.000') AS [Cl.Factory Owned],
+			format(round(ISNULL(SUM(a.OpOth), 0) + ISNULL(SUM(a.RecdOth), 0) - ISNULL(SUM(a.RetOth), 0) - ISNULL(SUM(a.ConsOf), 0) + ISNULL(SUM(a.Pord), 0), @qtyPar), '0.000') AS [Cl.Factory JW (Others)],
+			format(round(ISNULL(SUM(a.OpOwn), 0) - ISNULL(SUM(a.RecdOwn), 0) + ISNULL(SUM(a.SentOwn), 0) - ISNULL(SUM(a.ConsAt), 0) + ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Cl.At JW (Own)]
+		FROM #Bal b
+		LEFT JOIN #Agg a ON a.CompanyName = b.CompanyName AND a.ItemCode = b.ItemCode
+		WHERE ABS(b.OpenKg) > 0.001 OR ABS(b.CloseKg) > 0.001
+		   OR ABS(ISNULL(a.Purchase, 0)) + ABS(ISNULL(a.WhIn, 0)) + ABS(ISNULL(a.Sales, 0))
+			  + ABS(ISNULL(a.BrSent, 0)) + ABS(ISNULL(a.Prod, 0)) + ABS(ISNULL(a.Cons, 0)) + ABS(ISNULL(a.Adj, 0))
+			  + ABS(ISNULL(a.BranchIn, 0)) + ABS(ISNULL(a.OpOwn, 0)) + ABS(ISNULL(a.OpOth, 0))
+			  + ABS(ISNULL(a.RecdOwn, 0)) + ABS(ISNULL(a.RecdOth, 0)) + ABS(ISNULL(a.SentOwn, 0))
+			  + ABS(ISNULL(a.RetOth, 0)) + ABS(ISNULL(a.ProdAt, 0)) + ABS(ISNULL(a.ConsAt, 0))
+			  + ABS(ISNULL(a.Pord, 0)) + ABS(ISNULL(a.ConsOf, 0)) > 0.001
+		GROUP BY GROUPING SETS ((b.CompanyName, b.Sort, b.MainGroup, b.SubGroupName, b.ItemName, b.ItemCode), ())
+		ORDER BY CASE WHEN b.CompanyName IS NULL THEN 1 ELSE 0 END, b.Sort, b.SubGroupName, b.ItemName;
+	END
 END
-
-
-
-
-
-

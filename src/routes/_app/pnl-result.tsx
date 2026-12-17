@@ -389,9 +389,9 @@ function HelpDialog() {
                 <p>1. Load ERP TB heads and sign-flip income so credits become positive for the report.</p>
                 <p>2. Read the provision rows saved for the selected month from the database.</p>
                 <p>
-                  3. Add that month's provision to that month's trial balance. The previous month's provision is not
-                  subtracted. Year-to-date is the trial balance from April through the selected month plus that
-                  selected month's provision only.
+                  3. Year-to-date is the trial balance from April through the selected month plus that month's
+                  provision only. The month column is that year-to-date minus the previous month's year-to-date.
+                  April is the first month of the year, so April is not reduced by March.
                 </p>
                 <p>4. Pull stock opening/closing values from the saved stock table.</p>
                 <p>5. Build turnover, COGS, expenses, EBITDA, and PBT from those inputs. Common and HO are not included.</p>
@@ -494,9 +494,9 @@ function HelpDialog() {
                   traded stock; inventory change uses WIP and finished goods; stores uses stores/spares.
                 </p>
                 <p>
-                  Provision uploads are month-wise. The month column is this month’s provision minus last month,
-                  except April (FY start) which takes April provision only — March is not reversed. YTD is the
-                  selected month’s provision only, not the sum of every month.
+                  Provision uploads are month-wise. Year-to-date adds only the selected month's provision. The month
+                  column is the year-to-date through the selected month minus the year-to-date through the previous
+                  month, so the previous month's provision comes back out. April is not reduced by March.
                 </p>
                 <p>
                   Common and HO are not included in the month column, the year-to-date column, or EBITDA.

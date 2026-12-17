@@ -36,6 +36,7 @@ import { Route as AppGstBillRecoRouteImport } from './routes/_app/gst-bill-reco'
 import { Route as AppHistoryRouteImport } from './routes/_app/history'
 import { Route as AppHrReportsRouteImport } from './routes/_app/hr-reports'
 import { Route as AppImportJvRouteImport } from './routes/_app/import-jv'
+import { Route as AppIndiamartSourcingRouteImport } from './routes/_app/indiamart-sourcing'
 import { Route as AppIndentsRouteImport } from './routes/_app/indents'
 import { Route as AppIntercompanyRouteImport } from './routes/_app/intercompany'
 import { Route as AppItemStockRouteImport } from './routes/_app/item-stock'
@@ -216,6 +217,11 @@ const AppHrReportsRoute = AppHrReportsRouteImport.update({
 const AppImportJvRoute = AppImportJvRouteImport.update({
   id: '/import-jv',
   path: '/import-jv',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppIndiamartSourcingRoute = AppIndiamartSourcingRouteImport.update({
+  id: '/indiamart-sourcing',
+  path: '/indiamart-sourcing',
   getParentRoute: () => AppRoute,
 } as any)
 const AppIndentsRoute = AppIndentsRouteImport.update({
@@ -487,6 +493,7 @@ export interface FileRoutesByFullPath {
   '/history': typeof AppHistoryRoute
   '/hr-reports': typeof AppHrReportsRoute
   '/import-jv': typeof AppImportJvRoute
+  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/indents': typeof AppIndentsRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
@@ -561,6 +568,7 @@ export interface FileRoutesByTo {
   '/history': typeof AppHistoryRoute
   '/hr-reports': typeof AppHrReportsRoute
   '/import-jv': typeof AppImportJvRoute
+  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/indents': typeof AppIndentsRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
@@ -638,6 +646,7 @@ export interface FileRoutesById {
   '/_app/history': typeof AppHistoryRoute
   '/_app/hr-reports': typeof AppHrReportsRoute
   '/_app/import-jv': typeof AppImportJvRoute
+  '/_app/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/_app/indents': typeof AppIndentsRoute
   '/_app/intercompany': typeof AppIntercompanyRouteWithChildren
   '/_app/item-stock': typeof AppItemStockRoute
@@ -715,6 +724,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/hr-reports'
     | '/import-jv'
+    | '/indiamart-sourcing'
     | '/indents'
     | '/intercompany'
     | '/item-stock'
@@ -789,6 +799,7 @@ export interface FileRouteTypes {
     | '/history'
     | '/hr-reports'
     | '/import-jv'
+    | '/indiamart-sourcing'
     | '/indents'
     | '/intercompany'
     | '/item-stock'
@@ -865,6 +876,7 @@ export interface FileRouteTypes {
     | '/_app/history'
     | '/_app/hr-reports'
     | '/_app/import-jv'
+    | '/_app/indiamart-sourcing'
     | '/_app/indents'
     | '/_app/intercompany'
     | '/_app/item-stock'
@@ -1110,6 +1122,13 @@ declare module '@tanstack/react-router' {
       path: '/import-jv'
       fullPath: '/import-jv'
       preLoaderRoute: typeof AppImportJvRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/indiamart-sourcing': {
+      id: '/_app/indiamart-sourcing'
+      path: '/indiamart-sourcing'
+      fullPath: '/indiamart-sourcing'
+      preLoaderRoute: typeof AppIndiamartSourcingRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/indents': {
@@ -1538,6 +1557,7 @@ interface AppRouteChildren {
   AppHistoryRoute: typeof AppHistoryRoute
   AppHrReportsRoute: typeof AppHrReportsRoute
   AppImportJvRoute: typeof AppImportJvRoute
+  AppIndiamartSourcingRoute: typeof AppIndiamartSourcingRoute
   AppIndentsRoute: typeof AppIndentsRoute
   AppIntercompanyRoute: typeof AppIntercompanyRouteWithChildren
   AppItemStockRoute: typeof AppItemStockRoute
@@ -1596,6 +1616,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppHistoryRoute: AppHistoryRoute,
   AppHrReportsRoute: AppHrReportsRoute,
   AppImportJvRoute: AppImportJvRoute,
+  AppIndiamartSourcingRoute: AppIndiamartSourcingRoute,
   AppIndentsRoute: AppIndentsRoute,
   AppIntercompanyRoute: AppIntercompanyRouteWithChildren,
   AppItemStockRoute: AppItemStockRoute,

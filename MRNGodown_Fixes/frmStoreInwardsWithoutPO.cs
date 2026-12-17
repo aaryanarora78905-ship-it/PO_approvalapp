@@ -18,15 +18,15 @@
 //   566    EnsureMRNGodownUi(); // MRN-GODOWN
 //   1569   MessageBox.Show("Please select godown"); // MRN-GODOWN
 //   1720   + TxtEwayNo.Text + "','" + dtpEway.Value.ToString("yyyy-MM-dd HH:mm") + "','" + MRNGodownSql() + "')"); // MRN-GODOWN
-//   1791   double mrnDelta = Convert.ToDouble(dataGrid1[i, 5].ToString()); // MRN-GODOWN
+//   1791   double mrnDelta = Convert.ToDouble(dataGrid1[i, 6].ToString()); // MRN-GODOWN
 //   1984   // MRN-GODOWN helper: one godown for the whole MRN.
 //   2125   // MRN-GODOWN WHERE: former absolute Item.StkInHand write. WHY: godown gets only the difference, not the whole store bal
 //   2172   ApplySavedMRNGodown(textStoreInwards.Text); // MRN-GODOWN
 //   2357   ResetMRNGodownForNew(); // MRN-GODOWN
-//   2673   PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceRecdQty); // MRN-GODOWN
+//   2673   PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceRecdQty, LineGodownAt(i)); // MRN-GODOWN
 //   2969   LoadMRNGodownList(); // MRN-GODOWN
-//   3229   PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceAcceptedQty); // MRN-GODOWN
-//   3777   PostMRNAbsolute(itemcode, StockInHand, DiffrenceAcceptedQty); // MRN-GODOWN
+//   3229   PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceAcceptedQty, LineGodownAt(i)); // MRN-GODOWN
+//   3777   PostMRNAbsolute(itemcode, StockInHand, DiffrenceAcceptedQty, SavedLineGodown(textStoreInwards.Text, itemcode)); // MRN-GODOWN
 // =============================================================================
 using System;
 using System.Collections.Generic;
@@ -85,6 +85,12 @@ namespace ERP
         DataGridTextBoxColumn DtNetWt = new DataGridTextBoxColumn();//19
         DataGridTextBoxColumn DtHSNCode = new DataGridTextBoxColumn();//20
 
+        DataGridTextBoxColumn DtLineGodown = new LineGodownColumn();
+        ComboBox cboLineGodown = new ComboBox();
+        bool lineGodownBusy;
+        bool rollGridHooked;
+        bool lineGodownHooked;
+
         ArrayList ArrItemCode = new ArrayList();
         string Prefix = "";
         int TotalItemCount = 0;
@@ -108,6 +114,7 @@ namespace ERP
             dataGrid1.TableStyles.Add(dataGridStyle);
 
             dataGridStyle.GridColumnStyles.Add(DtItemCode);
+            dataGridStyle.GridColumnStyles.Add(DtLineGodown);
             dataGridStyle.GridColumnStyles.Add(DtItemDesc);
             dataGridStyle.GridColumnStyles.Add(DtUnit);
             dataGridStyle.GridColumnStyles.Add(DtChallanQty);
@@ -250,6 +257,19 @@ namespace ERP
             DtHSNCode.Width = 50;
             DtHSNCode.ReadOnly = true;
 
+            DtLineGodown.HeaderText = "Godown";
+            DtLineGodown.MappingName = "LineGodown";
+            DtLineGodown.Width = 200;
+            cboLineGodown.DropDownStyle = ComboBoxStyle.DropDownList;
+            if (!lineGodownHooked)
+            {
+                DtLineGodown.TextBox.Controls.Add(cboLineGodown);
+                cboLineGodown.Dock = DockStyle.Fill;
+                cboLineGodown.SelectedIndexChanged += new EventHandler(LineGodownPicked);
+                DtLineGodown.TextBox.Enter += new EventHandler(LineGodownEnter);
+                lineGodownHooked = true;
+            }
+
             dataGrid1.AllowSorting = false;
 
             dataGrid1.CaptionText = "Item Information";
@@ -324,6 +344,10 @@ namespace ERP
             dc = new DataColumn("NetWt", System.Type.GetType("System.String"));
             dt.Columns.Add(dc);
             dc = new DataColumn("HSNCODE", System.Type.GetType("System.String"));
+            dt.Columns.Add(dc);
+
+            dc = new DataColumn("LineGodown", System.Type.GetType("System.String"));
+            dc.DefaultValue = MRNStoreBook;
             dt.Columns.Add(dc);
 
             DtChallanQty.TextBox.Leave += LeaveChalln;
@@ -845,8 +869,8 @@ namespace ERP
                 {
                     for (int i = 0; i < ArrItemCode.Count; i++)
                     {
-                        totalBasic += Convert.ToDouble(dataGrid1[i, 6].ToString());
-                        if (Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString()))
+                        totalBasic += Convert.ToDouble(dataGrid1[i, 7].ToString());
+                        if (Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString()))
                         {
                             IsApplicableDebitNote = true;
                             break;
@@ -875,10 +899,10 @@ namespace ERP
                             string TotalAMountinwords = "";
                             for (int i = 0; i < ArrItemCode.Count; i++)
                             {
-                                if ((Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString())))
+                                if ((Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString())))
                                 {
-                                    int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString()))
-                                          * Convert.ToDouble(dataGrid1[i, 6].ToString()));
+                                    int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString()))
+                                          * Convert.ToDouble(dataGrid1[i, 7].ToString()));
 
                                     temp += Convert.ToInt32((temp * VatPerc) / 100);
                                     TotalDebitAmount += temp;
@@ -962,18 +986,18 @@ namespace ERP
                             ArrayList ArrTotalRate = new ArrayList();
                             for (int k = 0; k < ArrItemCode.Count; k++)
                             {
-                                if (dataGrid1[k, 1].ToString() != "" || dataGrid1[k, 3].ToString() != ""
-                                    || dataGrid1[k, 4].ToString() != "" || dataGrid1[k, 1].ToString() != "")
+                                if (dataGrid1[k, 2].ToString() != "" || dataGrid1[k, 4].ToString() != ""
+                                    || dataGrid1[k, 5].ToString() != "" || dataGrid1[k, 2].ToString() != "")
                                 {
-                                    for (int j = 3; j <= 7; j++)
+                                    for (int j = 4; j <= 8; j++)
                                     {
                                         if (dataGrid1[k, j].ToString() == "")
                                             dataGrid1[k, j] = "0";
                                         Convert.ToDouble(dataGrid1[k, j].ToString());
 
                                     }
-                                    TotalRates += Convert.ToDouble(dataGrid1[k, 7].ToString());
-                                    ArrTotalRate.Add(dataGrid1[k, 7].ToString());
+                                    TotalRates += Convert.ToDouble(dataGrid1[k, 8].ToString());
+                                    ArrTotalRate.Add(dataGrid1[k, 8].ToString());
                                 }
                             }
 
@@ -982,34 +1006,34 @@ namespace ERP
 
                             for (int i = 0; i < ArrItemCode.Count; i++)
                             {
-                                if ((Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString())))
+                                if ((Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString())))
                                 {
 
                                     ArrayList ArrDiscAmt = new ArrayList();
                                     double Amount = 0;
-                                    if (dataGrid1[i, 5].ToString() == "0")
+                                    if (dataGrid1[i, 6].ToString() == "0")
                                         Amount = 0;
                                     else
                                         Amount = ((Convert.ToDouble(textBillAmount.Text) * Convert.ToDouble(ArrTotalRate[i].ToString()))
-                                                                                            / (TotalRates * Convert.ToDouble(dataGrid1[i, 5].ToString())));
+                                                                                            / (TotalRates * Convert.ToDouble(dataGrid1[i, 6].ToString())));
 
-                                    string ItemName = dataGrid1[i, 1].ToString();
+                                    string ItemName = dataGrid1[i, 2].ToString();
                                     if (ItemName.Contains("'"))
                                         ItemName = ItemName.Replace("'", "''");
 
                                     Isavail = Database.GetExecuteNonQueryCommand("insert into debitnoteitem values('"
                                         + DebitNoteNumber + "'," + DebitNotesrno + ",'" + textStoreInwards.Text + "','No PO','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
                                         + ItemName + "','" + dataGrid1[i, 0].ToString() + "',"
-                                        + dataGrid1[i, 3].ToString() + "," + dataGrid1[i, 4].ToString()
-                                        + ",'" + dataGrid1[i, 2].ToString() + "','',0,0," + StoreInwardsIndex
-                                        + ",'No Subcode'," + dataGrid1[i, 6].ToString() + "," + Amount
-                                        + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 4].ToString()
-                                        + ",0,0,0,0,0,0,'" + dataGrid1[i, 9].ToString() + "','"
-                                        + dataGrid1[i, 8].ToString() + "'," + dataGrid1[i, 5].ToString()
-                                        + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 7].ToString()
-                                        + ",0,0," + (Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString()))
-                                        + "," + (Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString())) *
-                                        Convert.ToDouble(dataGrid1[i, 6].ToString()) + ")");
+                                        + dataGrid1[i, 4].ToString() + "," + dataGrid1[i, 5].ToString()
+                                        + ",'" + dataGrid1[i, 3].ToString() + "','',0,0," + StoreInwardsIndex
+                                        + ",'No Subcode'," + dataGrid1[i, 7].ToString() + "," + Amount
+                                        + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 5].ToString()
+                                        + ",0,0,0,0,0,0,'" + dataGrid1[i, 10].ToString() + "','"
+                                        + dataGrid1[i, 9].ToString() + "'," + dataGrid1[i, 6].ToString()
+                                        + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 8].ToString()
+                                        + ",0,0," + (Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString()))
+                                        + "," + (Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString())) *
+                                        Convert.ToDouble(dataGrid1[i, 7].ToString()) + ")");
                                 }
                             }
                             Database.CommitTransaction();
@@ -1022,10 +1046,10 @@ namespace ERP
                 {
                     for (int i = 0; i < TotalRows; i++)
                     {
-                        if (dataGrid1[i, 6].ToString() != "")
+                        if (dataGrid1[i, 7].ToString() != "")
                         {
-                            totalBasic += Convert.ToDouble(dataGrid1[i, 6].ToString());
-                            if (Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString()))
+                            totalBasic += Convert.ToDouble(dataGrid1[i, 7].ToString());
+                            if (Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString()))
                             {
                                 IsApplicableDebitNote = true;
                                 break;
@@ -1061,12 +1085,12 @@ namespace ERP
                             string TotalAMountinwords = "";
                             for (int i = 0; i < TotalRows; i++)
                             {
-                                if (dataGrid1[i, 4].ToString() != "")
+                                if (dataGrid1[i, 5].ToString() != "")
                                 {
-                                    if ((Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString())))
+                                    if ((Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString())))
                                     {
-                                        int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString()))
-                                              * Convert.ToDouble(dataGrid1[i, 6].ToString()));
+                                        int temp = Convert.ToInt32((Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString()))
+                                              * Convert.ToDouble(dataGrid1[i, 7].ToString()));
 
                                         temp += Convert.ToInt32((temp * VatPerc) / 100);
                                         TotalDebitAmount += temp;
@@ -1134,18 +1158,18 @@ namespace ERP
                             ArrayList ArrTotalRate = new ArrayList();
                             for (int k = 0; k < TotalRows; k++)
                             {
-                                if (dataGrid1[k, 1].ToString() != "" || dataGrid1[k, 3].ToString() != ""
-                                    || dataGrid1[k, 4].ToString() != "" || dataGrid1[k, 1].ToString() != "")
+                                if (dataGrid1[k, 2].ToString() != "" || dataGrid1[k, 4].ToString() != ""
+                                    || dataGrid1[k, 5].ToString() != "" || dataGrid1[k, 2].ToString() != "")
                                 {
-                                    for (int j = 3; j <= 7; j++)
+                                    for (int j = 4; j <= 8; j++)
                                     {
                                         if (dataGrid1[k, j].ToString() == "")
                                             dataGrid1[k, j] = "0";
                                         Convert.ToDouble(dataGrid1[k, j].ToString());
 
                                     }
-                                    TotalRates += Convert.ToDouble(dataGrid1[k, 7].ToString());
-                                    ArrTotalRate.Add(dataGrid1[k, 7].ToString());
+                                    TotalRates += Convert.ToDouble(dataGrid1[k, 8].ToString());
+                                    ArrTotalRate.Add(dataGrid1[k, 8].ToString());
 
                                 }
                             }
@@ -1156,31 +1180,31 @@ namespace ERP
 
                             for (int i = 0; i < TotalRows; i++)
                             {
-                                if (dataGrid1[i, 4].ToString() != "")
+                                if (dataGrid1[i, 5].ToString() != "")
                                 {
-                                    if ((Convert.ToDouble(dataGrid1[i, 4].ToString()) > Convert.ToDouble(dataGrid1[i, 5].ToString())))
+                                    if ((Convert.ToDouble(dataGrid1[i, 5].ToString()) > Convert.ToDouble(dataGrid1[i, 6].ToString())))
                                     {
 
-                                        string ItemName = dataGrid1[i, 1].ToString();
+                                        string ItemName = dataGrid1[i, 2].ToString();
                                         if (ItemName.Contains("'"))
                                             ItemName = ItemName.Replace("'", "''");
 
                                         double Amount = ((Convert.ToDouble(textBillAmount.Text) * Convert.ToDouble(ArrTotalRate[i].ToString()))
-                                                                                   / (TotalRates * Convert.ToDouble(dataGrid1[i, 5].ToString())));
+                                                                                   / (TotalRates * Convert.ToDouble(dataGrid1[i, 6].ToString())));
 
                                         Isavail = Database.GetExecuteNonQueryCommand("insert into debitnoteitem values('"
                                            + DebitNoteNumber + "'," + DebitNotesrno + ",'" + srno + "','No PO','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
                                            + ItemName + "','" + dataGrid1[i, 0].ToString() + "',"
-                                           + dataGrid1[i, 3].ToString() + "," + dataGrid1[i, 4].ToString()
-                                           + ",'" + dataGrid1[i, 2].ToString() + "','',0,0," + StoreInwardsIndex
-                                           + ",'No Subcode'," + dataGrid1[i, 6].ToString() + "," + Amount
-                                           + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 4].ToString()
-                                           + ",0,0,0,0,0,0,'" + dataGrid1[i, 9].ToString() + "','"
-                                           + dataGrid1[i, 8].ToString() + "'," + dataGrid1[i, 5].ToString()
-                                           + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 7].ToString()
-                                           + ",0,0," + (Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString()))
-                                           + "," + (Convert.ToDouble(dataGrid1[i, 4].ToString()) - Convert.ToDouble(dataGrid1[i, 5].ToString())) *
-                                           Convert.ToDouble(dataGrid1[i, 6].ToString()) + ")");
+                                           + dataGrid1[i, 4].ToString() + "," + dataGrid1[i, 5].ToString()
+                                           + ",'" + dataGrid1[i, 3].ToString() + "','',0,0," + StoreInwardsIndex
+                                           + ",'No Subcode'," + dataGrid1[i, 7].ToString() + "," + Amount
+                                           + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 5].ToString()
+                                           + ",0,0,0,0,0,0,'" + dataGrid1[i, 10].ToString() + "','"
+                                           + dataGrid1[i, 9].ToString() + "'," + dataGrid1[i, 6].ToString()
+                                           + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 8].ToString()
+                                           + ",0,0," + (Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString()))
+                                           + "," + (Convert.ToDouble(dataGrid1[i, 5].ToString()) - Convert.ToDouble(dataGrid1[i, 6].ToString())) *
+                                           Convert.ToDouble(dataGrid1[i, 7].ToString()) + ")");
 
                                     }
                                 }
@@ -1236,11 +1260,11 @@ namespace ERP
             double BillAmount = Convert.ToDouble(textBillAmount.Text);
             for (int i = 0; i < TotalRows; i++)
             {
-                if (dataGrid1[i, 1].ToString() != "" || dataGrid1[i, 3].ToString() != ""
-                    || dataGrid1[i, 4].ToString() != "" || dataGrid1[i, 1].ToString() != "")
+                if (dataGrid1[i, 2].ToString() != "" || dataGrid1[i, 4].ToString() != ""
+                    || dataGrid1[i, 5].ToString() != "" || dataGrid1[i, 2].ToString() != "")
                 {
-                    TotalAmount += Convert.ToDouble(dataGrid1[i, 5].ToString())
-                        * Convert.ToDouble(dataGrid1[i, 6].ToString());
+                    TotalAmount += Convert.ToDouble(dataGrid1[i, 6].ToString())
+                        * Convert.ToDouble(dataGrid1[i, 7].ToString());
                 }
             }
             TotalAmount += Convert.ToDouble(textFrieght.Text);
@@ -1271,10 +1295,10 @@ namespace ERP
             Database.OpenConnection(Utility.MaterialConnectionString);
             for (int i = 0; i < TotalRows; i++)
             {
-                if (dataGrid1[i, 1].ToString() != "")
+                if (dataGrid1[i, 2].ToString() != "")
                 {
                     string itemcode = "";
-                    string itemname = dataGrid1[i, 1].ToString();
+                    string itemname = dataGrid1[i, 2].ToString();
                     if (itemname.Contains("'"))
                         itemname = itemname.Replace("'", "''");
 
@@ -1303,6 +1327,40 @@ namespace ERP
             isValidNumeric = double.TryParse(chkNumeric, out intOutVal);
             return isValidNumeric;
         }
+
+        private string GridNum(int row, int col)
+        {
+            string text = "";
+            try
+            {
+                object cell = dataGrid1[row, col];
+                if (cell != null)
+                    text = cell.ToString().Trim();
+            }
+            catch (Exception)
+            {
+                text = "";
+            }
+            if (text.Length == 0)
+                return "0";
+            return text;
+        }
+
+        private string GridText(int row, int col)
+        {
+            string text = "";
+            try
+            {
+                object cell = dataGrid1[row, col];
+                if (cell != null)
+                    text = cell.ToString().Trim();
+            }
+            catch (Exception)
+            {
+                text = "";
+            }
+            return text.Replace("'", "''");
+        }
         private void btnSave_Click(object sender, EventArgs e)
         {
             ArmRollPass("save");
@@ -1330,21 +1388,21 @@ namespace ERP
                     {
                         con.Open();
                         string str = "select isNull(hsncode,''),deptt from item where itemcode = '" +
-                       dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
+                       dataGrid1[i, 3].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
 
                         System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand(str, con);
                         System.Data.SqlClient.SqlDataReader reader = command.ExecuteReader();
                         if (reader.Read())
                         {
                             string st = Convert.ToString(reader[0]);
-                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 19]);
+                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 20]);
 
                             if (st.Length == 0)
                             {
-                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 2].ToString());
                                 return;
                             }
-                            if (st != dataGrid1[i, 20].ToString())
+                            if (st != dataGrid1[i, 21].ToString())
                             {
                                 ds.Tables["myDT"].Rows[i]["hsncode"] = st;
                             }
@@ -1366,12 +1424,12 @@ namespace ERP
                     //    dataGrid1[i, 0].ToString() + "' and companyname ='" + comboCompanyName.Text + "'"));
                     //if (st.Length == 0)
                     //{
-                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 2].ToString());
                     //    return;
                     //}
                     //else
                     //{
-                    //    if (st != dataGrid1[i, 20].ToString())
+                    //    if (st != dataGrid1[i, 21].ToString())
                     //    {
                     //        ds.Tables["myDT"].Rows[i]["hsncode"] = st;
                     //    }
@@ -1624,10 +1682,10 @@ namespace ERP
                                 ArrayList ArrTotalRate = new ArrayList();
                                 for (int i = 0; i < TotalRows; i++)
                                 {
-                                    if (dataGrid1[i, 1].ToString() != "" || dataGrid1[i, 3].ToString() != ""
-                                        || dataGrid1[i, 4].ToString() != "" || dataGrid1[i, 1].ToString() != "")
+                                    if (dataGrid1[i, 2].ToString() != "" || dataGrid1[i, 4].ToString() != ""
+                                        || dataGrid1[i, 5].ToString() != "" || dataGrid1[i, 2].ToString() != "")
                                     {
-                                        for (int j = 3; j <= 7; j++)
+                                        for (int j = 4; j <= 8; j++)
                                         {
                                             if (dataGrid1[i, j].ToString() == "")
                                                 dataGrid1[i, j] = "0";
@@ -1635,8 +1693,8 @@ namespace ERP
 
                                         }
                                         SelectItem += 1;
-                                        double rate = Convert.ToDouble(dataGrid1[i, 7].ToString()) + Convert.ToDouble(dataGrid1[i, 12].ToString())
-                                             + Convert.ToDouble(dataGrid1[i, 14].ToString()) + Convert.ToDouble(dataGrid1[i, 16].ToString());
+                                        double rate = Convert.ToDouble(dataGrid1[i, 8].ToString()) + Convert.ToDouble(dataGrid1[i, 13].ToString())
+                                             + Convert.ToDouble(dataGrid1[i, 15].ToString()) + Convert.ToDouble(dataGrid1[i, 17].ToString());
                                         TotalRates += rate;
                                         ArrTotalRate.Add(rate);
 
@@ -1727,11 +1785,11 @@ namespace ERP
                                         for (int i = 0; i < TotalRows; i++)
                                         {
 
-                                            if (dataGrid1[i, 1].ToString() != "" || dataGrid1[i, 3].ToString() != ""
-                                                || dataGrid1[i, 4].ToString() != "" || dataGrid1[i, 1].ToString() != "")
+                                            if (dataGrid1[i, 2].ToString() != "" || dataGrid1[i, 4].ToString() != ""
+                                                || dataGrid1[i, 5].ToString() != "" || dataGrid1[i, 2].ToString() != "")
                                             {
 
-                                                string ItemName = dataGrid1[i, 1].ToString();
+                                                string ItemName = dataGrid1[i, 2].ToString();
                                                 if (ItemName.Contains("'"))
                                                     ItemName = ItemName.Replace("'", "''");
 
@@ -1759,32 +1817,32 @@ namespace ERP
                                                     BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text);
 
                                                 double Amount = ((BillAmount * Convert.ToDouble(ArrTotalRate[i].ToString()))
-                                                                                        / (TotalRates * Convert.ToDouble(dataGrid1[i, 5].ToString())));
+                                                                                        / (TotalRates * Convert.ToDouble(dataGrid1[i, 6].ToString())));
 
                                                 string subNcode = "No Subcode";
-                                                if (dataGrid1[i, 18].ToString().Length > 0)
-                                                    subNcode = dataGrid1[i, 18].ToString();
-                                                string storecode = dataGrid1[i, 17].ToString();
+                                                if (dataGrid1[i, 19].ToString().Length > 0)
+                                                    subNcode = dataGrid1[i, 19].ToString();
+                                                string storecode = dataGrid1[i, 18].ToString();
 
                                                 bool Isavail = Database.GetExecuteNonQueryCommand("insert into storeinwards(SrNo,PONo,SysDate,ItemName,ItemCode,ChallanQty,RecdQty,Unit,ReportType,OrderQty,PendingQty,SIIndex,IndentSubCode,Rate,Amount,LoginName,IssuedQty,DiscPer,ExcisePer,VatPer,DiscAmt,ExciseAmt,VatAmt,remarks,purpose,AcceptedQty,companyname,itemamount,itemexciseamount,Commodity,AdvlicenseNo,storecode,Purchasetransid,Qtypcs,CGSTPer,CGSTAmount,SGSTPer,SGSTAmount,IGSTPer,IGSTAmount,NetWt,HSNCODE) values('"
                                                   + Prefix + "','No PO','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
                                                   + ItemName + "','" + dataGrid1[i, 0].ToString() + "',"
-                                                  + dataGrid1[i, 3].ToString() + "," + dataGrid1[i, 4].ToString()
-                                                  + ",'" + dataGrid1[i, 2].ToString() + "','',0,0," + StoreInwardsIndex
-                                                  + ",'" + subNcode + "'," + dataGrid1[i, 6].ToString() + "," + Amount
-                                                  + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 4].ToString()
-                                                  + ",0,0,0,0,0,0,'" + dataGrid1[i, 9].ToString() + "','"
-                                                  + dataGrid1[i, 8].ToString() + "'," + dataGrid1[i, 5].ToString()
-                                                  + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 7].ToString()
-                                                  + ",0,'','" + comboAdvanceLicense.Text + "','" + storecode + "',0," + Utility.SafeConvertToDouble(dataGrid1[i, 10]) + ","
-                                                + dataGrid1[i, 11].ToString() + ","
-                                                + dataGrid1[i, 12].ToString() + ","
-                                                + dataGrid1[i, 13].ToString() + ","
-                                                + dataGrid1[i, 14].ToString() + ","
-                                                + dataGrid1[i, 15].ToString() + ","
-                                                + dataGrid1[i, 16].ToString() + ","
-                                                + dataGrid1[i, 19].ToString() + ","
-                                                + dataGrid1[i, 20].ToString() + ")");
+                                                  + GridNum(i, 4) + "," + GridNum(i, 5)
+                                                  + ",'" + dataGrid1[i, 3].ToString() + "','',0,0," + StoreInwardsIndex
+                                                  + ",'" + subNcode + "'," + GridNum(i, 7) + "," + Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                                  + ",'" + FrmMain.UserName + "'," + GridNum(i, 5)
+                                                  + ",0,0,0,0,0,0,'" + dataGrid1[i, 10].ToString() + "','"
+                                                  + dataGrid1[i, 9].ToString() + "'," + GridNum(i, 6)
+                                                  + ",'" + comboCompanyName.Text + "'," + GridNum(i, 8)
+                                                  + ",0,'','" + comboAdvanceLicense.Text + "','" + storecode + "',0," + Utility.SafeConvertToDouble(dataGrid1[i, 11]).ToString(System.Globalization.CultureInfo.InvariantCulture) + ","
+                                                + GridNum(i, 12) + ","
+                                                + GridNum(i, 13) + ","
+                                                + GridNum(i, 14) + ","
+                                                + GridNum(i, 15) + ","
+                                                + GridNum(i, 16) + ","
+                                                + GridNum(i, 17) + ","
+                                                + GridNum(i, 20) + ",'"
+                                                + GridText(i, 21) + "')");
 
                                                 if (Isavail)
                                                     x = 1;
@@ -1792,10 +1850,11 @@ namespace ERP
 
 
                                                 /// update Stock in hand in Item Table
-                                                double mrnDelta = Convert.ToDouble(dataGrid1[i, 5].ToString()); // MRN-GODOWN
+                                                double mrnDelta = Convert.ToDouble(dataGrid1[i, 6].ToString()); // MRN-GODOWN
                                                 StockInHand = GetStock_Item(dataGrid1[i, 0].ToString());
                                                 StockInHand = StockInHand + mrnDelta;
-                                                PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, mrnDelta);
+                                                PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, mrnDelta, LineGodownAt(i));
+                                                SaveLineGodown(Prefix, dataGrid1[i, 0].ToString(), dataGrid1[i, 18].ToString(), LineGodownAt(i));
                                                 StoreInwardsIndex = StoreInwardsIndex + 1;
 
                                             }
@@ -2028,29 +2087,114 @@ namespace ERP
         private List<MrnRollMaterial.Line> ReadRollLines()
         {
             List<MrnRollMaterial.Line> list = new List<MrnRollMaterial.Line>();
-            for (int i = 0; i < dataGrid1.VisibleRowCount; i++)
+            DataTable table = ds.Tables["myDT"];
+            if (table == null)
+                return list;
+            for (int i = 0; i < table.Rows.Count; i++)
             {
-                string code;
-                string qty;
-                try
-                {
-                    code = Convert.ToString(dataGrid1[i, 0]).Trim();
-                    qty = Convert.ToString(dataGrid1[i, 5]);
-                }
-                catch (IndexOutOfRangeException)
-                {
-                    break;
-                }
+                DataRow row = table.Rows[i];
+                if (row.RowState == DataRowState.Deleted)
+                    continue;
+                string code = Convert.ToString(row["ItemCode"]).Trim();
+                string godown = Convert.ToString(row["LineGodown"]).Trim();
                 if (code.Length == 0)
                     continue;
-                list.Add(new MrnRollMaterial.Line(code, Utility.SafeConvertToDouble(qty)));
+                double qty = Utility.SafeConvertToDouble(Convert.ToString(row["AcceptedQty"]));
+                list.Add(new MrnRollMaterial.Line(code, qty, godown));
             }
             return list;
+        }
+
+
+        private string LineGodownAt(int row)
+        {
+            try
+            {
+                string name = Convert.ToString(ds.Tables["myDT"].Rows[row]["LineGodown"]).Trim();
+                if (name.Length == 0)
+                    return MRNStoreBook;
+                return name;
+            }
+            catch (Exception)
+            {
+                return MRNStoreBook;
+            }
+        }
+
+        private void LineGodownEnter(object sender, EventArgs e)
+        {
+            if (dataGrid1.CurrentRowIndex < 0 || cboLineGodown.Items.Count == 0)
+                return;
+            string now = LineGodownAt(dataGrid1.CurrentRowIndex);
+            lineGodownBusy = true;
+            if (cboLineGodown.Items.Contains(now))
+                cboLineGodown.SelectedItem = now;
+            else
+                cboLineGodown.SelectedIndex = 0;
+            lineGodownBusy = false;
+        }
+
+        private void LineGodownPicked(object sender, EventArgs e)
+        {
+            if (lineGodownBusy || dataGrid1.CurrentRowIndex < 0)
+                return;
+            if (cboLineGodown.Text.Length == 0)
+                return;
+            ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["LineGodown"] = cboLineGodown.Text;
+            if (mrnRolls != null)
+                mrnRolls.Sync();
+        }
+
+        private void RollLinesChanged(object sender, EventArgs e)
+        {
+            if (mrnRolls == null || lineGodownBusy || !IsHandleCreated)
+                return;
+            BeginInvoke((MethodInvoker)delegate
+            {
+                if (mrnRolls != null)
+                    mrnRolls.Sync();
+            });
+        }
+
+        private void SaveLineGodown(string srno, string itemCode, string subCode, string godown)
+        {
+            if (srno == null || srno.Trim().Length == 0 || itemCode == null || itemCode.Trim().Length == 0)
+                return;
+            string sr = srno.Replace("'", "''");
+            string item = itemCode.Replace("'", "''");
+            string sub = (subCode ?? "").Replace("'", "''");
+            string name = (godown == null || godown.Trim().Length == 0 ? MRNStoreBook : godown.Trim()).Replace("'", "''");
+            Database.GetExecuteNonQueryCommand("if object_id('dbo.MRNLineGodown') is null create table dbo.MRNLineGodown (SrNo varchar(50) not null, ItemCode varchar(50) not null, IndentSubCode varchar(80) not null, GodownName varchar(100) not null, constraint PK_MRNLineGodown primary key (SrNo, ItemCode, IndentSubCode))");
+            Database.GetExecuteNonQueryCommand("delete from MRNLineGodown where SrNo='" + sr + "' and ItemCode='" + item + "' and IndentSubCode='" + sub + "'");
+            Database.GetExecuteNonQueryCommand("insert into MRNLineGodown (SrNo, ItemCode, IndentSubCode, GodownName) values ('" + sr + "','" + item + "','" + sub + "','" + name + "')");
+        }
+
+        private string SavedLineGodown(string srno, string itemCode)
+        {
+            try
+            {
+                string g = Convert.ToString(Database.GetExecuteNonQueryCommand_retrun("select top 1 GodownName from MRNLineGodown where SrNo='"
+                    + (srno ?? "").Replace("'", "''") + "' and ItemCode='" + (itemCode ?? "").Replace("'", "''") + "'"));
+                if (g.Trim().Length > 0)
+                    return g.Trim();
+            }
+            catch (Exception)
+            {
+            }
+            return MRNStoreBook;
         }
 
         private void EnsureMRNGodownUi()
         {
             AttachRollMaterial();
+            if (!rollGridHooked)
+            {
+                rollGridHooked = true;
+                dataGrid1.MouseUp += new MouseEventHandler(RollLinesChanged);
+                dataGrid1.CurrentCellChanged += new EventHandler(RollLinesChanged);
+            }
+            labelMRNGodown.Visible = false;
+            comboMRNGodown.Visible = false;
             // MRN-GODOWN: comboMRNGodown is created in the designer, on the right of the title bar.
             if (comboMRNGodown.Items.Count > 0)
                 return;
@@ -2082,6 +2226,11 @@ namespace ERP
             else if (comboMRNGodown.Items.Count > 0)
                 comboMRNGodown.SelectedIndex = 0;
             comboMRNGodown.Enabled = enabled;
+            lineGodownBusy = true;
+            cboLineGodown.Items.Clear();
+            foreach (object item in comboMRNGodown.Items)
+                cboLineGodown.Items.Add(item);
+            lineGodownBusy = false;
         }
 
         private bool IsStoreBook(string godown)
@@ -2121,7 +2270,7 @@ namespace ERP
             if (!comboMRNGodown.Items.Contains(saved))
                 comboMRNGodown.Items.Add(saved);
             comboMRNGodown.Text = saved;
-            comboMRNGodown.Enabled = string.IsNullOrWhiteSpace(srno);
+            comboMRNGodown.Enabled = srno == null || srno.Trim().Length == 0;
         }
 
         private void ResetMRNGodownForNew()
@@ -2162,17 +2311,16 @@ namespace ERP
             }
             Database.GetExecuteNonQueryCommand("update warehouse set StkInHand = isnull(StkInHand,0) + (" + stock
                 + ") where itemcode = '" + code + "' and CompanyName = '" + company + "' and WareHouseName = '" + wh + "'");
-            string itemname = ProductionCommonFunction.GetItemName(itemCode);
-            if (stock > 0)
-                ProductionCommonFunction.WareHouseStoreinwards(itemCode, itemname, stock, dateTimePicker1.Value, comboCompanyName.Text, godown, "");
-            else if (stock < 0)
-                ProductionCommonFunction.WareHouseStoreoutwards(itemCode, itemname, 0 - stock, dateTimePicker1.Value, comboCompanyName.Text, godown, "");
         }
 
         private void PostMRNAbsolute(string itemCode, double newStoreStock, double delta)
         {
-            // MRN-GODOWN WHERE: former absolute Item.StkInHand write. WHY: godown gets only the difference, not the whole store balance.
-            string godown = MRNGodownName();
+            PostMRNAbsolute(itemCode, newStoreStock, delta, MRNGodownName());
+        }
+
+        private void PostMRNAbsolute(string itemCode, double newStoreStock, double delta, string godownName)
+        {
+            string godown = godownName == null || godownName.Trim().Length == 0 ? MRNGodownName() : godownName.Trim();
             if (IsStoreBook(godown))
                 UpdateStock_Item(itemCode, newStoreStock);
             else
@@ -2568,21 +2716,21 @@ namespace ERP
                     {
                         con.Open();
                         string str = "select isNull(hsncode,''),deptt from item where itemcode = '" +
-                       dataGrid1[i, 2].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
+                       dataGrid1[i, 3].ToString() + "' and companyname ='" + comboCompanyName.Text + "'";
 
                         System.Data.SqlClient.SqlCommand command = new System.Data.SqlClient.SqlCommand(str, con);
                         System.Data.SqlClient.SqlDataReader reader = command.ExecuteReader();
                         if (reader.Read())
                         {
                             string st = Convert.ToString(reader[0]);
-                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 19]);
+                            double Netwt = Utility.SafeConvertToDouble(dataGrid1[i, 20]);
 
                             if (st.Length == 0)
                             {
-                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                                MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 2].ToString());
                                 return;
                             }
-                            if (st != dataGrid1[i, 20].ToString())
+                            if (st != dataGrid1[i, 21].ToString())
                             {
                                 ds.Tables["myDT"].Rows[i]["hsncode"] = st;
                             }
@@ -2603,12 +2751,12 @@ namespace ERP
                     //    dataGrid1[i, 0].ToString() + "' and companyname ='" + comboCompanyName.Text + "'"));
                     //if (st.Length == 0)
                     //{
-                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 1].ToString());
+                    //    MessageBox.Show("Please mention HSN Code in Item :-" + dataGrid1[i, 2].ToString());
                     //    return;
                     //}
                     //else
                     //{
-                    //    if (st != dataGrid1[i, 20].ToString())
+                    //    if (st != dataGrid1[i, 21].ToString())
                     //    {
                     //        ds.Tables["myDT"].Rows[i]["hsncode"] = st;
                     //    }
@@ -2688,8 +2836,8 @@ namespace ERP
                                             + ArrItemCode[i].ToString() + "' and srno = '" + textStoreInwards.Text + "'");
                                         if (Database.myreader.Read())
                                         {
-                                            DiffrenceChallanQty = Convert.ToDouble(dataGrid1[i, 3]) - Convert.ToDouble(Database.myreader["ChallanQty"].ToString());
-                                            DiffrenceRecdQty = Convert.ToDouble(dataGrid1[i, 5]) - Convert.ToDouble(Database.myreader["AcceptedQty"].ToString());
+                                            DiffrenceChallanQty = Convert.ToDouble(dataGrid1[i, 4]) - Convert.ToDouble(Database.myreader["ChallanQty"].ToString());
+                                            DiffrenceRecdQty = Convert.ToDouble(dataGrid1[i, 6]) - Convert.ToDouble(Database.myreader["AcceptedQty"].ToString());
                                         }
                                         Database.myreader.Close();
                                     }
@@ -2697,18 +2845,18 @@ namespace ERP
                                     ArrayList ArrTotalRate = new ArrayList();
                                     for (int k = 0; k < ArrItemCode.Count + TotalRows; k++)
                                     {
-                                        if (dataGrid1[k, 1].ToString() != "" || dataGrid1[k, 3].ToString() != ""
-                                            || dataGrid1[k, 4].ToString() != "" || dataGrid1[k, 1].ToString() != "")
+                                        if (dataGrid1[k, 2].ToString() != "" || dataGrid1[k, 4].ToString() != ""
+                                            || dataGrid1[k, 5].ToString() != "" || dataGrid1[k, 2].ToString() != "")
                                         {
-                                            for (int j = 3; j <= 7; j++)
+                                            for (int j = 4; j <= 8; j++)
                                             {
                                                 if (dataGrid1[k, j].ToString() == "")
                                                     dataGrid1[k, j] = "0";
                                                 Convert.ToDouble(dataGrid1[k, j].ToString());
 
                                             }
-                                            TotalRates += Convert.ToDouble(dataGrid1[k, 7].ToString());
-                                            ArrTotalRate.Add(dataGrid1[k, 7].ToString());
+                                            TotalRates += Convert.ToDouble(dataGrid1[k, 8].ToString());
+                                            ArrTotalRate.Add(dataGrid1[k, 8].ToString());
 
                                         }
                                     }
@@ -2721,10 +2869,10 @@ namespace ERP
                                     blnTran = true;
                                     StockInHand = GetStock_Item(dataGrid1[i, 0].ToString());
                                     StockInHand = StockInHand + DiffrenceRecdQty;
-                                    PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceRecdQty); // MRN-GODOWN
+                                    PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceRecdQty, LineGodownAt(i)); // MRN-GODOWN
                                     //Update value in Purchase Order
 
-                                    string ItemName = dataGrid1[i, 1].ToString();
+                                    string ItemName = dataGrid1[i, 2].ToString();
                                     if (ItemName.Contains("'"))
                                         ItemName = ItemName.Replace("'", "''");
 
@@ -2744,7 +2892,7 @@ namespace ERP
 
                                     if (comboCompanyName.Text == "Oswal Extrusion Limited - Aslali")
                                     {
-                                        if (dataGrid1[i, 5].ToString() == "0")
+                                        if (dataGrid1[i, 6].ToString() == "0")
                                             Amount = 0;
                                         else
                                             Amount = Math.Round((Convert.ToDouble(ArrTotalRate[i].ToString()) * Convert.ToDouble(textInwardExcisePer.Text)) / 100, 2);
@@ -2752,33 +2900,33 @@ namespace ERP
                                     }
                                     else
                                     {
-                                        if (dataGrid1[i, 5].ToString() == "0")
+                                        if (dataGrid1[i, 6].ToString() == "0")
                                             Amount = 0;
                                         else
                                             Amount = ((BillAmount * Convert.ToDouble(ArrTotalRate[i].ToString()))
-                                                                                               / (TotalRates * Convert.ToDouble(dataGrid1[i, 5].ToString())));
+                                                                                               / (TotalRates * Convert.ToDouble(dataGrid1[i, 6].ToString())));
                                     }
 
-                                    if (Database.GetExecuteNonQueryCommand("update StoreInwards set Unit = '" + dataGrid1[i, 2].ToString()
-                                                    + "',ChallanQty = " + dataGrid1[i, 3].ToString()
-                                                    + ",RecdQty = " + dataGrid1[i, 4].ToString()
-                                                    + ",AcceptedQty = " + dataGrid1[i, 5].ToString()
-                                                    + ",Rate = " + dataGrid1[i, 6].ToString()
-                                                    + ",Amount = " + Amount
+                                    if (Database.GetExecuteNonQueryCommand("update StoreInwards set Unit = '" + dataGrid1[i, 3].ToString()
+                                                    + "',ChallanQty = " + GridNum(i, 4)
+                                                    + ",RecdQty = " + GridNum(i, 5)
+                                                    + ",AcceptedQty = " + GridNum(i, 6)
+                                                    + ",Rate = " + GridNum(i, 7)
+                                                    + ",Amount = " + Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)
                                                     + ",ItemName = '" + ItemName
                                                     + "',ItemCode = '" + dataGrid1[i, 0].ToString()
-                                                    + "',ItemAmount = " + dataGrid1[i, 7].ToString()
+                                                    + "',ItemAmount = " + GridNum(i, 8)
                                                     + " ,advlicenseno = '" + comboAdvanceLicense.Text
-                                                    + "',CGSTPer = " + dataGrid1[i, 11].ToString()
-                                                    + ",CGSTAmount = " + dataGrid1[i, 12].ToString()
-                                                    + ",SGSTPer = " + dataGrid1[i, 13].ToString()
-                                                    + ",SGSTAmount = " + dataGrid1[i, 14].ToString()
-                                                    + ",IGSTPer = " + dataGrid1[i, 15].ToString()
-                                                    + ",IGSTAmount = " + dataGrid1[i, 16].ToString()
-                                                    + ",storecode='" + dataGrid1[i, 17].ToString()
-                                                    + "',IndentSubCode='" + dataGrid1[i, 18].ToString() + "'"
-                                                    + ",NetWt=" + dataGrid1[i, 19].ToString()
-                                                    + ",HSNCODE=" + Utility.SafeConvertToDouble(dataGrid1[i, 20].ToString())
+                                                    + "',CGSTPer = " + GridNum(i, 12)
+                                                    + ",CGSTAmount = " + GridNum(i, 13)
+                                                    + ",SGSTPer = " + GridNum(i, 14)
+                                                    + ",SGSTAmount = " + GridNum(i, 15)
+                                                    + ",IGSTPer = " + GridNum(i, 16)
+                                                    + ",IGSTAmount = " + GridNum(i, 17)
+                                                    + ",storecode='" + dataGrid1[i, 18].ToString()
+                                                    + "',IndentSubCode='" + dataGrid1[i, 19].ToString() + "'"
+                                                    + ",NetWt=" + GridNum(i, 20)
+                                                    + ",HSNCODE=" + Utility.SafeConvertToDouble(dataGrid1[i, 21].ToString())
                                                     + " where SIIndex = '" + (i < ArrItemCode.Count ? ArrItemCode[i].ToString() : "")
                                                     + "' and srno = '" + textStoreInwards.Text + "'"))
                                     {
@@ -2866,22 +3014,22 @@ namespace ERP
                                         if (Database.GetExecuteNonQueryCommand("insert into storeinwards values('"
                                                   + textStoreInwards.Text + "','No PO','" + dateTimePicker1.Value.ToString("yyyy-MM-dd") + "','"
                                                   + ItemName + "','" + dataGrid1[i, 0].ToString() + "',"
-                                                  + dataGrid1[i, 3].ToString() + "," + dataGrid1[i, 4].ToString()
-                                                  + ",'" + dataGrid1[i, 2].ToString() + "','',0,0," + StoreInwardsIndex
-                                                  + ",'" + "No Subcode" + "'," + dataGrid1[i, 6].ToString() + "," + Amount
-                                                  + ",'" + FrmMain.UserName + "'," + dataGrid1[i, 4].ToString()
-                                                  + ",0,0,0,0,0,0,'" + dataGrid1[i, 9].ToString() + "','"
-                                                  + dataGrid1[i, 8].ToString() + "'," + dataGrid1[i, 5].ToString()
-                                                  + ",'" + comboCompanyName.Text + "'," + dataGrid1[i, 7].ToString()
-                                                  + ",0,'','" + comboAdvanceLicense.Text + "','',0," + Utility.SafeConvertToDouble(dataGrid1[i, 10]) + ","
-                                                + dataGrid1[i, 11].ToString() + ","
-                                                + dataGrid1[i, 12].ToString() + ","
-                                                + dataGrid1[i, 13].ToString() + ","
-                                                + dataGrid1[i, 14].ToString() + ","
-                                                + dataGrid1[i, 15].ToString() + ","
-                                                + dataGrid1[i, 16].ToString() + ","
-                                                + dataGrid1[i, 19].ToString() + ","
-                                                + dataGrid1[i, 20].ToString() +
+                                                  + GridNum(i, 4) + "," + GridNum(i, 5)
+                                                  + ",'" + dataGrid1[i, 3].ToString() + "','',0,0," + StoreInwardsIndex
+                                                  + ",'" + "No Subcode" + "'," + GridNum(i, 7) + "," + Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                                  + ",'" + FrmMain.UserName + "'," + GridNum(i, 5)
+                                                  + ",0,0,0,0,0,0,'" + dataGrid1[i, 10].ToString() + "','"
+                                                  + dataGrid1[i, 9].ToString() + "'," + GridNum(i, 6)
+                                                  + ",'" + comboCompanyName.Text + "'," + GridNum(i, 8)
+                                                  + ",0,'','" + comboAdvanceLicense.Text + "','',0," + Utility.SafeConvertToDouble(dataGrid1[i, 11]).ToString(System.Globalization.CultureInfo.InvariantCulture) + ","
+                                                + GridNum(i, 12) + ","
+                                                + GridNum(i, 13) + ","
+                                                + GridNum(i, 14) + ","
+                                                + GridNum(i, 15) + ","
+                                                + GridNum(i, 16) + ","
+                                                + GridNum(i, 17) + ","
+                                                + GridNum(i, 20) + ",'"
+                                                + GridText(i, 21) + "'" +
                                                 ")"))
                                         {
 
@@ -3055,17 +3203,17 @@ namespace ERP
                             ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["HSNCODE"] = dttemp.Rows[0]["HSNCODE"].ToString();//ADDED COLUMN IN TABLE 
                         }
                     }
-                    for (int j = 4; j <= 6; j++)
+                    for (int j = 5; j <= 7; j++)
                     {
                         if (dataGrid1[dataGrid1.CurrentRowIndex, j].ToString() == "")
                             dataGrid1[dataGrid1.CurrentRowIndex, j] = "0";
                     }
-                    double RecdQty = Convert.ToDouble(dataGrid1[dataGrid1.CurrentRowIndex, 5].ToString());
-                    double Rate = Convert.ToDouble(dataGrid1[dataGrid1.CurrentRowIndex, 6].ToString());
+                    double RecdQty = Convert.ToDouble(dataGrid1[dataGrid1.CurrentRowIndex, 6].ToString());
+                    double Rate = Convert.ToDouble(dataGrid1[dataGrid1.CurrentRowIndex, 7].ToString());
                     double TotalRate = Rate * RecdQty;
-                    dataGrid1[dataGrid1.CurrentRowIndex, 7] = TotalRate.ToString();
+                    dataGrid1[dataGrid1.CurrentRowIndex, 8] = TotalRate.ToString();
 
-                    //for (int j = 4; j <= 6; j++)
+                    //for (int j = 5; j <= 7; j++)
                     //{
                     //    if (dataGrid1[dataGrid1.CurrentRowIndex, j].ToString() == "0")
                     //        dataGrid1[dataGrid1.CurrentRowIndex, j] = "";
@@ -3149,7 +3297,7 @@ namespace ERP
 
         private void lvTextFile_SelectedIndexChanged(object sender, EventArgs e)
         {
-            dataGrid1[dataGrid1.CurrentRowIndex, 1] = lvTextFile.FocusedItem.SubItems[0].Text;
+            dataGrid1[dataGrid1.CurrentRowIndex, 2] = lvTextFile.FocusedItem.SubItems[0].Text;
             cboItemName.Text = lvTextFile.FocusedItem.SubItems[0].Text;
             ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["ItemDesc"] = cboItemName.Text;
             ds.Tables["myDT"].Rows[dataGrid1.CurrentRowIndex]["ItemCode"] = GetItemCode();
@@ -3278,7 +3426,7 @@ namespace ERP
                         Database.myreader.Close();
                         StockInHand = GetStock_Item(dataGrid1[i, 0].ToString());
                         StockInHand = StockInHand + DiffrenceAcceptedQty;
-                        PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceAcceptedQty); // MRN-GODOWN
+                        PostMRNAbsolute(dataGrid1[i, 0].ToString(), StockInHand, DiffrenceAcceptedQty, LineGodownAt(i)); // MRN-GODOWN
                         //Update value in Purchase Order
 
                     }
@@ -3420,7 +3568,7 @@ namespace ERP
                         for (int j = 0; j < TotalRows; j++)
                         {
                             DiscAmt = 0;
-                            TotalRates += ((Convert.ToDouble(dataGrid1[j, 6])) * Convert.ToDouble(dataGrid1[j, 5]));
+                            TotalRates += ((Convert.ToDouble(dataGrid1[j, 7])) * Convert.ToDouble(dataGrid1[j, 6]));
                         }
                         double TotalRate = 0;
                         //DiscAmt = 0;
@@ -3449,10 +3597,10 @@ namespace ERP
                             BillAmount = BillAmount - Convert.ToDouble(textInwardVatAmt.Text);
 
                         TotalRate = (BillAmount
-                                      * (Convert.ToDouble(dataGrid1[i, 12].ToString()))) / TotalRates;
-                        itemamount = itemamount + ((Convert.ToDouble(dataGrid1[i, 12]) - DiscAmt) * Convert.ToDouble(dataGrid1[i, 8])) +
-                             Utility.SafeConvertToDouble(dataGrid1[i, 18]) + Utility.SafeConvertToDouble(dataGrid1[i, 20]) +
-                                    Utility.SafeConvertToDouble(dataGrid1[i, 22]);
+                                      * (Convert.ToDouble(dataGrid1[i, 13].ToString()))) / TotalRates;
+                        itemamount = itemamount + ((Convert.ToDouble(dataGrid1[i, 13]) - DiscAmt) * Convert.ToDouble(dataGrid1[i, 9])) +
+                             Utility.SafeConvertToDouble(dataGrid1[i, 19]) + Utility.SafeConvertToDouble(dataGrid1[i, 21]) +
+                                    Utility.SafeConvertToDouble(dataGrid1[i, 23]);
                     }
                 }
 
@@ -3826,7 +3974,7 @@ namespace ERP
                         StockInHand = GetStock_Item(itemcode);
                         StockInHand = StockInHand + DiffrenceAcceptedQty;
 
-                        PostMRNAbsolute(itemcode, StockInHand, DiffrenceAcceptedQty); // MRN-GODOWN
+                        PostMRNAbsolute(itemcode, StockInHand, DiffrenceAcceptedQty, SavedLineGodown(textStoreInwards.Text, itemcode)); // MRN-GODOWN
 
                     }
                     Database.myreader.Close();
