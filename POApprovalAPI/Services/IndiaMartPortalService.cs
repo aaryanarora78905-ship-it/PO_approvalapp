@@ -1297,7 +1297,8 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
             throw new ArgumentException("Enter a valid 10-digit mobile number.");
 
         await mobileInput.ClickAsync();
-        await mobileInput.FillAsync(digits);
+        await mobileInput.FillAsync("");
+        await mobileInput.PressSequentiallyAsync(digits, new LocatorPressSequentiallyOptions { Delay = 80 });
 
         var terms = page.GetByRole(AriaRole.Checkbox);
         if (await terms.CountAsync() > 0)
@@ -1312,13 +1313,24 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         if (await sendOtp.IsDisabledAsync())
             throw new InvalidOperationException("IndiaMART did not enable Send OTP — check the mobile number on the login form.");
 
-        await sendOtp.ClickAsync(new LocatorClickOptions { Timeout = 15_000, NoWaitAfter = true });
-        _logger.LogInformation("IndiaMART Send OTP clicked for ******{Last4}", digits[^4..]);
+        var traffic = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void OnResponse(object? _, IResponse response)
+        {
+            var url = response.Url ?? "";
+            if (url.Contains("otp", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("login", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("verify", StringComparison.OrdinalIgnoreCase))
+                traffic.Enqueue($"{(int)response.Status} {TrimUrl(url)}");
+        }
 
-        var otpChallenge = page.Locator(
-            "input[maxlength='1'], input[autocomplete='one-time-code'], input[inputmode='numeric']");
+        page.Response += OnResponse;
         try
         {
+            await sendOtp.ClickAsync(new LocatorClickOptions { Timeout = 15_000, NoWaitAfter = true });
+            _logger.LogInformation("IndiaMART Send OTP clicked for ******{Last4}", digits[^4..]);
+
+            var otpChallenge = page.Locator(
+                "input[maxlength='1'], input[autocomplete='one-time-code'], input[inputmode='numeric'], input[placeholder*='OTP' i]");
             await otpChallenge.First.WaitForAsync(new LocatorWaitForOptions
             {
                 State = WaitForSelectorState.Visible,
@@ -1328,10 +1340,41 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         catch (TimeoutException)
         {
             var hint = await ReadIndiaMartLoginErrorAsync(page);
+            var pageText = await ReadVisiblePageTextAsync(page);
+            var calls = string.Join(" | ", traffic.Take(6));
             throw new InvalidOperationException(
-                string.IsNullOrWhiteSpace(hint)
-                    ? "Send OTP was clicked but IndiaMART did not show the OTP entry screen. Wait a minute (SMS rate limit) and start a new batch."
-                    : hint);
+                "Send OTP was clicked and no SMS screen appeared. "
+                + (string.IsNullOrWhiteSpace(hint) ? "" : $"hint={hint} ")
+                + $"url={page.Url} text={pageText}"
+                + (string.IsNullOrWhiteSpace(calls) ? " calls=none" : $" calls={calls}"));
+        }
+        finally
+        {
+            page.Response -= OnResponse;
+        }
+    }
+
+    private static string TrimUrl(string url)
+    {
+        var q = url.IndexOf('?', StringComparison.Ordinal);
+        return q >= 0 ? url[..q] : url;
+    }
+
+    private static async Task<string> ReadVisiblePageTextAsync(IPage page)
+    {
+        try
+        {
+            var snippet = await page.Locator("body").InnerTextAsync();
+            snippet = snippet.Replace('\n', ' ').Replace('\r', ' ').Trim();
+            while (snippet.Contains("  ", StringComparison.Ordinal))
+                snippet = snippet.Replace("  ", " ", StringComparison.Ordinal);
+            if (snippet.Length > 360)
+                snippet = snippet[..360];
+            return snippet;
+        }
+        catch
+        {
+            return "";
         }
     }
 
