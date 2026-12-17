@@ -1307,14 +1307,24 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
             throw new InvalidOperationException(
                 $"IndiaMART did not enable Send OTP. country={await ReadCountryCodeAsync(page)} value={typed} text={await ReadVisiblePageTextAsync(page)}");
 
-        var traffic = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        void OnResponse(object? _, IResponse response)
+        var otpReply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async void OnResponse(object? _, IResponse response)
         {
-            var url = response.Url ?? "";
-            if (url.Contains("otp", StringComparison.OrdinalIgnoreCase)
-                || url.Contains("login", StringComparison.OrdinalIgnoreCase)
-                || url.Contains("verify", StringComparison.OrdinalIgnoreCase))
-                traffic.Enqueue($"{(int)response.Status} {TrimUrl(url)}");
+            try
+            {
+                if (response.Url is null
+                    || !response.Url.Contains("utils.imimg.com/header/js/login.php", StringComparison.OrdinalIgnoreCase))
+                    return;
+                var body = await response.TextAsync();
+                if (body.Contains("OTP", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("failure", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("Code", StringComparison.Ordinal))
+                    otpReply.TrySetResult(TrimOtpReply(body));
+            }
+            catch (Exception ex)
+            {
+                otpReply.TrySetResult(ex.Message);
+            }
         }
 
         page.Response += OnResponse;
@@ -1323,29 +1333,38 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
             await sendOtp.ClickAsync(new LocatorClickOptions { Timeout = 15_000, NoWaitAfter = true });
             _logger.LogInformation("IndiaMART Send OTP clicked for ******{Last4}", digits[^4..]);
 
-            var otpChallenge = page.Locator(
-                "input[maxlength='1'], input[autocomplete='one-time-code'], input[inputmode='numeric'], input[placeholder*='OTP' i]");
-            await otpChallenge.First.WaitForAsync(new LocatorWaitForOptions
-            {
-                State = WaitForSelectorState.Visible,
-                Timeout = 30_000
-            });
-        }
-        catch (TimeoutException)
-        {
-            var hint = await ReadIndiaMartLoginErrorAsync(page);
-            var pageText = await ReadVisiblePageTextAsync(page);
-            var calls = string.Join(" | ", traffic.Take(6));
-            throw new InvalidOperationException(
-                "Send OTP was clicked and no SMS screen appeared. "
-                + (string.IsNullOrWhiteSpace(hint) ? "" : $"hint={hint} ")
-                + $"url={page.Url} text={pageText}"
-                + (string.IsNullOrWhiteSpace(calls) ? " calls=none" : $" calls={calls}"));
+            var finished = await Task.WhenAny(otpReply.Task, Task.Delay(20_000));
+            if (finished != otpReply.Task)
+                throw new InvalidOperationException(
+                    $"IndiaMART did not answer the OTP request. country={await ReadCountryCodeAsync(page)} text={await ReadVisiblePageTextAsync(page)}");
+
+            var reply = await otpReply.Task;
+            if (!IndiaMartAcceptedOtp(reply))
+                throw new InvalidOperationException(
+                    "IndiaMART refused to send the SMS. " + reply);
         }
         finally
         {
             page.Response -= OnResponse;
         }
+    }
+
+    private static string TrimOtpReply(string body)
+    {
+        body = body.Replace('\n', ' ').Replace('\r', ' ').Trim();
+        return body.Length > 500 ? body[..500] : body;
+    }
+
+    private static bool IndiaMartAcceptedOtp(string reply)
+    {
+        if (reply.Contains("Access Denied", StringComparison.OrdinalIgnoreCase)
+            || reply.Contains("can't be sent", StringComparison.OrdinalIgnoreCase)
+            || reply.Contains("Invalid Params", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return reply.Contains("\"Code\":200", StringComparison.Ordinal)
+            || reply.Contains("\"Code\": 200", StringComparison.Ordinal)
+            || reply.Contains("\"Code\":\"200\"", StringComparison.Ordinal)
+            || reply.Contains("\"Code\": \"200\"", StringComparison.Ordinal);
     }
 
     private static async Task EnsureIndiaCountryCodeAsync(IPage page)
