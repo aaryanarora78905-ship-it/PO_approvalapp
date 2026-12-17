@@ -95,6 +95,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "PO Approval Portal — HCP" },
       { name: "description", content: "Mobile-first Purchase Order approval portal for manufacturing operations." },
       { name: "theme-color", content: "#166534" },
+      { name: "color-scheme", content: "light dark" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
       { name: "apple-mobile-web-app-title", content: "PO Approval" },
@@ -129,9 +130,8 @@ function RootShell({ children }: { children: ReactNode }) {
             __html: `
               (function() {
                 const stored = localStorage.getItem("po-theme");
-                if (stored === "dark" || (!stored && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
-                  document.documentElement.classList.add("dark");
-                }
+                const dark = stored === "dark" || (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+                document.documentElement.classList.toggle("dark", dark);
               })();
             `,
           }}

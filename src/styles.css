@@ -94,6 +94,14 @@
 
 @layer base {
   * { border-color: var(--color-border); }
+  html {
+    color-scheme: light;
+    color-scheme: only light;
+  }
+  html.dark {
+    color-scheme: dark;
+    color-scheme: only dark;
+  }
   html, body {
     height: 100%;
     overflow-x: hidden;
