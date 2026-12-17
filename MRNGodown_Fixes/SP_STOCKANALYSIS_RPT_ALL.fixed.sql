@@ -2,7 +2,10 @@
 -- Opening is the warehouse at the end of the day before Date From.
 -- Closing is the warehouse at the end of Date To.
 -- Purchase, production, consumption, sales, godown transfers and adjustments
--- are the kilograms written to WarehouseStoreinwards / WarehouseStoreoutwards.
+-- are the kilograms written to WarehouseStoreinwards / WarehouseStoreoutwards,
+-- except SF WIP item codes (Deptt SF, ItemCode LIKE WIP%): those use roll
+-- transfers, lamination, outside-roll purchase and invoiced sale. A roll leaving
+-- the loom for Roll Material is an inward and an outward, not production.
 -- Today's WareHouse.StkInHand (Store and Store Department excluded) is the anchor,
 -- so any From/To uses the same rows. dbo.SP_STOCKANALYSIS_RPT_ALL is not changed.
 -- The form reads the second result set.
@@ -17,8 +20,7 @@ CREATE OR ALTER PROCEDURE [dbo].[SP_STOCKANALYSIS_RPT_ALL_BOOK]
 	-- Aditya, 15 Dec 2026. 1 = return only the grid, so the 10:00 mail job can read it.
 	-- The stock screen does not pass this, so it still receives both result sets.
 	@SkipReady bit = 0
-) WITH RECOMPILE
-AS
+) AS
 BEGIN
 	SET NOCOUNT ON;
 
@@ -104,6 +106,120 @@ BEGIN
 	  AND o.sysdate < DATEADD(day, 1, @Today)
 	  AND ABS(ISNULL(o.qty, 0)) > 0
 	  AND UPPER(RTRIM(ISNULL(o.fromwarehouse, ''))) NOT IN ('STORE', 'STORE DEPARTMENT');
+
+	CREATE TABLE #WipSf (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		PRIMARY KEY (CompanyName, ItemCode)
+	);
+	INSERT INTO #WipSf (CompanyName, ItemCode)
+	SELECT DISTINCT i.CompanyName, i.ItemCode
+	FROM Item i WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = i.CompanyName
+	WHERE i.Deptt = 'SF' AND i.ItemCode LIKE 'WIP%';
+
+	DELETE m
+	FROM #Mv m
+	INNER JOIN #WipSf w ON w.CompanyName = m.CompanyName AND w.ItemCode = m.ItemCode;
+
+	-- One scan of the transfer view, then classify into #Mv.
+	CREATE TABLE #RollXfer (
+		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,
+		ItemCode varchar(50) COLLATE DATABASE_DEFAULT,
+		MoveDate date,
+		Qty decimal(18,3),
+		FromGodown varchar(150) COLLATE DATABASE_DEFAULT,
+		ToGodown varchar(150) COLLATE DATABASE_DEFAULT,
+		FromNorm varchar(80) COLLATE DATABASE_DEFAULT,
+		IsOutsidePurchase bit NOT NULL
+	);
+
+	INSERT INTO #RollXfer (CompanyName, ItemCode, MoveDate, Qty, FromGodown, ToGodown, FromNorm, IsOutsidePurchase)
+	SELECT v.Companyname, io.FGITEMCODE, CAST(v.TransferDate AS date),
+		CAST(ABS(ISNULL(v.NetWt, 0)) AS decimal(18,3)),
+		ISNULL(v.vFromGodown, ''), ISNULL(v.vToGodown, ''),
+		UPPER(REPLACE(ISNULL(v.vFromGodown, ''), ' ', '')),
+		CASE WHEN o.RollNo IS NULL THEN 0 ELSE 1 END
+	FROM Vw_prod_LoomTransaferDatewise v WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = v.Companyname
+	INNER JOIN Prod_RMD_InOut io WITH (NOLOCK) ON io.iSrNo = v.ISRNO
+	INNER JOIN #WipSf w ON w.CompanyName = v.Companyname AND w.ItemCode = io.FGITEMCODE
+	LEFT JOIN (
+		SELECT Companyname, RollNo, CAST(Sysdate AS date) AS MoveDate
+		FROM MISOutsideRollEntry WITH (NOLOCK)
+		WHERE Sysdate >= @ParaDATEFROM AND Sysdate < DATEADD(day, 1, @Today)
+		GROUP BY Companyname, RollNo, CAST(Sysdate AS date)
+	) o ON o.Companyname = v.Companyname AND o.RollNo = v.RollNo AND o.MoveDate = CAST(v.TransferDate AS date)
+	WHERE v.TransferDate >= @ParaDATEFROM AND v.TransferDate < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(v.NetWt, 0)) > 0;
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT CompanyName, ItemCode, MoveDate, 'Br Transfer Sent', Qty, -1
+	FROM #RollXfer
+	WHERE NULLIF(RTRIM(FromGodown), '') IS NOT NULL
+	  AND UPPER(RTRIM(FromGodown)) NOT IN ('STORE', 'STORE DEPARTMENT');
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT CompanyName, ItemCode, MoveDate, 'Warehouse Inwards', Qty, 1
+	FROM #RollXfer
+	WHERE NULLIF(RTRIM(ToGodown), '') IS NOT NULL
+	  AND UPPER(RTRIM(ISNULL(NULLIF(RTRIM(ToGodown), ''), FromGodown))) NOT IN ('STORE', 'STORE DEPARTMENT')
+	  AND NOT (ToGodown = 'Roll Material Godown' AND FromNorm IN ('LOOMGODOWN', 'NEEDLELOOMGODOWN') AND IsOutsidePurchase = 1);
+
+	-- Loom / needle output is the transfer above (out of loom, into Roll Material). It is not
+	-- a second production quantity, so it is not written to Total Production.
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT CompanyName, ItemCode, MoveDate, 'Total Consumption Own+JW', Qty, -1
+	FROM #RollXfer
+	WHERE ToGodown IN ('FIBC Bag Godown', 'Small Bag Godown');
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT l.Companyname, l.FGItemCode, CAST(l.Sysdate AS date), 'Total Consumption Own+JW',
+		CAST(ABS(ISNULL(l.UNetWt, 0)) AS decimal(18,3)), -1
+	FROM MISLaminationEntry l WITH (NOLOCK)
+	INNER JOIN #WipSf w ON w.CompanyName = l.Companyname AND w.ItemCode = l.FGItemCode
+	WHERE l.Sysdate >= @ParaDATEFROM AND l.Sysdate < DATEADD(day, 1, @Today)
+	  AND l.HodApprove = 'Approved'
+	  AND ABS(ISNULL(l.UNetWt, 0)) > 0;
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT l.Companyname, l.FGLAMCode, CAST(l.Sysdate AS date), 'Total Production Own+JW',
+		CAST(ABS(ISNULL(l.NetWt, 0)) AS decimal(18,3)), 1
+	FROM MISLaminationEntry l WITH (NOLOCK)
+	INNER JOIN #WipSf w ON w.CompanyName = l.Companyname AND w.ItemCode = l.FGLAMCode
+	WHERE l.Sysdate >= @ParaDATEFROM AND l.Sysdate < DATEADD(day, 1, @Today)
+	  AND l.HodApprove = 'Approved'
+	  AND ABS(ISNULL(l.NetWt, 0)) > 0;
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT o.Companyname, o.FGItemCode, CAST(o.Sysdate AS date), 'Purchase',
+		CAST(ABS(ISNULL(o.NetWt, 0)) AS decimal(18,3)), 1
+	FROM MISOutsideRollEntry o WITH (NOLOCK)
+	INNER JOIN #WipSf w ON w.CompanyName = o.Companyname AND w.ItemCode = o.FGItemCode
+	WHERE o.Sysdate >= @ParaDATEFROM AND o.Sysdate < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(o.NetWt, 0)) > 0
+	UNION ALL
+	SELECT o.Companyname, o.FGITEMCODE, CAST(o.sysdate AS date), 'Purchase',
+		CAST(ABS(ISNULL(o.NetWt, 0)) AS decimal(18,3)), 1
+	FROM MISNeedleOutsideRollEntry o WITH (NOLOCK)
+	INNER JOIN #WipSf w ON w.CompanyName = o.Companyname AND w.ItemCode = o.FGITEMCODE
+	WHERE o.sysdate >= @ParaDATEFROM AND o.sysdate < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(o.NetWt, 0)) > 0;
+
+	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
+	SELECT r.Companyname, r.FGItemCode, CAST(p.Invoice_dt AS date), 'Sales',
+		CAST(ABS(ISNULL(r.NetWt, 0)) AS decimal(18,3)), -1
+	FROM MISRollforDespatch r WITH (NOLOCK)
+	INNER JOIN Despatch.dbo.MappPackingList m WITH (NOLOCK)
+		ON m.CompanyName = r.Companyname COLLATE DATABASE_DEFAULT
+	   AND m.PackingListNo = r.PACKINGLISTNO COLLATE DATABASE_DEFAULT
+	INNER JOIN Despatch.dbo.Packinglist p WITH (NOLOCK)
+		ON p.CompanyName = m.CompanyName COLLATE DATABASE_DEFAULT
+	   AND p.Invoice_no = m.InvNo COLLATE DATABASE_DEFAULT
+	INNER JOIN #WipSf w ON w.CompanyName = r.Companyname AND w.ItemCode = r.FGItemCode
+	WHERE p.Invoice_dt >= @ParaDATEFROM AND p.Invoice_dt < DATEADD(day, 1, @Today)
+	  AND ABS(ISNULL(r.NetWt, 0)) > 0;
 
 	CREATE TABLE #Bal (
 		CompanyName varchar(150) COLLATE DATABASE_DEFAULT,

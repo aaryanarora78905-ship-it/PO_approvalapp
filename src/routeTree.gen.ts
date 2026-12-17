@@ -9,214 +9,218 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
-import { Route as AppAdvancePaymentsRouteImport } from './routes/_app/advance-payments'
-import { Route as AppApprovalInsightsRouteImport } from './routes/_app/approval-insights'
-import { Route as AppAssistantRouteImport } from './routes/_app/assistant'
-import { Route as AppBankRequirementsRouteImport } from './routes/_app/bank-requirements'
-import { Route as AppBankSalesProfileRouteImport } from './routes/_app/bank-sales-profile'
-import { Route as AppBankStatementImportRouteImport } from './routes/_app/bank-statement-import'
-import { Route as AppBomRouteImport } from './routes/_app/bom'
-import { Route as AppCmaRouteImport } from './routes/_app/cma'
-import { Route as AppCompanyInventoryRouteImport } from './routes/_app/company-inventory'
-import { Route as AppCustomReportRouteImport } from './routes/_app/custom-report'
-import { Route as AppCuttingReportRouteImport } from './routes/_app/cutting-report'
-import { Route as AppDailyProductionRouteImport } from './routes/_app/daily-production'
-import { Route as AppDailyReportsRouteImport } from './routes/_app/daily-reports'
-import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
-import { Route as AppDomesticInvoiceRouteImport } from './routes/_app/domestic-invoice'
-import { Route as AppExhibitionLeadsRouteImport } from './routes/_app/exhibition-leads'
-import { Route as AppExportBillOverdueRouteImport } from './routes/_app/export-bill-overdue'
-import { Route as AppFibcBuyersRouteImport } from './routes/_app/fibc-buyers'
-import { Route as AppGateRouteImport } from './routes/_app/gate'
-import { Route as AppGateRegisterRouteImport } from './routes/_app/gate-register'
-import { Route as AppGstRouteImport } from './routes/_app/gst'
-import { Route as AppGstBillRecoRouteImport } from './routes/_app/gst-bill-reco'
-import { Route as AppHistoryRouteImport } from './routes/_app/history'
-import { Route as AppHrReportsRouteImport } from './routes/_app/hr-reports'
-import { Route as AppImportJvRouteImport } from './routes/_app/import-jv'
+import { Route as IndexRouteImport } from './routes/index'
+import { Route as ExhibitionProductRouteImport } from './routes/exhibition.product'
+import { Route as ExhibitionDealerRouteImport } from './routes/exhibition.dealer'
+import { Route as AppWovenQuoteRouteImport } from './routes/_app/woven-quote'
+import { Route as AppWorkordersRouteImport } from './routes/_app/workorders'
+import { Route as AppTdsRouteImport } from './routes/_app/tds'
+import { Route as AppSalesDashboardRouteImport } from './routes/_app/sales-dashboard'
+import { Route as AppRmReportsRouteImport } from './routes/_app/rm-reports'
+import { Route as AppReconciliationRouteImport } from './routes/_app/reconciliation'
+import { Route as AppProfileRouteImport } from './routes/_app/profile'
+import { Route as AppPnlResultRouteImport } from './routes/_app/pnl-result'
+import { Route as AppPnlRouteImport } from './routes/_app/pnl'
+import { Route as AppPlantReportsRouteImport } from './routes/_app/plant-reports'
+import { Route as AppPlantConsumptionRouteImport } from './routes/_app/plant-consumption'
+import { Route as AppPendingPaymentRouteImport } from './routes/_app/pending-payment'
+import { Route as AppPendingRouteImport } from './routes/_app/pending'
+import { Route as AppPaymentsRouteImport } from './routes/_app/payments'
+import { Route as AppOrderBookSummaryRouteImport } from './routes/_app/order-book-summary'
+import { Route as AppLoomReportRouteImport } from './routes/_app/loom-report'
+import { Route as AppLedgersRouteImport } from './routes/_app/ledgers'
+import { Route as AppLedgerSummaryRouteImport } from './routes/_app/ledger-summary'
+import { Route as AppItemStockRouteImport } from './routes/_app/item-stock'
+import { Route as AppIntercompanyRouteImport } from './routes/_app/intercompany'
 import { Route as AppIndiamartSourcingRouteImport } from './routes/_app/indiamart-sourcing'
 import { Route as AppIndentsRouteImport } from './routes/_app/indents'
-import { Route as AppIntercompanyRouteImport } from './routes/_app/intercompany'
-import { Route as AppItemStockRouteImport } from './routes/_app/item-stock'
-import { Route as AppLedgerSummaryRouteImport } from './routes/_app/ledger-summary'
-import { Route as AppLedgersRouteImport } from './routes/_app/ledgers'
-import { Route as AppLoomReportRouteImport } from './routes/_app/loom-report'
-import { Route as AppOrderBookSummaryRouteImport } from './routes/_app/order-book-summary'
-import { Route as AppPaymentsRouteImport } from './routes/_app/payments'
-import { Route as AppPendingRouteImport } from './routes/_app/pending'
-import { Route as AppPendingPaymentRouteImport } from './routes/_app/pending-payment'
-import { Route as AppPlantConsumptionRouteImport } from './routes/_app/plant-consumption'
-import { Route as AppPlantReportsRouteImport } from './routes/_app/plant-reports'
-import { Route as AppPnlRouteImport } from './routes/_app/pnl'
-import { Route as AppPnlResultRouteImport } from './routes/_app/pnl-result'
-import { Route as AppProfileRouteImport } from './routes/_app/profile'
-import { Route as AppReconciliationRouteImport } from './routes/_app/reconciliation'
-import { Route as AppRmReportsRouteImport } from './routes/_app/rm-reports'
-import { Route as AppSalesDashboardRouteImport } from './routes/_app/sales-dashboard'
-import { Route as AppTdsRouteImport } from './routes/_app/tds'
-import { Route as AppWorkordersRouteImport } from './routes/_app/workorders'
-import { Route as AppWovenQuoteRouteImport } from './routes/_app/woven-quote'
-import { Route as ExhibitionDealerRouteImport } from './routes/exhibition.dealer'
-import { Route as ExhibitionProductRouteImport } from './routes/exhibition.product'
-import { Route as AppAdvancePaymentPaymentNoRouteImport } from './routes/_app/advance-payment.$paymentNo'
-import { Route as AppBankRequirementsBobLodgementRouteImport } from './routes/_app/bank-requirements_.bob-lodgement'
-import { Route as AppBankRequirementsDocumentPackRouteImport } from './routes/_app/bank-requirements_.document-pack'
+import { Route as AppImportJvRouteImport } from './routes/_app/import-jv'
+import { Route as AppHrReportsRouteImport } from './routes/_app/hr-reports'
+import { Route as AppHistoryRouteImport } from './routes/_app/history'
+import { Route as AppGstBillRecoRouteImport } from './routes/_app/gst-bill-reco'
+import { Route as AppGstRouteImport } from './routes/_app/gst'
+import { Route as AppGateRegisterRouteImport } from './routes/_app/gate-register'
+import { Route as AppGateRouteImport } from './routes/_app/gate'
+import { Route as AppFibcBuyersRouteImport } from './routes/_app/fibc-buyers'
+import { Route as AppExportBillOverdueRouteImport } from './routes/_app/export-bill-overdue'
+import { Route as AppExhibitionLeadsRouteImport } from './routes/_app/exhibition-leads'
+import { Route as AppDomesticInvoiceRouteImport } from './routes/_app/domestic-invoice'
+import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
+import { Route as AppDailyReportsRouteImport } from './routes/_app/daily-reports'
+import { Route as AppDailyProductionRouteImport } from './routes/_app/daily-production'
+import { Route as AppCuttingReportRouteImport } from './routes/_app/cutting-report'
+import { Route as AppCustomReportRouteImport } from './routes/_app/custom-report'
+import { Route as AppCompanyInventoryRouteImport } from './routes/_app/company-inventory'
+import { Route as AppCmaRouteImport } from './routes/_app/cma'
+import { Route as AppBomRouteImport } from './routes/_app/bom'
+import { Route as AppBankStatementImportRouteImport } from './routes/_app/bank-statement-import'
+import { Route as AppBankSalesProfileRouteImport } from './routes/_app/bank-sales-profile'
+import { Route as AppBankRequirementsRouteImport } from './routes/_app/bank-requirements'
+import { Route as AppAssistantRouteImport } from './routes/_app/assistant'
+import { Route as AppApprovalInsightsRouteImport } from './routes/_app/approval-insights'
+import { Route as AppAdvancePaymentsRouteImport } from './routes/_app/advance-payments'
+import { Route as AppInvoiceIndexRouteImport } from './routes/_app/invoice/index'
 import { Route as AppBomIndexRouteImport } from './routes/_app/bom.index'
-import { Route as AppBomSplatRouteImport } from './routes/_app/bom.$'
-import { Route as AppBomCreateRouteImport } from './routes/_app/bom.create'
-import { Route as AppBomCustomersRouteImport } from './routes/_app/bom.customers'
-import { Route as AppFibcBuyersBuyerIdRouteImport } from './routes/_app/fibc-buyers.$buyerId'
-import { Route as AppHrReportsDocumentsRouteImport } from './routes/_app/hr-reports_.documents'
-import { Route as AppHrReportsEmployeeMasterRouteImport } from './routes/_app/hr-reports_.employee-master'
-import { Route as AppIndentIndentNoRouteImport } from './routes/_app/indent.$indentNo'
-import { Route as AppIntercompanySettlementRouteImport } from './routes/_app/intercompany.settlement'
-import { Route as AppIntercompanyTransactionsRouteImport } from './routes/_app/intercompany.transactions'
-import { Route as AppPaymentPaymentNoRouteImport } from './routes/_app/payment.$paymentNo'
-import { Route as AppPoPoNoRouteImport } from './routes/_app/po.$poNo'
-import { Route as AppTds94aRouteImport } from './routes/_app/tds.94a'
-import { Route as AppTds94cRouteImport } from './routes/_app/tds.94c'
-import { Route as AppTds94hRouteImport } from './routes/_app/tds.94h'
-import { Route as AppTds94iRouteImport } from './routes/_app/tds.94i'
-import { Route as AppTds94jRouteImport } from './routes/_app/tds.94j'
-import { Route as AppTds94qRouteImport } from './routes/_app/tds.94q'
-import { Route as AppTdsImportJvRouteImport } from './routes/_app/tds.import-jv'
-import { Route as AppTdsLiabilityRouteImport } from './routes/_app/tds.liability'
 import { Route as AppWorkorderPoNoRouteImport } from './routes/_app/workorder.$poNo'
+import { Route as AppTdsLiabilityRouteImport } from './routes/_app/tds.liability'
+import { Route as AppTdsImportJvRouteImport } from './routes/_app/tds.import-jv'
+import { Route as AppTds94qRouteImport } from './routes/_app/tds.94q'
+import { Route as AppTds94jRouteImport } from './routes/_app/tds.94j'
+import { Route as AppTds94iRouteImport } from './routes/_app/tds.94i'
+import { Route as AppTds94hRouteImport } from './routes/_app/tds.94h'
+import { Route as AppTds94cRouteImport } from './routes/_app/tds.94c'
+import { Route as AppTds94aRouteImport } from './routes/_app/tds.94a'
+import { Route as AppStockWarehouseTransferRouteImport } from './routes/_app/stock/warehouse-transfer'
+import { Route as AppStockWarehouseItemTransferRouteImport } from './routes/_app/stock/warehouse-item-transfer'
+import { Route as AppStockAnalysisRouteImport } from './routes/_app/stock/analysis'
+import { Route as AppPoPoNoRouteImport } from './routes/_app/po.$poNo'
+import { Route as AppPaymentPaymentNoRouteImport } from './routes/_app/payment.$paymentNo'
+import { Route as AppInvoiceSubsidiaryRouteImport } from './routes/_app/invoice/subsidiary'
+import { Route as AppInvoiceSmallBagRouteImport } from './routes/_app/invoice/small-bag'
+import { Route as AppInvoicePackingListRouteImport } from './routes/_app/invoice/packing-list'
+import { Route as AppInvoiceFibcRouteImport } from './routes/_app/invoice/fibc'
+import { Route as AppInvoiceExportOrderRouteImport } from './routes/_app/invoice/export-order'
+import { Route as AppInvoiceExportRouteImport } from './routes/_app/invoice/export'
+import { Route as AppInvoiceChallanRouteImport } from './routes/_app/invoice/challan'
+import { Route as AppIntercompanyTransactionsRouteImport } from './routes/_app/intercompany.transactions'
+import { Route as AppIntercompanySettlementRouteImport } from './routes/_app/intercompany.settlement'
+import { Route as AppIndentIndentNoRouteImport } from './routes/_app/indent.$indentNo'
+import { Route as AppHrReportsEmployeeMasterRouteImport } from './routes/_app/hr-reports_.employee-master'
+import { Route as AppHrReportsDocumentsRouteImport } from './routes/_app/hr-reports_.documents'
+import { Route as AppFibcBuyersBuyerIdRouteImport } from './routes/_app/fibc-buyers.$buyerId'
+import { Route as AppBomCustomersRouteImport } from './routes/_app/bom.customers'
+import { Route as AppBomCreateRouteImport } from './routes/_app/bom.create'
+import { Route as AppBomSplatRouteImport } from './routes/_app/bom.$'
+import { Route as AppBankRequirementsDocumentPackRouteImport } from './routes/_app/bank-requirements_.document-pack'
+import { Route as AppBankRequirementsBobLodgementRouteImport } from './routes/_app/bank-requirements_.bob-lodgement'
+import { Route as AppAdvancePaymentPaymentNoRouteImport } from './routes/_app/advance-payment.$paymentNo'
+import { Route as AppStockMrnIndexRouteImport } from './routes/_app/stock/mrn/index'
+import { Route as AppStockMrnWithoutPoRouteImport } from './routes/_app/stock/mrn/without-po'
+import { Route as AppStockMrnRollInwardRouteImport } from './routes/_app/stock/mrn/roll-inward'
+import { Route as AppStockMrnPiWithoutIndentRouteImport } from './routes/_app/stock/mrn/pi-without-indent'
+import { Route as AppStockMrnMultiPoWithoutIndentRouteImport } from './routes/_app/stock/mrn/multi-po-without-indent'
+import { Route as AppStockMrnMultiPoRouteImport } from './routes/_app/stock/mrn/multi-po'
+import { Route as AppStockMrnMultiIndentRouteImport } from './routes/_app/stock/mrn/multi-indent'
+import { Route as AppStockMrnCancelRouteImport } from './routes/_app/stock/mrn/cancel'
 
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppRoute = AppRouteImport.update({
-  id: '/_app',
+const ExhibitionProductRoute = ExhibitionProductRouteImport.update({
+  id: '/exhibition/product',
+  path: '/exhibition/product',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppAdvancePaymentsRoute = AppAdvancePaymentsRouteImport.update({
-  id: '/advance-payments',
-  path: '/advance-payments',
+const ExhibitionDealerRoute = ExhibitionDealerRouteImport.update({
+  id: '/exhibition/dealer',
+  path: '/exhibition/dealer',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppWovenQuoteRoute = AppWovenQuoteRouteImport.update({
+  id: '/woven-quote',
+  path: '/woven-quote',
   getParentRoute: () => AppRoute,
 } as any)
-const AppApprovalInsightsRoute = AppApprovalInsightsRouteImport.update({
-  id: '/approval-insights',
-  path: '/approval-insights',
+const AppWorkordersRoute = AppWorkordersRouteImport.update({
+  id: '/workorders',
+  path: '/workorders',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAssistantRoute = AppAssistantRouteImport.update({
-  id: '/assistant',
-  path: '/assistant',
+const AppTdsRoute = AppTdsRouteImport.update({
+  id: '/tds',
+  path: '/tds',
   getParentRoute: () => AppRoute,
 } as any)
-const AppBankRequirementsRoute = AppBankRequirementsRouteImport.update({
-  id: '/bank-requirements',
-  path: '/bank-requirements',
+const AppSalesDashboardRoute = AppSalesDashboardRouteImport.update({
+  id: '/sales-dashboard',
+  path: '/sales-dashboard',
   getParentRoute: () => AppRoute,
 } as any)
-const AppBankSalesProfileRoute = AppBankSalesProfileRouteImport.update({
-  id: '/bank-sales-profile',
-  path: '/bank-sales-profile',
+const AppRmReportsRoute = AppRmReportsRouteImport.update({
+  id: '/rm-reports',
+  path: '/rm-reports',
   getParentRoute: () => AppRoute,
 } as any)
-const AppBankStatementImportRoute = AppBankStatementImportRouteImport.update({
-  id: '/bank-statement-import',
-  path: '/bank-statement-import',
+const AppReconciliationRoute = AppReconciliationRouteImport.update({
+  id: '/reconciliation',
+  path: '/reconciliation',
   getParentRoute: () => AppRoute,
 } as any)
-const AppBomRoute = AppBomRouteImport.update({
-  id: '/bom',
-  path: '/bom',
+const AppProfileRoute = AppProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCmaRoute = AppCmaRouteImport.update({
-  id: '/cma',
-  path: '/cma',
+const AppPnlResultRoute = AppPnlResultRouteImport.update({
+  id: '/pnl-result',
+  path: '/pnl-result',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCompanyInventoryRoute = AppCompanyInventoryRouteImport.update({
-  id: '/company-inventory',
-  path: '/company-inventory',
+const AppPnlRoute = AppPnlRouteImport.update({
+  id: '/pnl',
+  path: '/pnl',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCustomReportRoute = AppCustomReportRouteImport.update({
-  id: '/custom-report',
-  path: '/custom-report',
+const AppPlantReportsRoute = AppPlantReportsRouteImport.update({
+  id: '/plant-reports',
+  path: '/plant-reports',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCuttingReportRoute = AppCuttingReportRouteImport.update({
-  id: '/cutting-report',
-  path: '/cutting-report',
+const AppPlantConsumptionRoute = AppPlantConsumptionRouteImport.update({
+  id: '/plant-consumption',
+  path: '/plant-consumption',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDailyProductionRoute = AppDailyProductionRouteImport.update({
-  id: '/daily-production',
-  path: '/daily-production',
+const AppPendingPaymentRoute = AppPendingPaymentRouteImport.update({
+  id: '/pending-payment',
+  path: '/pending-payment',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDailyReportsRoute = AppDailyReportsRouteImport.update({
-  id: '/daily-reports',
-  path: '/daily-reports',
+const AppPendingRoute = AppPendingRouteImport.update({
+  id: '/pending',
+  path: '/pending',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDashboardRoute = AppDashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
+const AppPaymentsRoute = AppPaymentsRouteImport.update({
+  id: '/payments',
+  path: '/payments',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDomesticInvoiceRoute = AppDomesticInvoiceRouteImport.update({
-  id: '/domestic-invoice',
-  path: '/domestic-invoice',
+const AppOrderBookSummaryRoute = AppOrderBookSummaryRouteImport.update({
+  id: '/order-book-summary',
+  path: '/order-book-summary',
   getParentRoute: () => AppRoute,
 } as any)
-const AppExhibitionLeadsRoute = AppExhibitionLeadsRouteImport.update({
-  id: '/exhibition-leads',
-  path: '/exhibition-leads',
+const AppLoomReportRoute = AppLoomReportRouteImport.update({
+  id: '/loom-report',
+  path: '/loom-report',
   getParentRoute: () => AppRoute,
 } as any)
-const AppExportBillOverdueRoute = AppExportBillOverdueRouteImport.update({
-  id: '/export-bill-overdue',
-  path: '/export-bill-overdue',
+const AppLedgersRoute = AppLedgersRouteImport.update({
+  id: '/ledgers',
+  path: '/ledgers',
   getParentRoute: () => AppRoute,
 } as any)
-const AppFibcBuyersRoute = AppFibcBuyersRouteImport.update({
-  id: '/fibc-buyers',
-  path: '/fibc-buyers',
+const AppLedgerSummaryRoute = AppLedgerSummaryRouteImport.update({
+  id: '/ledger-summary',
+  path: '/ledger-summary',
   getParentRoute: () => AppRoute,
 } as any)
-const AppGateRoute = AppGateRouteImport.update({
-  id: '/gate',
-  path: '/gate',
+const AppItemStockRoute = AppItemStockRouteImport.update({
+  id: '/item-stock',
+  path: '/item-stock',
   getParentRoute: () => AppRoute,
 } as any)
-const AppGateRegisterRoute = AppGateRegisterRouteImport.update({
-  id: '/gate-register',
-  path: '/gate-register',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppGstRoute = AppGstRouteImport.update({
-  id: '/gst',
-  path: '/gst',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppGstBillRecoRoute = AppGstBillRecoRouteImport.update({
-  id: '/gst-bill-reco',
-  path: '/gst-bill-reco',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppHistoryRoute = AppHistoryRouteImport.update({
-  id: '/history',
-  path: '/history',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppHrReportsRoute = AppHrReportsRouteImport.update({
-  id: '/hr-reports',
-  path: '/hr-reports',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppImportJvRoute = AppImportJvRouteImport.update({
-  id: '/import-jv',
-  path: '/import-jv',
+const AppIntercompanyRoute = AppIntercompanyRouteImport.update({
+  id: '/intercompany',
+  path: '/intercompany',
   getParentRoute: () => AppRoute,
 } as any)
 const AppIndiamartSourcingRoute = AppIndiamartSourcingRouteImport.update({
@@ -229,162 +233,263 @@ const AppIndentsRoute = AppIndentsRouteImport.update({
   path: '/indents',
   getParentRoute: () => AppRoute,
 } as any)
-const AppIntercompanyRoute = AppIntercompanyRouteImport.update({
-  id: '/intercompany',
-  path: '/intercompany',
+const AppImportJvRoute = AppImportJvRouteImport.update({
+  id: '/import-jv',
+  path: '/import-jv',
   getParentRoute: () => AppRoute,
 } as any)
-const AppItemStockRoute = AppItemStockRouteImport.update({
-  id: '/item-stock',
-  path: '/item-stock',
+const AppHrReportsRoute = AppHrReportsRouteImport.update({
+  id: '/hr-reports',
+  path: '/hr-reports',
   getParentRoute: () => AppRoute,
 } as any)
-const AppLedgerSummaryRoute = AppLedgerSummaryRouteImport.update({
-  id: '/ledger-summary',
-  path: '/ledger-summary',
+const AppHistoryRoute = AppHistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
   getParentRoute: () => AppRoute,
 } as any)
-const AppLedgersRoute = AppLedgersRouteImport.update({
-  id: '/ledgers',
-  path: '/ledgers',
+const AppGstBillRecoRoute = AppGstBillRecoRouteImport.update({
+  id: '/gst-bill-reco',
+  path: '/gst-bill-reco',
   getParentRoute: () => AppRoute,
 } as any)
-const AppLoomReportRoute = AppLoomReportRouteImport.update({
-  id: '/loom-report',
-  path: '/loom-report',
+const AppGstRoute = AppGstRouteImport.update({
+  id: '/gst',
+  path: '/gst',
   getParentRoute: () => AppRoute,
 } as any)
-const AppOrderBookSummaryRoute = AppOrderBookSummaryRouteImport.update({
-  id: '/order-book-summary',
-  path: '/order-book-summary',
+const AppGateRegisterRoute = AppGateRegisterRouteImport.update({
+  id: '/gate-register',
+  path: '/gate-register',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPaymentsRoute = AppPaymentsRouteImport.update({
-  id: '/payments',
-  path: '/payments',
+const AppGateRoute = AppGateRouteImport.update({
+  id: '/gate',
+  path: '/gate',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPendingRoute = AppPendingRouteImport.update({
-  id: '/pending',
-  path: '/pending',
+const AppFibcBuyersRoute = AppFibcBuyersRouteImport.update({
+  id: '/fibc-buyers',
+  path: '/fibc-buyers',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPendingPaymentRoute = AppPendingPaymentRouteImport.update({
-  id: '/pending-payment',
-  path: '/pending-payment',
+const AppExportBillOverdueRoute = AppExportBillOverdueRouteImport.update({
+  id: '/export-bill-overdue',
+  path: '/export-bill-overdue',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPlantConsumptionRoute = AppPlantConsumptionRouteImport.update({
-  id: '/plant-consumption',
-  path: '/plant-consumption',
+const AppExhibitionLeadsRoute = AppExhibitionLeadsRouteImport.update({
+  id: '/exhibition-leads',
+  path: '/exhibition-leads',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPlantReportsRoute = AppPlantReportsRouteImport.update({
-  id: '/plant-reports',
-  path: '/plant-reports',
+const AppDomesticInvoiceRoute = AppDomesticInvoiceRouteImport.update({
+  id: '/domestic-invoice',
+  path: '/domestic-invoice',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPnlRoute = AppPnlRouteImport.update({
-  id: '/pnl',
-  path: '/pnl',
+const AppDashboardRoute = AppDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPnlResultRoute = AppPnlResultRouteImport.update({
-  id: '/pnl-result',
-  path: '/pnl-result',
+const AppDailyReportsRoute = AppDailyReportsRouteImport.update({
+  id: '/daily-reports',
+  path: '/daily-reports',
   getParentRoute: () => AppRoute,
 } as any)
-const AppProfileRoute = AppProfileRouteImport.update({
-  id: '/profile',
-  path: '/profile',
+const AppDailyProductionRoute = AppDailyProductionRouteImport.update({
+  id: '/daily-production',
+  path: '/daily-production',
   getParentRoute: () => AppRoute,
 } as any)
-const AppReconciliationRoute = AppReconciliationRouteImport.update({
-  id: '/reconciliation',
-  path: '/reconciliation',
+const AppCuttingReportRoute = AppCuttingReportRouteImport.update({
+  id: '/cutting-report',
+  path: '/cutting-report',
   getParentRoute: () => AppRoute,
 } as any)
-const AppRmReportsRoute = AppRmReportsRouteImport.update({
-  id: '/rm-reports',
-  path: '/rm-reports',
+const AppCustomReportRoute = AppCustomReportRouteImport.update({
+  id: '/custom-report',
+  path: '/custom-report',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSalesDashboardRoute = AppSalesDashboardRouteImport.update({
-  id: '/sales-dashboard',
-  path: '/sales-dashboard',
+const AppCompanyInventoryRoute = AppCompanyInventoryRouteImport.update({
+  id: '/company-inventory',
+  path: '/company-inventory',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTdsRoute = AppTdsRouteImport.update({
-  id: '/tds',
-  path: '/tds',
+const AppCmaRoute = AppCmaRouteImport.update({
+  id: '/cma',
+  path: '/cma',
   getParentRoute: () => AppRoute,
 } as any)
-const AppWorkordersRoute = AppWorkordersRouteImport.update({
-  id: '/workorders',
-  path: '/workorders',
+const AppBomRoute = AppBomRouteImport.update({
+  id: '/bom',
+  path: '/bom',
   getParentRoute: () => AppRoute,
 } as any)
-const AppWovenQuoteRoute = AppWovenQuoteRouteImport.update({
-  id: '/woven-quote',
-  path: '/woven-quote',
+const AppBankStatementImportRoute = AppBankStatementImportRouteImport.update({
+  id: '/bank-statement-import',
+  path: '/bank-statement-import',
   getParentRoute: () => AppRoute,
 } as any)
-const ExhibitionDealerRoute = ExhibitionDealerRouteImport.update({
-  id: '/exhibition/dealer',
-  path: '/exhibition/dealer',
-  getParentRoute: () => rootRouteImport,
+const AppBankSalesProfileRoute = AppBankSalesProfileRouteImport.update({
+  id: '/bank-sales-profile',
+  path: '/bank-sales-profile',
+  getParentRoute: () => AppRoute,
 } as any)
-const ExhibitionProductRoute = ExhibitionProductRouteImport.update({
-  id: '/exhibition/product',
-  path: '/exhibition/product',
-  getParentRoute: () => rootRouteImport,
+const AppBankRequirementsRoute = AppBankRequirementsRouteImport.update({
+  id: '/bank-requirements',
+  path: '/bank-requirements',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppAdvancePaymentPaymentNoRoute =
-  AppAdvancePaymentPaymentNoRouteImport.update({
-    id: '/advance-payment/$paymentNo',
-    path: '/advance-payment/$paymentNo',
-    getParentRoute: () => AppRoute,
-  } as any)
-const AppBankRequirementsBobLodgementRoute =
-  AppBankRequirementsBobLodgementRouteImport.update({
-    id: '/bank-requirements_/bob-lodgement',
-    path: '/bank-requirements/bob-lodgement',
-    getParentRoute: () => AppRoute,
-  } as any)
-const AppBankRequirementsDocumentPackRoute =
-  AppBankRequirementsDocumentPackRouteImport.update({
-    id: '/bank-requirements_/document-pack',
-    path: '/bank-requirements/document-pack',
-    getParentRoute: () => AppRoute,
-  } as any)
+const AppAssistantRoute = AppAssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppApprovalInsightsRoute = AppApprovalInsightsRouteImport.update({
+  id: '/approval-insights',
+  path: '/approval-insights',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdvancePaymentsRoute = AppAdvancePaymentsRouteImport.update({
+  id: '/advance-payments',
+  path: '/advance-payments',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceIndexRoute = AppInvoiceIndexRouteImport.update({
+  id: '/invoice/',
+  path: '/invoice/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppBomIndexRoute = AppBomIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AppBomRoute,
 } as any)
-const AppBomSplatRoute = AppBomSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
-  getParentRoute: () => AppBomRoute,
+const AppWorkorderPoNoRoute = AppWorkorderPoNoRouteImport.update({
+  id: '/workorder/$poNo',
+  path: '/workorder/$poNo',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppBomCreateRoute = AppBomCreateRouteImport.update({
-  id: '/create',
-  path: '/create',
-  getParentRoute: () => AppBomRoute,
+const AppTdsLiabilityRoute = AppTdsLiabilityRouteImport.update({
+  id: '/liability',
+  path: '/liability',
+  getParentRoute: () => AppTdsRoute,
 } as any)
-const AppBomCustomersRoute = AppBomCustomersRouteImport.update({
-  id: '/customers',
-  path: '/customers',
-  getParentRoute: () => AppBomRoute,
+const AppTdsImportJvRoute = AppTdsImportJvRouteImport.update({
+  id: '/import-jv',
+  path: '/import-jv',
+  getParentRoute: () => AppTdsRoute,
 } as any)
-const AppFibcBuyersBuyerIdRoute = AppFibcBuyersBuyerIdRouteImport.update({
-  id: '/$buyerId',
-  path: '/$buyerId',
-  getParentRoute: () => AppFibcBuyersRoute,
+const AppTds94qRoute = AppTds94qRouteImport.update({
+  id: '/94q',
+  path: '/94q',
+  getParentRoute: () => AppTdsRoute,
 } as any)
-const AppHrReportsDocumentsRoute = AppHrReportsDocumentsRouteImport.update({
-  id: '/hr-reports_/documents',
-  path: '/hr-reports/documents',
+const AppTds94jRoute = AppTds94jRouteImport.update({
+  id: '/94j',
+  path: '/94j',
+  getParentRoute: () => AppTdsRoute,
+} as any)
+const AppTds94iRoute = AppTds94iRouteImport.update({
+  id: '/94i',
+  path: '/94i',
+  getParentRoute: () => AppTdsRoute,
+} as any)
+const AppTds94hRoute = AppTds94hRouteImport.update({
+  id: '/94h',
+  path: '/94h',
+  getParentRoute: () => AppTdsRoute,
+} as any)
+const AppTds94cRoute = AppTds94cRouteImport.update({
+  id: '/94c',
+  path: '/94c',
+  getParentRoute: () => AppTdsRoute,
+} as any)
+const AppTds94aRoute = AppTds94aRouteImport.update({
+  id: '/94a',
+  path: '/94a',
+  getParentRoute: () => AppTdsRoute,
+} as any)
+const AppStockWarehouseTransferRoute =
+  AppStockWarehouseTransferRouteImport.update({
+    id: '/stock/warehouse-transfer',
+    path: '/stock/warehouse-transfer',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppStockWarehouseItemTransferRoute =
+  AppStockWarehouseItemTransferRouteImport.update({
+    id: '/stock/warehouse-item-transfer',
+    path: '/stock/warehouse-item-transfer',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppStockAnalysisRoute = AppStockAnalysisRouteImport.update({
+  id: '/stock/analysis',
+  path: '/stock/analysis',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPoPoNoRoute = AppPoPoNoRouteImport.update({
+  id: '/po/$poNo',
+  path: '/po/$poNo',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPaymentPaymentNoRoute = AppPaymentPaymentNoRouteImport.update({
+  id: '/payment/$paymentNo',
+  path: '/payment/$paymentNo',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceSubsidiaryRoute = AppInvoiceSubsidiaryRouteImport.update({
+  id: '/invoice/subsidiary',
+  path: '/invoice/subsidiary',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceSmallBagRoute = AppInvoiceSmallBagRouteImport.update({
+  id: '/invoice/small-bag',
+  path: '/invoice/small-bag',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoicePackingListRoute = AppInvoicePackingListRouteImport.update({
+  id: '/invoice/packing-list',
+  path: '/invoice/packing-list',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceFibcRoute = AppInvoiceFibcRouteImport.update({
+  id: '/invoice/fibc',
+  path: '/invoice/fibc',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceExportOrderRoute = AppInvoiceExportOrderRouteImport.update({
+  id: '/invoice/export-order',
+  path: '/invoice/export-order',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceExportRoute = AppInvoiceExportRouteImport.update({
+  id: '/invoice/export',
+  path: '/invoice/export',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppInvoiceChallanRoute = AppInvoiceChallanRouteImport.update({
+  id: '/invoice/challan',
+  path: '/invoice/challan',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppIntercompanyTransactionsRoute =
+  AppIntercompanyTransactionsRouteImport.update({
+    id: '/transactions',
+    path: '/transactions',
+    getParentRoute: () => AppIntercompanyRoute,
+  } as any)
+const AppIntercompanySettlementRoute =
+  AppIntercompanySettlementRouteImport.update({
+    id: '/settlement',
+    path: '/settlement',
+    getParentRoute: () => AppIntercompanyRoute,
+  } as any)
+const AppIndentIndentNoRoute = AppIndentIndentNoRouteImport.update({
+  id: '/indent/$indentNo',
+  path: '/indent/$indentNo',
   getParentRoute: () => AppRoute,
 } as any)
 const AppHrReportsEmployeeMasterRoute =
@@ -393,76 +498,89 @@ const AppHrReportsEmployeeMasterRoute =
     path: '/hr-reports/employee-master',
     getParentRoute: () => AppRoute,
   } as any)
-const AppIndentIndentNoRoute = AppIndentIndentNoRouteImport.update({
-  id: '/indent/$indentNo',
-  path: '/indent/$indentNo',
+const AppHrReportsDocumentsRoute = AppHrReportsDocumentsRouteImport.update({
+  id: '/hr-reports_/documents',
+  path: '/hr-reports/documents',
   getParentRoute: () => AppRoute,
 } as any)
-const AppIntercompanySettlementRoute =
-  AppIntercompanySettlementRouteImport.update({
-    id: '/settlement',
-    path: '/settlement',
-    getParentRoute: () => AppIntercompanyRoute,
+const AppFibcBuyersBuyerIdRoute = AppFibcBuyersBuyerIdRouteImport.update({
+  id: '/$buyerId',
+  path: '/$buyerId',
+  getParentRoute: () => AppFibcBuyersRoute,
+} as any)
+const AppBomCustomersRoute = AppBomCustomersRouteImport.update({
+  id: '/customers',
+  path: '/customers',
+  getParentRoute: () => AppBomRoute,
+} as any)
+const AppBomCreateRoute = AppBomCreateRouteImport.update({
+  id: '/create',
+  path: '/create',
+  getParentRoute: () => AppBomRoute,
+} as any)
+const AppBomSplatRoute = AppBomSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => AppBomRoute,
+} as any)
+const AppBankRequirementsDocumentPackRoute =
+  AppBankRequirementsDocumentPackRouteImport.update({
+    id: '/bank-requirements_/document-pack',
+    path: '/bank-requirements/document-pack',
+    getParentRoute: () => AppRoute,
   } as any)
-const AppIntercompanyTransactionsRoute =
-  AppIntercompanyTransactionsRouteImport.update({
-    id: '/transactions',
-    path: '/transactions',
-    getParentRoute: () => AppIntercompanyRoute,
+const AppBankRequirementsBobLodgementRoute =
+  AppBankRequirementsBobLodgementRouteImport.update({
+    id: '/bank-requirements_/bob-lodgement',
+    path: '/bank-requirements/bob-lodgement',
+    getParentRoute: () => AppRoute,
   } as any)
-const AppPaymentPaymentNoRoute = AppPaymentPaymentNoRouteImport.update({
-  id: '/payment/$paymentNo',
-  path: '/payment/$paymentNo',
+const AppAdvancePaymentPaymentNoRoute =
+  AppAdvancePaymentPaymentNoRouteImport.update({
+    id: '/advance-payment/$paymentNo',
+    path: '/advance-payment/$paymentNo',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppStockMrnIndexRoute = AppStockMrnIndexRouteImport.update({
+  id: '/stock/mrn/',
+  path: '/stock/mrn/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPoPoNoRoute = AppPoPoNoRouteImport.update({
-  id: '/po/$poNo',
-  path: '/po/$poNo',
+const AppStockMrnWithoutPoRoute = AppStockMrnWithoutPoRouteImport.update({
+  id: '/stock/mrn/without-po',
+  path: '/stock/mrn/without-po',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTds94aRoute = AppTds94aRouteImport.update({
-  id: '/94a',
-  path: '/94a',
-  getParentRoute: () => AppTdsRoute,
+const AppStockMrnRollInwardRoute = AppStockMrnRollInwardRouteImport.update({
+  id: '/stock/mrn/roll-inward',
+  path: '/stock/mrn/roll-inward',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppTds94cRoute = AppTds94cRouteImport.update({
-  id: '/94c',
-  path: '/94c',
-  getParentRoute: () => AppTdsRoute,
+const AppStockMrnPiWithoutIndentRoute =
+  AppStockMrnPiWithoutIndentRouteImport.update({
+    id: '/stock/mrn/pi-without-indent',
+    path: '/stock/mrn/pi-without-indent',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppStockMrnMultiPoWithoutIndentRoute =
+  AppStockMrnMultiPoWithoutIndentRouteImport.update({
+    id: '/stock/mrn/multi-po-without-indent',
+    path: '/stock/mrn/multi-po-without-indent',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppStockMrnMultiPoRoute = AppStockMrnMultiPoRouteImport.update({
+  id: '/stock/mrn/multi-po',
+  path: '/stock/mrn/multi-po',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppTds94hRoute = AppTds94hRouteImport.update({
-  id: '/94h',
-  path: '/94h',
-  getParentRoute: () => AppTdsRoute,
+const AppStockMrnMultiIndentRoute = AppStockMrnMultiIndentRouteImport.update({
+  id: '/stock/mrn/multi-indent',
+  path: '/stock/mrn/multi-indent',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppTds94iRoute = AppTds94iRouteImport.update({
-  id: '/94i',
-  path: '/94i',
-  getParentRoute: () => AppTdsRoute,
-} as any)
-const AppTds94jRoute = AppTds94jRouteImport.update({
-  id: '/94j',
-  path: '/94j',
-  getParentRoute: () => AppTdsRoute,
-} as any)
-const AppTds94qRoute = AppTds94qRouteImport.update({
-  id: '/94q',
-  path: '/94q',
-  getParentRoute: () => AppTdsRoute,
-} as any)
-const AppTdsImportJvRoute = AppTdsImportJvRouteImport.update({
-  id: '/import-jv',
-  path: '/import-jv',
-  getParentRoute: () => AppTdsRoute,
-} as any)
-const AppTdsLiabilityRoute = AppTdsLiabilityRouteImport.update({
-  id: '/liability',
-  path: '/liability',
-  getParentRoute: () => AppTdsRoute,
-} as any)
-const AppWorkorderPoNoRoute = AppWorkorderPoNoRouteImport.update({
-  id: '/workorder/$poNo',
-  path: '/workorder/$poNo',
+const AppStockMrnCancelRoute = AppStockMrnCancelRouteImport.update({
+  id: '/stock/mrn/cancel',
+  path: '/stock/mrn/cancel',
   getParentRoute: () => AppRoute,
 } as any)
 
@@ -493,8 +611,8 @@ export interface FileRoutesByFullPath {
   '/history': typeof AppHistoryRoute
   '/hr-reports': typeof AppHrReportsRoute
   '/import-jv': typeof AppImportJvRoute
-  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/indents': typeof AppIndentsRoute
+  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
@@ -529,8 +647,18 @@ export interface FileRoutesByFullPath {
   '/indent/$indentNo': typeof AppIndentIndentNoRoute
   '/intercompany/settlement': typeof AppIntercompanySettlementRoute
   '/intercompany/transactions': typeof AppIntercompanyTransactionsRoute
+  '/invoice/challan': typeof AppInvoiceChallanRoute
+  '/invoice/export': typeof AppInvoiceExportRoute
+  '/invoice/export-order': typeof AppInvoiceExportOrderRoute
+  '/invoice/fibc': typeof AppInvoiceFibcRoute
+  '/invoice/packing-list': typeof AppInvoicePackingListRoute
+  '/invoice/small-bag': typeof AppInvoiceSmallBagRoute
+  '/invoice/subsidiary': typeof AppInvoiceSubsidiaryRoute
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
+  '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
+  '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
   '/tds/94c': typeof AppTds94cRoute
   '/tds/94h': typeof AppTds94hRoute
@@ -541,6 +669,15 @@ export interface FileRoutesByFullPath {
   '/tds/liability': typeof AppTdsLiabilityRoute
   '/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/bom/': typeof AppBomIndexRoute
+  '/invoice/': typeof AppInvoiceIndexRoute
+  '/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
+  '/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
+  '/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
+  '/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
+  '/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
+  '/stock/mrn/': typeof AppStockMrnIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -568,8 +705,8 @@ export interface FileRoutesByTo {
   '/history': typeof AppHistoryRoute
   '/hr-reports': typeof AppHrReportsRoute
   '/import-jv': typeof AppImportJvRoute
-  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/indents': typeof AppIndentsRoute
+  '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
@@ -604,8 +741,18 @@ export interface FileRoutesByTo {
   '/indent/$indentNo': typeof AppIndentIndentNoRoute
   '/intercompany/settlement': typeof AppIntercompanySettlementRoute
   '/intercompany/transactions': typeof AppIntercompanyTransactionsRoute
+  '/invoice/challan': typeof AppInvoiceChallanRoute
+  '/invoice/export': typeof AppInvoiceExportRoute
+  '/invoice/export-order': typeof AppInvoiceExportOrderRoute
+  '/invoice/fibc': typeof AppInvoiceFibcRoute
+  '/invoice/packing-list': typeof AppInvoicePackingListRoute
+  '/invoice/small-bag': typeof AppInvoiceSmallBagRoute
+  '/invoice/subsidiary': typeof AppInvoiceSubsidiaryRoute
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
+  '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
+  '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
   '/tds/94c': typeof AppTds94cRoute
   '/tds/94h': typeof AppTds94hRoute
@@ -616,6 +763,15 @@ export interface FileRoutesByTo {
   '/tds/liability': typeof AppTdsLiabilityRoute
   '/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/bom': typeof AppBomIndexRoute
+  '/invoice': typeof AppInvoiceIndexRoute
+  '/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
+  '/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
+  '/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
+  '/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
+  '/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
+  '/stock/mrn': typeof AppStockMrnIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -646,8 +802,8 @@ export interface FileRoutesById {
   '/_app/history': typeof AppHistoryRoute
   '/_app/hr-reports': typeof AppHrReportsRoute
   '/_app/import-jv': typeof AppImportJvRoute
-  '/_app/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/_app/indents': typeof AppIndentsRoute
+  '/_app/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/_app/intercompany': typeof AppIntercompanyRouteWithChildren
   '/_app/item-stock': typeof AppItemStockRoute
   '/_app/ledger-summary': typeof AppLedgerSummaryRoute
@@ -682,8 +838,18 @@ export interface FileRoutesById {
   '/_app/indent/$indentNo': typeof AppIndentIndentNoRoute
   '/_app/intercompany/settlement': typeof AppIntercompanySettlementRoute
   '/_app/intercompany/transactions': typeof AppIntercompanyTransactionsRoute
+  '/_app/invoice/challan': typeof AppInvoiceChallanRoute
+  '/_app/invoice/export': typeof AppInvoiceExportRoute
+  '/_app/invoice/export-order': typeof AppInvoiceExportOrderRoute
+  '/_app/invoice/fibc': typeof AppInvoiceFibcRoute
+  '/_app/invoice/packing-list': typeof AppInvoicePackingListRoute
+  '/_app/invoice/small-bag': typeof AppInvoiceSmallBagRoute
+  '/_app/invoice/subsidiary': typeof AppInvoiceSubsidiaryRoute
   '/_app/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/_app/po/$poNo': typeof AppPoPoNoRoute
+  '/_app/stock/analysis': typeof AppStockAnalysisRoute
+  '/_app/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
+  '/_app/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/_app/tds/94a': typeof AppTds94aRoute
   '/_app/tds/94c': typeof AppTds94cRoute
   '/_app/tds/94h': typeof AppTds94hRoute
@@ -694,6 +860,15 @@ export interface FileRoutesById {
   '/_app/tds/liability': typeof AppTdsLiabilityRoute
   '/_app/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/_app/bom/': typeof AppBomIndexRoute
+  '/_app/invoice/': typeof AppInvoiceIndexRoute
+  '/_app/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/_app/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
+  '/_app/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
+  '/_app/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
+  '/_app/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
+  '/_app/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/_app/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
+  '/_app/stock/mrn/': typeof AppStockMrnIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -724,8 +899,8 @@ export interface FileRouteTypes {
     | '/history'
     | '/hr-reports'
     | '/import-jv'
-    | '/indiamart-sourcing'
     | '/indents'
+    | '/indiamart-sourcing'
     | '/intercompany'
     | '/item-stock'
     | '/ledger-summary'
@@ -760,8 +935,18 @@ export interface FileRouteTypes {
     | '/indent/$indentNo'
     | '/intercompany/settlement'
     | '/intercompany/transactions'
+    | '/invoice/challan'
+    | '/invoice/export'
+    | '/invoice/export-order'
+    | '/invoice/fibc'
+    | '/invoice/packing-list'
+    | '/invoice/small-bag'
+    | '/invoice/subsidiary'
     | '/payment/$paymentNo'
     | '/po/$poNo'
+    | '/stock/analysis'
+    | '/stock/warehouse-item-transfer'
+    | '/stock/warehouse-transfer'
     | '/tds/94a'
     | '/tds/94c'
     | '/tds/94h'
@@ -772,6 +957,15 @@ export interface FileRouteTypes {
     | '/tds/liability'
     | '/workorder/$poNo'
     | '/bom/'
+    | '/invoice/'
+    | '/stock/mrn/cancel'
+    | '/stock/mrn/multi-indent'
+    | '/stock/mrn/multi-po'
+    | '/stock/mrn/multi-po-without-indent'
+    | '/stock/mrn/pi-without-indent'
+    | '/stock/mrn/roll-inward'
+    | '/stock/mrn/without-po'
+    | '/stock/mrn/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -799,8 +993,8 @@ export interface FileRouteTypes {
     | '/history'
     | '/hr-reports'
     | '/import-jv'
-    | '/indiamart-sourcing'
     | '/indents'
+    | '/indiamart-sourcing'
     | '/intercompany'
     | '/item-stock'
     | '/ledger-summary'
@@ -835,8 +1029,18 @@ export interface FileRouteTypes {
     | '/indent/$indentNo'
     | '/intercompany/settlement'
     | '/intercompany/transactions'
+    | '/invoice/challan'
+    | '/invoice/export'
+    | '/invoice/export-order'
+    | '/invoice/fibc'
+    | '/invoice/packing-list'
+    | '/invoice/small-bag'
+    | '/invoice/subsidiary'
     | '/payment/$paymentNo'
     | '/po/$poNo'
+    | '/stock/analysis'
+    | '/stock/warehouse-item-transfer'
+    | '/stock/warehouse-transfer'
     | '/tds/94a'
     | '/tds/94c'
     | '/tds/94h'
@@ -847,6 +1051,15 @@ export interface FileRouteTypes {
     | '/tds/liability'
     | '/workorder/$poNo'
     | '/bom'
+    | '/invoice'
+    | '/stock/mrn/cancel'
+    | '/stock/mrn/multi-indent'
+    | '/stock/mrn/multi-po'
+    | '/stock/mrn/multi-po-without-indent'
+    | '/stock/mrn/pi-without-indent'
+    | '/stock/mrn/roll-inward'
+    | '/stock/mrn/without-po'
+    | '/stock/mrn'
   id:
     | '__root__'
     | '/'
@@ -876,8 +1089,8 @@ export interface FileRouteTypes {
     | '/_app/history'
     | '/_app/hr-reports'
     | '/_app/import-jv'
-    | '/_app/indiamart-sourcing'
     | '/_app/indents'
+    | '/_app/indiamart-sourcing'
     | '/_app/intercompany'
     | '/_app/item-stock'
     | '/_app/ledger-summary'
@@ -912,8 +1125,18 @@ export interface FileRouteTypes {
     | '/_app/indent/$indentNo'
     | '/_app/intercompany/settlement'
     | '/_app/intercompany/transactions'
+    | '/_app/invoice/challan'
+    | '/_app/invoice/export'
+    | '/_app/invoice/export-order'
+    | '/_app/invoice/fibc'
+    | '/_app/invoice/packing-list'
+    | '/_app/invoice/small-bag'
+    | '/_app/invoice/subsidiary'
     | '/_app/payment/$paymentNo'
     | '/_app/po/$poNo'
+    | '/_app/stock/analysis'
+    | '/_app/stock/warehouse-item-transfer'
+    | '/_app/stock/warehouse-transfer'
     | '/_app/tds/94a'
     | '/_app/tds/94c'
     | '/_app/tds/94h'
@@ -924,6 +1147,15 @@ export interface FileRouteTypes {
     | '/_app/tds/liability'
     | '/_app/workorder/$poNo'
     | '/_app/bom/'
+    | '/_app/invoice/'
+    | '/_app/stock/mrn/cancel'
+    | '/_app/stock/mrn/multi-indent'
+    | '/_app/stock/mrn/multi-po'
+    | '/_app/stock/mrn/multi-po-without-indent'
+    | '/_app/stock/mrn/pi-without-indent'
+    | '/_app/stock/mrn/roll-inward'
+    | '/_app/stock/mrn/without-po'
+    | '/_app/stock/mrn/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -935,13 +1167,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_app': {
       id: '/_app'
       path: ''
@@ -949,179 +1174,165 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_app/advance-payments': {
-      id: '/_app/advance-payments'
-      path: '/advance-payments'
-      fullPath: '/advance-payments'
-      preLoaderRoute: typeof AppAdvancePaymentsRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/exhibition/product': {
+      id: '/exhibition/product'
+      path: '/exhibition/product'
+      fullPath: '/exhibition/product'
+      preLoaderRoute: typeof ExhibitionProductRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/exhibition/dealer': {
+      id: '/exhibition/dealer'
+      path: '/exhibition/dealer'
+      fullPath: '/exhibition/dealer'
+      preLoaderRoute: typeof ExhibitionDealerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/woven-quote': {
+      id: '/_app/woven-quote'
+      path: '/woven-quote'
+      fullPath: '/woven-quote'
+      preLoaderRoute: typeof AppWovenQuoteRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/approval-insights': {
-      id: '/_app/approval-insights'
-      path: '/approval-insights'
-      fullPath: '/approval-insights'
-      preLoaderRoute: typeof AppApprovalInsightsRouteImport
+    '/_app/workorders': {
+      id: '/_app/workorders'
+      path: '/workorders'
+      fullPath: '/workorders'
+      preLoaderRoute: typeof AppWorkordersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/assistant': {
-      id: '/_app/assistant'
-      path: '/assistant'
-      fullPath: '/assistant'
-      preLoaderRoute: typeof AppAssistantRouteImport
+    '/_app/tds': {
+      id: '/_app/tds'
+      path: '/tds'
+      fullPath: '/tds'
+      preLoaderRoute: typeof AppTdsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bank-requirements': {
-      id: '/_app/bank-requirements'
-      path: '/bank-requirements'
-      fullPath: '/bank-requirements'
-      preLoaderRoute: typeof AppBankRequirementsRouteImport
+    '/_app/sales-dashboard': {
+      id: '/_app/sales-dashboard'
+      path: '/sales-dashboard'
+      fullPath: '/sales-dashboard'
+      preLoaderRoute: typeof AppSalesDashboardRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bank-sales-profile': {
-      id: '/_app/bank-sales-profile'
-      path: '/bank-sales-profile'
-      fullPath: '/bank-sales-profile'
-      preLoaderRoute: typeof AppBankSalesProfileRouteImport
+    '/_app/rm-reports': {
+      id: '/_app/rm-reports'
+      path: '/rm-reports'
+      fullPath: '/rm-reports'
+      preLoaderRoute: typeof AppRmReportsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bank-statement-import': {
-      id: '/_app/bank-statement-import'
-      path: '/bank-statement-import'
-      fullPath: '/bank-statement-import'
-      preLoaderRoute: typeof AppBankStatementImportRouteImport
+    '/_app/reconciliation': {
+      id: '/_app/reconciliation'
+      path: '/reconciliation'
+      fullPath: '/reconciliation'
+      preLoaderRoute: typeof AppReconciliationRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bom': {
-      id: '/_app/bom'
-      path: '/bom'
-      fullPath: '/bom'
-      preLoaderRoute: typeof AppBomRouteImport
+    '/_app/profile': {
+      id: '/_app/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof AppProfileRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/cma': {
-      id: '/_app/cma'
-      path: '/cma'
-      fullPath: '/cma'
-      preLoaderRoute: typeof AppCmaRouteImport
+    '/_app/pnl-result': {
+      id: '/_app/pnl-result'
+      path: '/pnl-result'
+      fullPath: '/pnl-result'
+      preLoaderRoute: typeof AppPnlResultRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/company-inventory': {
-      id: '/_app/company-inventory'
-      path: '/company-inventory'
-      fullPath: '/company-inventory'
-      preLoaderRoute: typeof AppCompanyInventoryRouteImport
+    '/_app/pnl': {
+      id: '/_app/pnl'
+      path: '/pnl'
+      fullPath: '/pnl'
+      preLoaderRoute: typeof AppPnlRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/custom-report': {
-      id: '/_app/custom-report'
-      path: '/custom-report'
-      fullPath: '/custom-report'
-      preLoaderRoute: typeof AppCustomReportRouteImport
+    '/_app/plant-reports': {
+      id: '/_app/plant-reports'
+      path: '/plant-reports'
+      fullPath: '/plant-reports'
+      preLoaderRoute: typeof AppPlantReportsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/cutting-report': {
-      id: '/_app/cutting-report'
-      path: '/cutting-report'
-      fullPath: '/cutting-report'
-      preLoaderRoute: typeof AppCuttingReportRouteImport
+    '/_app/plant-consumption': {
+      id: '/_app/plant-consumption'
+      path: '/plant-consumption'
+      fullPath: '/plant-consumption'
+      preLoaderRoute: typeof AppPlantConsumptionRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/daily-production': {
-      id: '/_app/daily-production'
-      path: '/daily-production'
-      fullPath: '/daily-production'
-      preLoaderRoute: typeof AppDailyProductionRouteImport
+    '/_app/pending-payment': {
+      id: '/_app/pending-payment'
+      path: '/pending-payment'
+      fullPath: '/pending-payment'
+      preLoaderRoute: typeof AppPendingPaymentRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/daily-reports': {
-      id: '/_app/daily-reports'
-      path: '/daily-reports'
-      fullPath: '/daily-reports'
-      preLoaderRoute: typeof AppDailyReportsRouteImport
+    '/_app/pending': {
+      id: '/_app/pending'
+      path: '/pending'
+      fullPath: '/pending'
+      preLoaderRoute: typeof AppPendingRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/dashboard': {
-      id: '/_app/dashboard'
-      path: '/dashboard'
-      fullPath: '/dashboard'
-      preLoaderRoute: typeof AppDashboardRouteImport
+    '/_app/payments': {
+      id: '/_app/payments'
+      path: '/payments'
+      fullPath: '/payments'
+      preLoaderRoute: typeof AppPaymentsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/domestic-invoice': {
-      id: '/_app/domestic-invoice'
-      path: '/domestic-invoice'
-      fullPath: '/domestic-invoice'
-      preLoaderRoute: typeof AppDomesticInvoiceRouteImport
+    '/_app/order-book-summary': {
+      id: '/_app/order-book-summary'
+      path: '/order-book-summary'
+      fullPath: '/order-book-summary'
+      preLoaderRoute: typeof AppOrderBookSummaryRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/exhibition-leads': {
-      id: '/_app/exhibition-leads'
-      path: '/exhibition-leads'
-      fullPath: '/exhibition-leads'
-      preLoaderRoute: typeof AppExhibitionLeadsRouteImport
+    '/_app/loom-report': {
+      id: '/_app/loom-report'
+      path: '/loom-report'
+      fullPath: '/loom-report'
+      preLoaderRoute: typeof AppLoomReportRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/export-bill-overdue': {
-      id: '/_app/export-bill-overdue'
-      path: '/export-bill-overdue'
-      fullPath: '/export-bill-overdue'
-      preLoaderRoute: typeof AppExportBillOverdueRouteImport
+    '/_app/ledgers': {
+      id: '/_app/ledgers'
+      path: '/ledgers'
+      fullPath: '/ledgers'
+      preLoaderRoute: typeof AppLedgersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/fibc-buyers': {
-      id: '/_app/fibc-buyers'
-      path: '/fibc-buyers'
-      fullPath: '/fibc-buyers'
-      preLoaderRoute: typeof AppFibcBuyersRouteImport
+    '/_app/ledger-summary': {
+      id: '/_app/ledger-summary'
+      path: '/ledger-summary'
+      fullPath: '/ledger-summary'
+      preLoaderRoute: typeof AppLedgerSummaryRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/gate': {
-      id: '/_app/gate'
-      path: '/gate'
-      fullPath: '/gate'
-      preLoaderRoute: typeof AppGateRouteImport
+    '/_app/item-stock': {
+      id: '/_app/item-stock'
+      path: '/item-stock'
+      fullPath: '/item-stock'
+      preLoaderRoute: typeof AppItemStockRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/gate-register': {
-      id: '/_app/gate-register'
-      path: '/gate-register'
-      fullPath: '/gate-register'
-      preLoaderRoute: typeof AppGateRegisterRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/gst': {
-      id: '/_app/gst'
-      path: '/gst'
-      fullPath: '/gst'
-      preLoaderRoute: typeof AppGstRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/gst-bill-reco': {
-      id: '/_app/gst-bill-reco'
-      path: '/gst-bill-reco'
-      fullPath: '/gst-bill-reco'
-      preLoaderRoute: typeof AppGstBillRecoRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/history': {
-      id: '/_app/history'
-      path: '/history'
-      fullPath: '/history'
-      preLoaderRoute: typeof AppHistoryRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/hr-reports': {
-      id: '/_app/hr-reports'
-      path: '/hr-reports'
-      fullPath: '/hr-reports'
-      preLoaderRoute: typeof AppHrReportsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/import-jv': {
-      id: '/_app/import-jv'
-      path: '/import-jv'
-      fullPath: '/import-jv'
-      preLoaderRoute: typeof AppImportJvRouteImport
+    '/_app/intercompany': {
+      id: '/_app/intercompany'
+      path: '/intercompany'
+      fullPath: '/intercompany'
+      preLoaderRoute: typeof AppIntercompanyRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/indiamart-sourcing': {
@@ -1138,179 +1349,186 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndentsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/intercompany': {
-      id: '/_app/intercompany'
-      path: '/intercompany'
-      fullPath: '/intercompany'
-      preLoaderRoute: typeof AppIntercompanyRouteImport
+    '/_app/import-jv': {
+      id: '/_app/import-jv'
+      path: '/import-jv'
+      fullPath: '/import-jv'
+      preLoaderRoute: typeof AppImportJvRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/item-stock': {
-      id: '/_app/item-stock'
-      path: '/item-stock'
-      fullPath: '/item-stock'
-      preLoaderRoute: typeof AppItemStockRouteImport
+    '/_app/hr-reports': {
+      id: '/_app/hr-reports'
+      path: '/hr-reports'
+      fullPath: '/hr-reports'
+      preLoaderRoute: typeof AppHrReportsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/ledger-summary': {
-      id: '/_app/ledger-summary'
-      path: '/ledger-summary'
-      fullPath: '/ledger-summary'
-      preLoaderRoute: typeof AppLedgerSummaryRouteImport
+    '/_app/history': {
+      id: '/_app/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof AppHistoryRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/ledgers': {
-      id: '/_app/ledgers'
-      path: '/ledgers'
-      fullPath: '/ledgers'
-      preLoaderRoute: typeof AppLedgersRouteImport
+    '/_app/gst-bill-reco': {
+      id: '/_app/gst-bill-reco'
+      path: '/gst-bill-reco'
+      fullPath: '/gst-bill-reco'
+      preLoaderRoute: typeof AppGstBillRecoRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/loom-report': {
-      id: '/_app/loom-report'
-      path: '/loom-report'
-      fullPath: '/loom-report'
-      preLoaderRoute: typeof AppLoomReportRouteImport
+    '/_app/gst': {
+      id: '/_app/gst'
+      path: '/gst'
+      fullPath: '/gst'
+      preLoaderRoute: typeof AppGstRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/order-book-summary': {
-      id: '/_app/order-book-summary'
-      path: '/order-book-summary'
-      fullPath: '/order-book-summary'
-      preLoaderRoute: typeof AppOrderBookSummaryRouteImport
+    '/_app/gate-register': {
+      id: '/_app/gate-register'
+      path: '/gate-register'
+      fullPath: '/gate-register'
+      preLoaderRoute: typeof AppGateRegisterRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/payments': {
-      id: '/_app/payments'
-      path: '/payments'
-      fullPath: '/payments'
-      preLoaderRoute: typeof AppPaymentsRouteImport
+    '/_app/gate': {
+      id: '/_app/gate'
+      path: '/gate'
+      fullPath: '/gate'
+      preLoaderRoute: typeof AppGateRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/pending': {
-      id: '/_app/pending'
-      path: '/pending'
-      fullPath: '/pending'
-      preLoaderRoute: typeof AppPendingRouteImport
+    '/_app/fibc-buyers': {
+      id: '/_app/fibc-buyers'
+      path: '/fibc-buyers'
+      fullPath: '/fibc-buyers'
+      preLoaderRoute: typeof AppFibcBuyersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/pending-payment': {
-      id: '/_app/pending-payment'
-      path: '/pending-payment'
-      fullPath: '/pending-payment'
-      preLoaderRoute: typeof AppPendingPaymentRouteImport
+    '/_app/export-bill-overdue': {
+      id: '/_app/export-bill-overdue'
+      path: '/export-bill-overdue'
+      fullPath: '/export-bill-overdue'
+      preLoaderRoute: typeof AppExportBillOverdueRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/plant-consumption': {
-      id: '/_app/plant-consumption'
-      path: '/plant-consumption'
-      fullPath: '/plant-consumption'
-      preLoaderRoute: typeof AppPlantConsumptionRouteImport
+    '/_app/exhibition-leads': {
+      id: '/_app/exhibition-leads'
+      path: '/exhibition-leads'
+      fullPath: '/exhibition-leads'
+      preLoaderRoute: typeof AppExhibitionLeadsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/plant-reports': {
-      id: '/_app/plant-reports'
-      path: '/plant-reports'
-      fullPath: '/plant-reports'
-      preLoaderRoute: typeof AppPlantReportsRouteImport
+    '/_app/domestic-invoice': {
+      id: '/_app/domestic-invoice'
+      path: '/domestic-invoice'
+      fullPath: '/domestic-invoice'
+      preLoaderRoute: typeof AppDomesticInvoiceRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/pnl': {
-      id: '/_app/pnl'
-      path: '/pnl'
-      fullPath: '/pnl'
-      preLoaderRoute: typeof AppPnlRouteImport
+    '/_app/dashboard': {
+      id: '/_app/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof AppDashboardRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/pnl-result': {
-      id: '/_app/pnl-result'
-      path: '/pnl-result'
-      fullPath: '/pnl-result'
-      preLoaderRoute: typeof AppPnlResultRouteImport
+    '/_app/daily-reports': {
+      id: '/_app/daily-reports'
+      path: '/daily-reports'
+      fullPath: '/daily-reports'
+      preLoaderRoute: typeof AppDailyReportsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/profile': {
-      id: '/_app/profile'
-      path: '/profile'
-      fullPath: '/profile'
-      preLoaderRoute: typeof AppProfileRouteImport
+    '/_app/daily-production': {
+      id: '/_app/daily-production'
+      path: '/daily-production'
+      fullPath: '/daily-production'
+      preLoaderRoute: typeof AppDailyProductionRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/reconciliation': {
-      id: '/_app/reconciliation'
-      path: '/reconciliation'
-      fullPath: '/reconciliation'
-      preLoaderRoute: typeof AppReconciliationRouteImport
+    '/_app/cutting-report': {
+      id: '/_app/cutting-report'
+      path: '/cutting-report'
+      fullPath: '/cutting-report'
+      preLoaderRoute: typeof AppCuttingReportRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/rm-reports': {
-      id: '/_app/rm-reports'
-      path: '/rm-reports'
-      fullPath: '/rm-reports'
-      preLoaderRoute: typeof AppRmReportsRouteImport
+    '/_app/custom-report': {
+      id: '/_app/custom-report'
+      path: '/custom-report'
+      fullPath: '/custom-report'
+      preLoaderRoute: typeof AppCustomReportRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/sales-dashboard': {
-      id: '/_app/sales-dashboard'
-      path: '/sales-dashboard'
-      fullPath: '/sales-dashboard'
-      preLoaderRoute: typeof AppSalesDashboardRouteImport
+    '/_app/company-inventory': {
+      id: '/_app/company-inventory'
+      path: '/company-inventory'
+      fullPath: '/company-inventory'
+      preLoaderRoute: typeof AppCompanyInventoryRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/tds': {
-      id: '/_app/tds'
-      path: '/tds'
-      fullPath: '/tds'
-      preLoaderRoute: typeof AppTdsRouteImport
+    '/_app/cma': {
+      id: '/_app/cma'
+      path: '/cma'
+      fullPath: '/cma'
+      preLoaderRoute: typeof AppCmaRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/workorders': {
-      id: '/_app/workorders'
-      path: '/workorders'
-      fullPath: '/workorders'
-      preLoaderRoute: typeof AppWorkordersRouteImport
+    '/_app/bom': {
+      id: '/_app/bom'
+      path: '/bom'
+      fullPath: '/bom'
+      preLoaderRoute: typeof AppBomRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/woven-quote': {
-      id: '/_app/woven-quote'
-      path: '/woven-quote'
-      fullPath: '/woven-quote'
-      preLoaderRoute: typeof AppWovenQuoteRouteImport
+    '/_app/bank-statement-import': {
+      id: '/_app/bank-statement-import'
+      path: '/bank-statement-import'
+      fullPath: '/bank-statement-import'
+      preLoaderRoute: typeof AppBankStatementImportRouteImport
       parentRoute: typeof AppRoute
     }
-    '/exhibition/dealer': {
-      id: '/exhibition/dealer'
-      path: '/exhibition/dealer'
-      fullPath: '/exhibition/dealer'
-      preLoaderRoute: typeof ExhibitionDealerRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/exhibition/product': {
-      id: '/exhibition/product'
-      path: '/exhibition/product'
-      fullPath: '/exhibition/product'
-      preLoaderRoute: typeof ExhibitionProductRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_app/advance-payment/$paymentNo': {
-      id: '/_app/advance-payment/$paymentNo'
-      path: '/advance-payment/$paymentNo'
-      fullPath: '/advance-payment/$paymentNo'
-      preLoaderRoute: typeof AppAdvancePaymentPaymentNoRouteImport
+    '/_app/bank-sales-profile': {
+      id: '/_app/bank-sales-profile'
+      path: '/bank-sales-profile'
+      fullPath: '/bank-sales-profile'
+      preLoaderRoute: typeof AppBankSalesProfileRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bank-requirements_/bob-lodgement': {
-      id: '/_app/bank-requirements_/bob-lodgement'
-      path: '/bank-requirements/bob-lodgement'
-      fullPath: '/bank-requirements/bob-lodgement'
-      preLoaderRoute: typeof AppBankRequirementsBobLodgementRouteImport
+    '/_app/bank-requirements': {
+      id: '/_app/bank-requirements'
+      path: '/bank-requirements'
+      fullPath: '/bank-requirements'
+      preLoaderRoute: typeof AppBankRequirementsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/bank-requirements_/document-pack': {
-      id: '/_app/bank-requirements_/document-pack'
-      path: '/bank-requirements/document-pack'
-      fullPath: '/bank-requirements/document-pack'
-      preLoaderRoute: typeof AppBankRequirementsDocumentPackRouteImport
+    '/_app/assistant': {
+      id: '/_app/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AppAssistantRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/approval-insights': {
+      id: '/_app/approval-insights'
+      path: '/approval-insights'
+      fullPath: '/approval-insights'
+      preLoaderRoute: typeof AppApprovalInsightsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/advance-payments': {
+      id: '/_app/advance-payments'
+      path: '/advance-payments'
+      fullPath: '/advance-payments'
+      preLoaderRoute: typeof AppAdvancePaymentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/': {
+      id: '/_app/invoice/'
+      path: '/invoice'
+      fullPath: '/invoice/'
+      preLoaderRoute: typeof AppInvoiceIndexRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/bom/': {
@@ -1320,123 +1538,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppBomIndexRouteImport
       parentRoute: typeof AppBomRoute
     }
-    '/_app/bom/$': {
-      id: '/_app/bom/$'
-      path: '/$'
-      fullPath: '/bom/$'
-      preLoaderRoute: typeof AppBomSplatRouteImport
-      parentRoute: typeof AppBomRoute
-    }
-    '/_app/bom/create': {
-      id: '/_app/bom/create'
-      path: '/create'
-      fullPath: '/bom/create'
-      preLoaderRoute: typeof AppBomCreateRouteImport
-      parentRoute: typeof AppBomRoute
-    }
-    '/_app/bom/customers': {
-      id: '/_app/bom/customers'
-      path: '/customers'
-      fullPath: '/bom/customers'
-      preLoaderRoute: typeof AppBomCustomersRouteImport
-      parentRoute: typeof AppBomRoute
-    }
-    '/_app/fibc-buyers/$buyerId': {
-      id: '/_app/fibc-buyers/$buyerId'
-      path: '/$buyerId'
-      fullPath: '/fibc-buyers/$buyerId'
-      preLoaderRoute: typeof AppFibcBuyersBuyerIdRouteImport
-      parentRoute: typeof AppFibcBuyersRoute
-    }
-    '/_app/hr-reports_/documents': {
-      id: '/_app/hr-reports_/documents'
-      path: '/hr-reports/documents'
-      fullPath: '/hr-reports/documents'
-      preLoaderRoute: typeof AppHrReportsDocumentsRouteImport
+    '/_app/workorder/$poNo': {
+      id: '/_app/workorder/$poNo'
+      path: '/workorder/$poNo'
+      fullPath: '/workorder/$poNo'
+      preLoaderRoute: typeof AppWorkorderPoNoRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/hr-reports_/employee-master': {
-      id: '/_app/hr-reports_/employee-master'
-      path: '/hr-reports/employee-master'
-      fullPath: '/hr-reports/employee-master'
-      preLoaderRoute: typeof AppHrReportsEmployeeMasterRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/indent/$indentNo': {
-      id: '/_app/indent/$indentNo'
-      path: '/indent/$indentNo'
-      fullPath: '/indent/$indentNo'
-      preLoaderRoute: typeof AppIndentIndentNoRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/intercompany/settlement': {
-      id: '/_app/intercompany/settlement'
-      path: '/settlement'
-      fullPath: '/intercompany/settlement'
-      preLoaderRoute: typeof AppIntercompanySettlementRouteImport
-      parentRoute: typeof AppIntercompanyRoute
-    }
-    '/_app/intercompany/transactions': {
-      id: '/_app/intercompany/transactions'
-      path: '/transactions'
-      fullPath: '/intercompany/transactions'
-      preLoaderRoute: typeof AppIntercompanyTransactionsRouteImport
-      parentRoute: typeof AppIntercompanyRoute
-    }
-    '/_app/payment/$paymentNo': {
-      id: '/_app/payment/$paymentNo'
-      path: '/payment/$paymentNo'
-      fullPath: '/payment/$paymentNo'
-      preLoaderRoute: typeof AppPaymentPaymentNoRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/po/$poNo': {
-      id: '/_app/po/$poNo'
-      path: '/po/$poNo'
-      fullPath: '/po/$poNo'
-      preLoaderRoute: typeof AppPoPoNoRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/tds/94a': {
-      id: '/_app/tds/94a'
-      path: '/94a'
-      fullPath: '/tds/94a'
-      preLoaderRoute: typeof AppTds94aRouteImport
-      parentRoute: typeof AppTdsRoute
-    }
-    '/_app/tds/94c': {
-      id: '/_app/tds/94c'
-      path: '/94c'
-      fullPath: '/tds/94c'
-      preLoaderRoute: typeof AppTds94cRouteImport
-      parentRoute: typeof AppTdsRoute
-    }
-    '/_app/tds/94h': {
-      id: '/_app/tds/94h'
-      path: '/94h'
-      fullPath: '/tds/94h'
-      preLoaderRoute: typeof AppTds94hRouteImport
-      parentRoute: typeof AppTdsRoute
-    }
-    '/_app/tds/94i': {
-      id: '/_app/tds/94i'
-      path: '/94i'
-      fullPath: '/tds/94i'
-      preLoaderRoute: typeof AppTds94iRouteImport
-      parentRoute: typeof AppTdsRoute
-    }
-    '/_app/tds/94j': {
-      id: '/_app/tds/94j'
-      path: '/94j'
-      fullPath: '/tds/94j'
-      preLoaderRoute: typeof AppTds94jRouteImport
-      parentRoute: typeof AppTdsRoute
-    }
-    '/_app/tds/94q': {
-      id: '/_app/tds/94q'
-      path: '/94q'
-      fullPath: '/tds/94q'
-      preLoaderRoute: typeof AppTds94qRouteImport
+    '/_app/tds/liability': {
+      id: '/_app/tds/liability'
+      path: '/liability'
+      fullPath: '/tds/liability'
+      preLoaderRoute: typeof AppTdsLiabilityRouteImport
       parentRoute: typeof AppTdsRoute
     }
     '/_app/tds/import-jv': {
@@ -1446,18 +1559,270 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTdsImportJvRouteImport
       parentRoute: typeof AppTdsRoute
     }
-    '/_app/tds/liability': {
-      id: '/_app/tds/liability'
-      path: '/liability'
-      fullPath: '/tds/liability'
-      preLoaderRoute: typeof AppTdsLiabilityRouteImport
+    '/_app/tds/94q': {
+      id: '/_app/tds/94q'
+      path: '/94q'
+      fullPath: '/tds/94q'
+      preLoaderRoute: typeof AppTds94qRouteImport
       parentRoute: typeof AppTdsRoute
     }
-    '/_app/workorder/$poNo': {
-      id: '/_app/workorder/$poNo'
-      path: '/workorder/$poNo'
-      fullPath: '/workorder/$poNo'
-      preLoaderRoute: typeof AppWorkorderPoNoRouteImport
+    '/_app/tds/94j': {
+      id: '/_app/tds/94j'
+      path: '/94j'
+      fullPath: '/tds/94j'
+      preLoaderRoute: typeof AppTds94jRouteImport
+      parentRoute: typeof AppTdsRoute
+    }
+    '/_app/tds/94i': {
+      id: '/_app/tds/94i'
+      path: '/94i'
+      fullPath: '/tds/94i'
+      preLoaderRoute: typeof AppTds94iRouteImport
+      parentRoute: typeof AppTdsRoute
+    }
+    '/_app/tds/94h': {
+      id: '/_app/tds/94h'
+      path: '/94h'
+      fullPath: '/tds/94h'
+      preLoaderRoute: typeof AppTds94hRouteImport
+      parentRoute: typeof AppTdsRoute
+    }
+    '/_app/tds/94c': {
+      id: '/_app/tds/94c'
+      path: '/94c'
+      fullPath: '/tds/94c'
+      preLoaderRoute: typeof AppTds94cRouteImport
+      parentRoute: typeof AppTdsRoute
+    }
+    '/_app/tds/94a': {
+      id: '/_app/tds/94a'
+      path: '/94a'
+      fullPath: '/tds/94a'
+      preLoaderRoute: typeof AppTds94aRouteImport
+      parentRoute: typeof AppTdsRoute
+    }
+    '/_app/stock/warehouse-transfer': {
+      id: '/_app/stock/warehouse-transfer'
+      path: '/stock/warehouse-transfer'
+      fullPath: '/stock/warehouse-transfer'
+      preLoaderRoute: typeof AppStockWarehouseTransferRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/warehouse-item-transfer': {
+      id: '/_app/stock/warehouse-item-transfer'
+      path: '/stock/warehouse-item-transfer'
+      fullPath: '/stock/warehouse-item-transfer'
+      preLoaderRoute: typeof AppStockWarehouseItemTransferRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/analysis': {
+      id: '/_app/stock/analysis'
+      path: '/stock/analysis'
+      fullPath: '/stock/analysis'
+      preLoaderRoute: typeof AppStockAnalysisRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/po/$poNo': {
+      id: '/_app/po/$poNo'
+      path: '/po/$poNo'
+      fullPath: '/po/$poNo'
+      preLoaderRoute: typeof AppPoPoNoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/payment/$paymentNo': {
+      id: '/_app/payment/$paymentNo'
+      path: '/payment/$paymentNo'
+      fullPath: '/payment/$paymentNo'
+      preLoaderRoute: typeof AppPaymentPaymentNoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/subsidiary': {
+      id: '/_app/invoice/subsidiary'
+      path: '/invoice/subsidiary'
+      fullPath: '/invoice/subsidiary'
+      preLoaderRoute: typeof AppInvoiceSubsidiaryRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/small-bag': {
+      id: '/_app/invoice/small-bag'
+      path: '/invoice/small-bag'
+      fullPath: '/invoice/small-bag'
+      preLoaderRoute: typeof AppInvoiceSmallBagRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/packing-list': {
+      id: '/_app/invoice/packing-list'
+      path: '/invoice/packing-list'
+      fullPath: '/invoice/packing-list'
+      preLoaderRoute: typeof AppInvoicePackingListRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/fibc': {
+      id: '/_app/invoice/fibc'
+      path: '/invoice/fibc'
+      fullPath: '/invoice/fibc'
+      preLoaderRoute: typeof AppInvoiceFibcRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/export-order': {
+      id: '/_app/invoice/export-order'
+      path: '/invoice/export-order'
+      fullPath: '/invoice/export-order'
+      preLoaderRoute: typeof AppInvoiceExportOrderRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/export': {
+      id: '/_app/invoice/export'
+      path: '/invoice/export'
+      fullPath: '/invoice/export'
+      preLoaderRoute: typeof AppInvoiceExportRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/invoice/challan': {
+      id: '/_app/invoice/challan'
+      path: '/invoice/challan'
+      fullPath: '/invoice/challan'
+      preLoaderRoute: typeof AppInvoiceChallanRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/intercompany/transactions': {
+      id: '/_app/intercompany/transactions'
+      path: '/transactions'
+      fullPath: '/intercompany/transactions'
+      preLoaderRoute: typeof AppIntercompanyTransactionsRouteImport
+      parentRoute: typeof AppIntercompanyRoute
+    }
+    '/_app/intercompany/settlement': {
+      id: '/_app/intercompany/settlement'
+      path: '/settlement'
+      fullPath: '/intercompany/settlement'
+      preLoaderRoute: typeof AppIntercompanySettlementRouteImport
+      parentRoute: typeof AppIntercompanyRoute
+    }
+    '/_app/indent/$indentNo': {
+      id: '/_app/indent/$indentNo'
+      path: '/indent/$indentNo'
+      fullPath: '/indent/$indentNo'
+      preLoaderRoute: typeof AppIndentIndentNoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/hr-reports_/employee-master': {
+      id: '/_app/hr-reports_/employee-master'
+      path: '/hr-reports/employee-master'
+      fullPath: '/hr-reports/employee-master'
+      preLoaderRoute: typeof AppHrReportsEmployeeMasterRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/hr-reports_/documents': {
+      id: '/_app/hr-reports_/documents'
+      path: '/hr-reports/documents'
+      fullPath: '/hr-reports/documents'
+      preLoaderRoute: typeof AppHrReportsDocumentsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/fibc-buyers/$buyerId': {
+      id: '/_app/fibc-buyers/$buyerId'
+      path: '/$buyerId'
+      fullPath: '/fibc-buyers/$buyerId'
+      preLoaderRoute: typeof AppFibcBuyersBuyerIdRouteImport
+      parentRoute: typeof AppFibcBuyersRoute
+    }
+    '/_app/bom/customers': {
+      id: '/_app/bom/customers'
+      path: '/customers'
+      fullPath: '/bom/customers'
+      preLoaderRoute: typeof AppBomCustomersRouteImport
+      parentRoute: typeof AppBomRoute
+    }
+    '/_app/bom/create': {
+      id: '/_app/bom/create'
+      path: '/create'
+      fullPath: '/bom/create'
+      preLoaderRoute: typeof AppBomCreateRouteImport
+      parentRoute: typeof AppBomRoute
+    }
+    '/_app/bom/$': {
+      id: '/_app/bom/$'
+      path: '/$'
+      fullPath: '/bom/$'
+      preLoaderRoute: typeof AppBomSplatRouteImport
+      parentRoute: typeof AppBomRoute
+    }
+    '/_app/bank-requirements_/document-pack': {
+      id: '/_app/bank-requirements_/document-pack'
+      path: '/bank-requirements/document-pack'
+      fullPath: '/bank-requirements/document-pack'
+      preLoaderRoute: typeof AppBankRequirementsDocumentPackRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/bank-requirements_/bob-lodgement': {
+      id: '/_app/bank-requirements_/bob-lodgement'
+      path: '/bank-requirements/bob-lodgement'
+      fullPath: '/bank-requirements/bob-lodgement'
+      preLoaderRoute: typeof AppBankRequirementsBobLodgementRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/advance-payment/$paymentNo': {
+      id: '/_app/advance-payment/$paymentNo'
+      path: '/advance-payment/$paymentNo'
+      fullPath: '/advance-payment/$paymentNo'
+      preLoaderRoute: typeof AppAdvancePaymentPaymentNoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/': {
+      id: '/_app/stock/mrn/'
+      path: '/stock/mrn'
+      fullPath: '/stock/mrn/'
+      preLoaderRoute: typeof AppStockMrnIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/without-po': {
+      id: '/_app/stock/mrn/without-po'
+      path: '/stock/mrn/without-po'
+      fullPath: '/stock/mrn/without-po'
+      preLoaderRoute: typeof AppStockMrnWithoutPoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/roll-inward': {
+      id: '/_app/stock/mrn/roll-inward'
+      path: '/stock/mrn/roll-inward'
+      fullPath: '/stock/mrn/roll-inward'
+      preLoaderRoute: typeof AppStockMrnRollInwardRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/pi-without-indent': {
+      id: '/_app/stock/mrn/pi-without-indent'
+      path: '/stock/mrn/pi-without-indent'
+      fullPath: '/stock/mrn/pi-without-indent'
+      preLoaderRoute: typeof AppStockMrnPiWithoutIndentRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/multi-po-without-indent': {
+      id: '/_app/stock/mrn/multi-po-without-indent'
+      path: '/stock/mrn/multi-po-without-indent'
+      fullPath: '/stock/mrn/multi-po-without-indent'
+      preLoaderRoute: typeof AppStockMrnMultiPoWithoutIndentRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/multi-po': {
+      id: '/_app/stock/mrn/multi-po'
+      path: '/stock/mrn/multi-po'
+      fullPath: '/stock/mrn/multi-po'
+      preLoaderRoute: typeof AppStockMrnMultiPoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/multi-indent': {
+      id: '/_app/stock/mrn/multi-indent'
+      path: '/stock/mrn/multi-indent'
+      fullPath: '/stock/mrn/multi-indent'
+      preLoaderRoute: typeof AppStockMrnMultiIndentRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/cancel': {
+      id: '/_app/stock/mrn/cancel'
+      path: '/stock/mrn/cancel'
+      fullPath: '/stock/mrn/cancel'
+      preLoaderRoute: typeof AppStockMrnCancelRouteImport
       parentRoute: typeof AppRoute
     }
   }
@@ -1557,8 +1922,8 @@ interface AppRouteChildren {
   AppHistoryRoute: typeof AppHistoryRoute
   AppHrReportsRoute: typeof AppHrReportsRoute
   AppImportJvRoute: typeof AppImportJvRoute
-  AppIndiamartSourcingRoute: typeof AppIndiamartSourcingRoute
   AppIndentsRoute: typeof AppIndentsRoute
+  AppIndiamartSourcingRoute: typeof AppIndiamartSourcingRoute
   AppIntercompanyRoute: typeof AppIntercompanyRouteWithChildren
   AppItemStockRoute: typeof AppItemStockRoute
   AppLedgerSummaryRoute: typeof AppLedgerSummaryRoute
@@ -1585,9 +1950,28 @@ interface AppRouteChildren {
   AppHrReportsDocumentsRoute: typeof AppHrReportsDocumentsRoute
   AppHrReportsEmployeeMasterRoute: typeof AppHrReportsEmployeeMasterRoute
   AppIndentIndentNoRoute: typeof AppIndentIndentNoRoute
+  AppInvoiceChallanRoute: typeof AppInvoiceChallanRoute
+  AppInvoiceExportRoute: typeof AppInvoiceExportRoute
+  AppInvoiceExportOrderRoute: typeof AppInvoiceExportOrderRoute
+  AppInvoiceFibcRoute: typeof AppInvoiceFibcRoute
+  AppInvoicePackingListRoute: typeof AppInvoicePackingListRoute
+  AppInvoiceSmallBagRoute: typeof AppInvoiceSmallBagRoute
+  AppInvoiceSubsidiaryRoute: typeof AppInvoiceSubsidiaryRoute
   AppPaymentPaymentNoRoute: typeof AppPaymentPaymentNoRoute
   AppPoPoNoRoute: typeof AppPoPoNoRoute
+  AppStockAnalysisRoute: typeof AppStockAnalysisRoute
+  AppStockWarehouseItemTransferRoute: typeof AppStockWarehouseItemTransferRoute
+  AppStockWarehouseTransferRoute: typeof AppStockWarehouseTransferRoute
   AppWorkorderPoNoRoute: typeof AppWorkorderPoNoRoute
+  AppInvoiceIndexRoute: typeof AppInvoiceIndexRoute
+  AppStockMrnCancelRoute: typeof AppStockMrnCancelRoute
+  AppStockMrnMultiIndentRoute: typeof AppStockMrnMultiIndentRoute
+  AppStockMrnMultiPoRoute: typeof AppStockMrnMultiPoRoute
+  AppStockMrnMultiPoWithoutIndentRoute: typeof AppStockMrnMultiPoWithoutIndentRoute
+  AppStockMrnPiWithoutIndentRoute: typeof AppStockMrnPiWithoutIndentRoute
+  AppStockMrnRollInwardRoute: typeof AppStockMrnRollInwardRoute
+  AppStockMrnWithoutPoRoute: typeof AppStockMrnWithoutPoRoute
+  AppStockMrnIndexRoute: typeof AppStockMrnIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1616,8 +2000,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppHistoryRoute: AppHistoryRoute,
   AppHrReportsRoute: AppHrReportsRoute,
   AppImportJvRoute: AppImportJvRoute,
-  AppIndiamartSourcingRoute: AppIndiamartSourcingRoute,
   AppIndentsRoute: AppIndentsRoute,
+  AppIndiamartSourcingRoute: AppIndiamartSourcingRoute,
   AppIntercompanyRoute: AppIntercompanyRouteWithChildren,
   AppItemStockRoute: AppItemStockRoute,
   AppLedgerSummaryRoute: AppLedgerSummaryRoute,
@@ -1644,9 +2028,28 @@ const AppRouteChildren: AppRouteChildren = {
   AppHrReportsDocumentsRoute: AppHrReportsDocumentsRoute,
   AppHrReportsEmployeeMasterRoute: AppHrReportsEmployeeMasterRoute,
   AppIndentIndentNoRoute: AppIndentIndentNoRoute,
+  AppInvoiceChallanRoute: AppInvoiceChallanRoute,
+  AppInvoiceExportRoute: AppInvoiceExportRoute,
+  AppInvoiceExportOrderRoute: AppInvoiceExportOrderRoute,
+  AppInvoiceFibcRoute: AppInvoiceFibcRoute,
+  AppInvoicePackingListRoute: AppInvoicePackingListRoute,
+  AppInvoiceSmallBagRoute: AppInvoiceSmallBagRoute,
+  AppInvoiceSubsidiaryRoute: AppInvoiceSubsidiaryRoute,
   AppPaymentPaymentNoRoute: AppPaymentPaymentNoRoute,
   AppPoPoNoRoute: AppPoPoNoRoute,
+  AppStockAnalysisRoute: AppStockAnalysisRoute,
+  AppStockWarehouseItemTransferRoute: AppStockWarehouseItemTransferRoute,
+  AppStockWarehouseTransferRoute: AppStockWarehouseTransferRoute,
   AppWorkorderPoNoRoute: AppWorkorderPoNoRoute,
+  AppInvoiceIndexRoute: AppInvoiceIndexRoute,
+  AppStockMrnCancelRoute: AppStockMrnCancelRoute,
+  AppStockMrnMultiIndentRoute: AppStockMrnMultiIndentRoute,
+  AppStockMrnMultiPoRoute: AppStockMrnMultiPoRoute,
+  AppStockMrnMultiPoWithoutIndentRoute: AppStockMrnMultiPoWithoutIndentRoute,
+  AppStockMrnPiWithoutIndentRoute: AppStockMrnPiWithoutIndentRoute,
+  AppStockMrnRollInwardRoute: AppStockMrnRollInwardRoute,
+  AppStockMrnWithoutPoRoute: AppStockMrnWithoutPoRoute,
+  AppStockMrnIndexRoute: AppStockMrnIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

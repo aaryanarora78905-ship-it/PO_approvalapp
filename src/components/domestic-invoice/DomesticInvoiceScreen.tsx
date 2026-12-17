@@ -385,6 +385,7 @@ export function DomesticInvoiceScreen() {
           </div>
         </Field>
         <Field label="Packing list">
+          <p className="mb-1 text-xs text-muted-foreground">Saving the map takes these kg off Despatch. Changing the list puts the old one back.</p>
           <div className="flex gap-2">
             <Input readOnly value={invoice.packingListNo} />
             <Button type="button" variant="secondary" onClick={() => void openPacking()}>Select</Button>

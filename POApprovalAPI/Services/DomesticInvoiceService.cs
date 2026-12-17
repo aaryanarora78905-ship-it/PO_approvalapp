@@ -6,10 +6,12 @@ namespace POApprovalAPI.Services;
 public class DomesticInvoiceService
 {
     private readonly DatabaseService _db;
+    private readonly InvoiceRuleDespatchService _despatch;
 
-    public DomesticInvoiceService(DatabaseService db)
+    public DomesticInvoiceService(DatabaseService db, InvoiceRuleDespatchService despatch)
     {
         _db = db;
+        _despatch = despatch;
     }
 
     public async Task<DomesticInvoiceLookups> LookupsAsync(string company, string asOn, CancellationToken ct)
@@ -533,16 +535,31 @@ public class DomesticInvoiceService
             throw;
         }
 
-        if (!string.IsNullOrWhiteSpace(invoice.PackingListNo))
+        if (!string.IsNullOrWhiteSpace(invoice.PackingListNo) || update)
         {
             var gst = await GstNumber(invoice, ct);
+            string? previous = null;
+            if (update)
+            {
+                await using var read = _db.CreateConnection();
+                previous = await Scalar(read, """
+                    SELECT TOP 1 PackingListNo FROM Despatch.dbo.MappPackingList WITH (NOLOCK)
+                    WHERE CompanyName=@c AND Yr=@y AND InvNo=@gst
+                    """, ct, P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst));
+            }
+            if (!string.IsNullOrWhiteSpace(previous))
+                await _despatch.AdjustPackingListAsync(invoice.CompanyName, previous, removeFromDespatch: false, ct);
             await using var map = _db.CreateConnection();
             await Exec(map, null, "DELETE FROM Despatch.dbo.MappPackingList WHERE CompanyName=@c AND Yr=@y AND InvNo=@gst", ct,
                 P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst));
-            await Exec(map, null, """
-                INSERT INTO Despatch.dbo.MappPackingList (CompanyName, InvNo, Yr, PackingListNo)
-                VALUES (@c, @gst, @y, @p)
-                """, ct, P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst), P("@p", invoice.PackingListNo));
+            if (!string.IsNullOrWhiteSpace(invoice.PackingListNo))
+            {
+                await Exec(map, null, """
+                    INSERT INTO Despatch.dbo.MappPackingList (CompanyName, InvNo, Yr, PackingListNo)
+                    VALUES (@c, @gst, @y, @p)
+                    """, ct, P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst), P("@p", invoice.PackingListNo));
+                await _despatch.AdjustPackingListAsync(invoice.CompanyName, invoice.PackingListNo, removeFromDespatch: true, ct);
+            }
             invoice.GstInvNo = gst;
         }
         else

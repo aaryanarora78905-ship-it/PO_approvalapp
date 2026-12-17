@@ -9,7 +9,8 @@ using System.Windows.Forms;
 using System.Globalization;
 
 // STOCK-BOOK COPY — do not compile next to the original.
-// Item-wise Enter shows the store and godown lines. Their kilograms are the closing.
+// Item-wise Enter shows godown book lines and rolls under each godown.
+// Closing is WareHouse.StkInHand; roll lines follow the transfer screen (Aditya, 17 Dec 2026).
 // Deploy SP_STOCKANALYSIS_BOOK_DTL.sql before using this copy.
 namespace ERP
 {

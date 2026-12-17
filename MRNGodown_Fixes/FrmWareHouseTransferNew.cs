@@ -11,6 +11,7 @@
 //   1-13     this banner
 //   592-593  minus FROM uses ITEMCODE of the Despatch row (not grid row i)
 //   595-606  PLUS kg on Despatch Godown; insert WareHouse row if missing
+//   GoneGodownsForRollList  From Despatch Godown: do not hide rolls on Despatch (invoice rule)
 // =============================================================================
 using System;
 using System.Collections.Generic;
@@ -140,9 +141,21 @@ namespace ERP
 
         #region
 
+        /// <summary>
+        /// Rolls that moved to these godowns drop off the grid — except when From is Despatch Godown,
+        /// so rolls sitting on Despatch (until invoice) still list for further transfer.
+        /// </summary>
+        string GoneGodownsForRollList()
+        {
+            if (comboWareHouseFrom.Text.Trim().Equals("Despatch Godown", StringComparison.OrdinalIgnoreCase))
+                return "'Stock Adjustment Entry','Cutting Godown','FIBC Bag Godown','Small Bag Godown'";
+            return "'Despatch Godown','Stock Adjustment Entry','Cutting Godown','FIBC Bag Godown','Small Bag Godown'";
+        }
+
         void bindgrid(string Qry)
         {
             string query = "";
+            string goneGodowns = GoneGodownsForRollList();
 
             if (Database.OpenConnection(Utility.MaterialConnectionString))
             {
@@ -224,7 +237,7 @@ namespace ERP
 
                                 query = string.Format(@"select   vToGodown as Location, isnull(CuttingRollNo,RollNo )  as Rollno, Marking,LamRollNo,Quality as Quality , ReqGSM, RollType, Color, Metre, GrossWt, TareWT, fPendingQty as NetWt, Sysdate,TransferDate, Sector, Mesh, ActualGPM, ActualGSM, Size, [status], Category, Remarks,PartyName,MarketingOrderno,'No' SelectRoll,newstandno,newrackno,FGItemCode,FGItemname  from vw_Prod_BeforeRMD where  (companyname= '{0}')  and (Sysdate between '{1}' and '{2}')  and   status='{4}' and ( CuttingRollNo like '%CUT' or CuttingRollNo is null ) and (vStatus='Approved') AND round(fPendingQty,2) > 0"
                                     , comboCompanyName.Text, dateTimePicker2.Value.ToString("yyyy-MM-dd 00:00:00"), dateTimePicker1.Value.ToString("yyyy-MM-dd 23:59:59"), comboWareHouseFrom.Text, cmbStatus.Text);
-                                query = "select Location,RollNo,Marking,LamRollNo,FGItemname AS ItemName,Quality,ReqGSM,RollType,Color,Metre,GrossWt,TareWT,NetWt,Sysdate,TransferDate,Sector,Mesh,ActualGPM,ActualGSM,Size,status,Category,Remarks,PartyName,MarketingOrderno,SelectRoll,newstandno as StandNo,newrackno as RackNo ,'' ERemarks,FGItemCode from (" + query + ") as t where replace(RollNo,'CUT','') not in (select  vItemCode from prod_rmd_inout where   vToGodown in ('Despatch Godown','Stock Adjustment Entry','Cutting Godown','FIBC Bag Godown','Small Bag Godown') and  vtype='" + cmbStatus.Text + "'   group by vItemCode)";
+                                query = "select Location,RollNo,Marking,LamRollNo,FGItemname AS ItemName,Quality,ReqGSM,RollType,Color,Metre,GrossWt,TareWT,NetWt,Sysdate,TransferDate,Sector,Mesh,ActualGPM,ActualGSM,Size,status,Category,Remarks,PartyName,MarketingOrderno,SelectRoll,newstandno as StandNo,newrackno as RackNo ,'' ERemarks,FGItemCode from (" + query + ") as t where replace(RollNo,'CUT','') not in (select  vItemCode from prod_rmd_inout where   vToGodown in (" + goneGodowns + ") and  vtype='" + cmbStatus.Text + "'   group by vItemCode)";
 
                                 if (this.MISItemName.Length > 0)
                                 {
@@ -237,7 +250,7 @@ namespace ERP
                                 //isnull(CuttingRollNo,RollNo ) as
                                 query = string.Format(@"select   isnull(CuttingRollNo,RollNo )  as Rollno, Marking,LamRollNo,Quality as Quality , ReqGSM, RollType, Color, Metre, GrossWt, TareWT, fPendingQty as NetWt, Sysdate,TransferDate, Sector, Mesh, ActualGPM, ActualGSM, Size, [status], Category, Remarks,PartyName,MarketingOrderno,'No' SelectRoll,newstandno,newrackno,FGItemCode,FGItemname  from vw_Prod_BeforeRMD where  (companyname= '{0}')  and (Sysdate between '{1}' and '{2}')  and ((case when vToGodown is NULL then Location  else vToGodown  end )='{3}') and status='{4}' and ( CuttingRollNo like '%CUT' or CuttingRollNo is null ) and (vStatus='Approved') AND round(fPendingQty,2) > 0"
                                     , comboCompanyName.Text, dateTimePicker2.Value.ToString("yyyy-MM-dd 00:00:00"), dateTimePicker1.Value.ToString("yyyy-MM-dd 23:59:59"), comboWareHouseFrom.Text, cmbStatus.Text);
-                                query = "select RollNo,Marking,LamRollNo,FGItemname AS ItemName,Quality,ReqGSM,RollType,Color,Metre,GrossWt,TareWT,NetWt,Sysdate,TransferDate,Sector,Mesh,ActualGPM,ActualGSM,Size,status,Category,Remarks,PartyName,MarketingOrderno,SelectRoll,newstandno as StandNo,newrackno as RackNo ,'' ERemarks,FGItemCode from (" + query + ") as t where replace(RollNo,'CUT','') not in (select  vItemCode from prod_rmd_inout where   vToGodown in ('Despatch Godown','Stock Adjustment Entry','Cutting Godown','FIBC Bag Godown','Small Bag Godown') and  vtype='" + cmbStatus.Text + "'   group by vItemCode)";
+                                query = "select RollNo,Marking,LamRollNo,FGItemname AS ItemName,Quality,ReqGSM,RollType,Color,Metre,GrossWt,TareWT,NetWt,Sysdate,TransferDate,Sector,Mesh,ActualGPM,ActualGSM,Size,status,Category,Remarks,PartyName,MarketingOrderno,SelectRoll,newstandno as StandNo,newrackno as RackNo ,'' ERemarks,FGItemCode from (" + query + ") as t where replace(RollNo,'CUT','') not in (select  vItemCode from prod_rmd_inout where   vToGodown in (" + goneGodowns + ") and  vtype='" + cmbStatus.Text + "'   group by vItemCode)";
 
 
                             }

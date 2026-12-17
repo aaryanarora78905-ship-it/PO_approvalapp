@@ -12,6 +12,7 @@ import {
   BarChart3,
   FileWarning,
   Layers,
+  ClipboardCheck,
   Factory,
   Building2,
   Landmark,
@@ -80,10 +81,23 @@ type AppPath =
   | "/tds"
   | "/import-jv"
   | "/item-stock"
+  | "/stock/analysis"
+  | "/stock/mrn"
+  | "/stock/mrn/pi-without-indent"
+  | "/stock/warehouse-transfer"
+  | "/stock/warehouse-item-transfer"
   | "/rm-reports"
   | "/company-inventory"
   | "/pending-payment"
   | "/domestic-invoice"
+  | "/invoice/"
+  | "/invoice/export"
+  | "/invoice/export-order"
+  | "/invoice/packing-list"
+  | "/invoice/challan"
+  | "/invoice/subsidiary"
+  | "/invoice/fibc"
+  | "/invoice/small-bag"
   | "/export-bill-overdue"
   | "/daily-production"
   | "/plant-consumption"
@@ -106,6 +120,7 @@ type NavItem = {
   label: string;
   shortLabel?: string;
   match: (p: string) => boolean;
+  exact?: boolean;
   badge?: InboxKind;
 };
 
@@ -360,12 +375,6 @@ export function AppShell() {
       match: (p) => p.startsWith("/import-jv"),
     },
     {
-      to: "/domestic-invoice",
-      icon: FileSpreadsheet,
-      label: "Domestic Invoice",
-      match: (p) => p.startsWith("/domestic-invoice"),
-    },
-    {
       to: "/item-stock",
       icon: Package,
       label: "Item Stock",
@@ -469,6 +478,91 @@ export function AppShell() {
     bagQuoteNavItem,
   ];
 
+  const invoiceNav: NavItem[] = [
+    {
+      to: "/invoice/",
+      icon: FileSpreadsheet,
+      label: "Invoice home",
+      exact: true,
+      match: (p) => p === "/invoice" || p === "/invoice/",
+    },
+    {
+      to: "/domestic-invoice",
+      icon: FileSpreadsheet,
+      label: "Domestic invoice",
+      match: (p) => p.startsWith("/domestic-invoice"),
+    },
+    {
+      to: "/invoice/export",
+      icon: FileText,
+      label: "Export invoice",
+      match: (p) => p.startsWith("/invoice/export") && !p.startsWith("/invoice/export-order"),
+    },
+    {
+      to: "/invoice/export-order",
+      icon: FileText,
+      label: "Export by order",
+      match: (p) => p.startsWith("/invoice/export-order"),
+    },
+    {
+      to: "/invoice/packing-list",
+      icon: ClipboardList,
+      label: "Packing list",
+      match: (p) => p.startsWith("/invoice/packing-list"),
+    },
+    {
+      to: "/invoice/challan",
+      icon: ScrollText,
+      label: "Challan 5A",
+      match: (p) => p.startsWith("/invoice/challan"),
+    },
+    {
+      to: "/invoice/subsidiary",
+      icon: ScrollText,
+      label: "Subsidiary challan",
+      match: (p) => p.startsWith("/invoice/subsidiary"),
+    },
+    {
+      to: "/invoice/fibc",
+      icon: Package,
+      label: "FIBC despatch",
+      match: (p) => p.startsWith("/invoice/fibc"),
+    },
+    {
+      to: "/invoice/small-bag",
+      icon: Package,
+      label: "Small bag despatch",
+      match: (p) => p.startsWith("/invoice/small-bag"),
+    },
+  ];
+
+  const stockNav: NavItem[] = [
+    {
+      to: "/stock/analysis",
+      icon: ClipboardCheck,
+      label: "Stock analysis",
+      match: (p) => p.startsWith("/stock/analysis"),
+    },
+    {
+      to: "/stock/mrn",
+      icon: Package,
+      label: "MRN",
+      match: (p) => p.startsWith("/stock/mrn"),
+    },
+    {
+      to: "/stock/warehouse-transfer",
+      icon: Truck,
+      label: "Roll transfer",
+      match: (p) => p.startsWith("/stock/warehouse-transfer") && !p.startsWith("/stock/warehouse-item-transfer"),
+    },
+    {
+      to: "/stock/warehouse-item-transfer",
+      icon: Truck,
+      label: "Item transfer",
+      match: (p) => p.startsWith("/stock/warehouse-item-transfer"),
+    },
+  ];
+
   const accountNav: NavItem[] = [
     { to: "/profile", icon: User, label: "Profile", match: (p) => p.startsWith("/profile") },
   ];
@@ -512,6 +606,8 @@ export function AppShell() {
         },
         { title: "Approvals", items: approvalNav },
         { title: "Reports", items: reportNav },
+        { title: "Stock", items: stockNav },
+        { title: "Invoice", items: invoiceNav },
         { title: "Account", items: accountNav },
       ];
 
@@ -551,6 +647,7 @@ export function AppShell() {
     return (
       <Link
         to={item.to}
+        activeOptions={item.exact ? { exact: true } : undefined}
         title={collapsed ? item.label : undefined}
         onClick={() => setMenuOpen(false)}
         className={cn(
