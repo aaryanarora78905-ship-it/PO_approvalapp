@@ -1266,23 +1266,30 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         if (digits.Length < 10)
             throw new ArgumentException("Enter a valid 10-digit mobile number.");
 
-        ILocator mobileInput;
+        var mobileInput = page.Locator("#mobilemy");
         try
         {
-            mobileInput = await FindLoginMobileInputAsync(page);
+            await mobileInput.WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = 45_000
+            });
         }
         catch (TimeoutException)
         {
             throw new InvalidOperationException(
-                $"IndiaMART login field was not shown. url={page.Url} text={await ReadVisiblePageTextAsync(page)}");
+                $"IndiaMART login field was not shown. url={page.Url} text={await ReadVisiblePageTextAsync(page)} markup={await DescribeLoginMarkupAsync(page)}");
         }
 
+        await EnsureIndiaCountryCodeAsync(page);
+
         await mobileInput.ClickAsync();
-        await SetInputValueAsync(mobileInput, digits);
+        await mobileInput.FillAsync("");
+        await mobileInput.PressSequentiallyAsync(digits, new LocatorPressSequentiallyOptions { Delay = 40 });
         var typed = (await mobileInput.InputValueAsync()).Trim();
         if (!typed.Contains(digits[^10..], StringComparison.Ordinal))
             throw new InvalidOperationException(
-                $"IndiaMART login field did not keep the mobile number (it shows '{typed}'). text={await ReadVisiblePageTextAsync(page)}");
+                $"IndiaMART login field did not keep the mobile number (it shows '{typed}'). country={await ReadCountryCodeAsync(page)} text={await ReadVisiblePageTextAsync(page)}");
 
         var terms = page.GetByRole(AriaRole.Checkbox);
         if (await terms.CountAsync() > 0)
@@ -1292,10 +1299,13 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
                 await box.CheckAsync();
         }
 
-        var sendOtp = page.GetByRole(AriaRole.Button, new() { Name = "Send OTP" });
+        var sendOtp = page.Locator("#signInSubmitButton");
         await sendOtp.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 10_000 });
+        for (var i = 0; i < 20 && await sendOtp.IsDisabledAsync(); i++)
+            await page.WaitForTimeoutAsync(250);
         if (await sendOtp.IsDisabledAsync())
-            throw new InvalidOperationException("IndiaMART did not enable Send OTP — check the mobile number on the login form.");
+            throw new InvalidOperationException(
+                $"IndiaMART did not enable Send OTP. country={await ReadCountryCodeAsync(page)} value={typed} text={await ReadVisiblePageTextAsync(page)}");
 
         var traffic = new System.Collections.Concurrent.ConcurrentQueue<string>();
         void OnResponse(object? _, IResponse response)
@@ -1338,32 +1348,82 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         }
     }
 
+    private static async Task EnsureIndiaCountryCodeAsync(IPage page)
+    {
+        if ((await ReadCountryCodeAsync(page)).Contains("91", StringComparison.Ordinal))
+            return;
+
+        var code = page.Locator(".nrp-country-code");
+        if (await code.CountAsync() > 0)
+            await code.First.ClickAsync();
+
+        var india = page.GetByText("India", new() { Exact = true });
+        await india.First.ClickAsync(new LocatorClickOptions { Timeout = 5_000 });
+        await page.WaitForTimeoutAsync(400);
+    }
+
+    private static async Task<string> ReadCountryCodeAsync(IPage page)
+    {
+        var code = page.Locator(".nrp-country-code");
+        if (await code.CountAsync() == 0)
+            return "";
+        return (await code.First.InnerTextAsync()).Trim();
+    }
+
     private static async Task<ILocator> FindLoginMobileInputAsync(IPage page)
     {
-        var inputs = page.Locator("input");
-        await inputs.First.WaitForAsync(new LocatorWaitForOptions
+        var deadline = DateTime.UtcNow.AddSeconds(25);
+        while (DateTime.UtcNow < deadline)
         {
-            State = WaitForSelectorState.Visible,
-            Timeout = 45_000
-        });
+            foreach (var frame in page.Frames)
+            {
+                var boxes = frame.GetByRole(AriaRole.Textbox);
+                var boxCount = await boxes.CountAsync();
+                for (var i = 0; i < boxCount; i++)
+                {
+                    var box = boxes.Nth(i);
+                    if (await box.IsVisibleAsync())
+                        return box;
+                }
 
-        var count = await inputs.CountAsync();
-        for (var i = 0; i < count; i++)
-        {
-            var input = inputs.Nth(i);
-            if (!await input.IsVisibleAsync())
-                continue;
-            var placeholder = await input.GetAttributeAsync("placeholder") ?? "";
-            var type = await input.GetAttributeAsync("type") ?? "";
-            var name = await input.GetAttributeAsync("name") ?? "";
-            var haystack = $"{placeholder} {type} {name}";
-            if (haystack.Contains("mobile", StringComparison.OrdinalIgnoreCase)
-                || haystack.Contains("email", StringComparison.OrdinalIgnoreCase)
-                || type.Equals("tel", StringComparison.OrdinalIgnoreCase))
-                return input;
+                var inputs = frame.Locator("input, textarea");
+                var count = await inputs.CountAsync();
+                for (var i = 0; i < count; i++)
+                {
+                    var input = inputs.Nth(i);
+                    if (await input.IsVisibleAsync())
+                        return input;
+                }
+            }
+
+            await page.WaitForTimeoutAsync(500);
         }
 
         throw new TimeoutException("No visible email or mobile input.");
+    }
+
+    private static async Task<string> DescribeLoginMarkupAsync(IPage page)
+    {
+        try
+        {
+            var frames = string.Join(", ", page.Frames.Select(frame => frame.Url));
+            var markup = await page.EvaluateAsync<string>(
+                """
+                () => {
+                  const btn = [...document.querySelectorAll('button, [role="button"]')]
+                    .find(el => /send otp/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+                  const root = btn?.closest('form, section, div') || document.body;
+                  const html = (root.innerHTML || '').replace(/\s+/g, ' ');
+                  return html.slice(0, 500);
+                }
+                """);
+            var combined = $"frames={frames} html={markup}";
+            return combined.Length > 700 ? combined[..700] : combined;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
     }
 
     private static async Task SetInputValueAsync(ILocator input, string value)
@@ -1494,8 +1554,19 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
             UserAgent =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         });
+        await context.AddCookiesAsync(
+        [
+            new Cookie
+            {
+                Name = "iploc",
+                Value = "gcniso=IN|gcnnm=India",
+                Domain = ".indiamart.com",
+                Path = "/",
+            }
+        ]);
         await context.AddInitScriptAsync(
             """
+            document.cookie = "iploc=gcniso=IN|gcnnm=India; path=/";
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
             window.open = function () {
               return null;
