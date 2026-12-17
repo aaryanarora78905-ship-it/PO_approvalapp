@@ -177,6 +177,8 @@ interface SalesFiltersProps {
   isRefreshing?: boolean;
   /** Company Inventory page: company multi-select + as-on date + refresh only. */
   inventoryMode?: boolean;
+  /** Hide Excl./Incl. intercompany (Intercompany sales tab always shows IC rows). */
+  showIntercompanyToggle?: boolean;
   onChange: (next: Partial<SalesDashboardFilters>) => void;
   onRefresh: () => void;
 }
@@ -202,6 +204,7 @@ export function SalesFilters({
   filters,
   isRefreshing,
   inventoryMode = false,
+  showIntercompanyToggle = true,
   onChange,
   onRefresh,
 }: SalesFiltersProps) {
@@ -398,6 +401,40 @@ export function SalesFilters({
             ))}
           </div>
         </fieldset>
+
+        {filters.section === "Sales" && showIntercompanyToggle && (
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium leading-none">Figures</legend>
+          <div
+            className="flex w-full overflow-x-auto rounded-md border border-border p-0.5"
+            role="radiogroup"
+            aria-label="Intercompany inclusion"
+          >
+            {(
+              [
+                { id: false, label: "Excl. intercompany" },
+                { id: true, label: "Incl. intercompany" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={String(opt.id)}
+                type="button"
+                role="radio"
+                aria-checked={filters.includeIntercompany === opt.id}
+                onClick={() => onChange({ includeIntercompany: opt.id })}
+                className={cn(
+                  "min-h-11 shrink-0 flex-1 touch-manipulation rounded-sm px-2.5 py-2 text-xs font-medium transition-colors sm:text-sm",
+                  filters.includeIntercompany === opt.id
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        )}
 
         {companyPicker}
 
