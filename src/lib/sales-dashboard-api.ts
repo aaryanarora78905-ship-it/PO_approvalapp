@@ -13,6 +13,8 @@ import type {
   SalesInventoryCompanyItem,
   SalesInventoryItemRow,
   SalesInventoryValuationData,
+  IntercompanySalesProductsData,
+  IntercompanySalesProductItem,
 } from "@/lib/sales-dashboard-types";
 import { formatINR, formatMoneyAmount } from "@/lib/mock-data";
 
@@ -636,6 +638,49 @@ function mapRankedParties(payload: {
     email: str(row.email ?? row.Email) || null,
     amount: num(row.amount ?? row.Amount ?? row.salesAmount ?? row.SalesAmount),
   }));
+}
+
+/** Intercompany sales by product (excl. same-company inter-unit). */
+export async function getIntercompanySalesProducts(filters: {
+  company: string;
+  dateFrom: string;
+  dateTo: string;
+  refresh?: boolean;
+}): Promise<IntercompanySalesProductsData> {
+  const params = new URLSearchParams({
+    company: filters.company,
+    dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo,
+    refresh: filters.refresh ? "true" : "false",
+  });
+  const response = await fetch(getSalesApiUrl(`/api/SalesDashboard/intercompany-sales?${params}`));
+  const payload = (await response.json()) as Record<string, unknown> & { message?: string };
+  if (!response.ok) {
+    throw new Error(payload.message || "Failed to load intercompany sales");
+  }
+  const raw = (payload.items ?? payload.Items ?? []) as Array<Record<string, unknown>>;
+  const items: IntercompanySalesProductItem[] = raw.map((row, i) => {
+    const fromCompany = str(row.fromCompany ?? row.FromCompany ?? row.companyName ?? row.CompanyName);
+    const toCompany = str(row.toCompany ?? row.ToCompany);
+    return {
+      rank: num(row.rank ?? row.Rank) || i + 1,
+      companyName: fromCompany,
+      fromCompany,
+      toCompany,
+      saleType: str(row.saleType ?? row.SaleType) || "Domestic",
+      deptt: str(row.deptt ?? row.Deptt ?? row.department ?? row.Department),
+      productName: str(row.productName ?? row.ProductName) || "—",
+      quantity: num(row.quantity ?? row.Quantity),
+      amount: num(row.amount ?? row.Amount),
+    };
+  });
+  return {
+    items,
+    totalQuantity: num(payload.totalQuantity ?? payload.TotalQuantity),
+    totalAmount: num(payload.totalAmount ?? payload.TotalAmount),
+    source: str(payload.source ?? payload.Source),
+    note: str(payload.note ?? payload.Note) || undefined,
+  };
 }
 
 /** Top suppliers from purchase EBIDTA. */

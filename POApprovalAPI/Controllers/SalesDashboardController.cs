@@ -648,6 +648,38 @@ public class SalesDashboardController : ControllerBase
     }
 
     /// <summary>
+    /// Intercompany sales by product (Domestic / Export), excluding same-company inter-unit transfers.
+    /// </summary>
+    [HttpGet("intercompany-sales")]
+    public async Task<IActionResult> GetIntercompanySales(
+        [FromQuery] string company = "All Companies",
+        [FromQuery] DateTime? dateFrom = null,
+        [FromQuery] DateTime? dateTo = null,
+        [FromQuery] bool refresh = false)
+    {
+        try
+        {
+            var (from, to) = ResolveQueryDates(dateFrom, dateTo);
+            var data = await _salesDashboard.GetIntercompanySalesProductsAsync(company, from, to, refresh);
+            return Ok(new
+            {
+                items = data.Items,
+                totalQuantity = data.TotalQuantity,
+                totalAmount = data.TotalAmount,
+                company = data.Company,
+                dateFrom = data.DateFrom,
+                dateTo = data.DateTo,
+                source = data.Source,
+                note = data.Note,
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
     /// FIBC production month-on-month (BagPCS / BagWt) from VW_FIBCBagwiseProduction.
     /// </summary>
     [HttpGet("fibc-production-monthly")]

@@ -177,6 +177,8 @@ interface SalesFiltersProps {
   isRefreshing?: boolean;
   /** Company Inventory page: company multi-select + as-on date + refresh only. */
   inventoryMode?: boolean;
+  /** Hide Excl./Incl. intercompany (Intercompany sales tab always shows IC rows). */
+  showIntercompanyToggle?: boolean;
   onChange: (next: Partial<SalesDashboardFilters>) => void;
   onRefresh: () => void;
 }
@@ -202,6 +204,7 @@ export function SalesFilters({
   filters,
   isRefreshing,
   inventoryMode = false,
+  showIntercompanyToggle = true,
   onChange,
   onRefresh,
 }: SalesFiltersProps) {
@@ -399,7 +402,7 @@ export function SalesFilters({
           </div>
         </fieldset>
 
-        {filters.section === "Sales" && (
+        {filters.section === "Sales" && showIntercompanyToggle && (
         <fieldset className="space-y-1.5">
           <legend className="text-sm font-medium leading-none">Figures</legend>
           <div

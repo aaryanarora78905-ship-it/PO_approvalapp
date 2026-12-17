@@ -4,12 +4,13 @@ export type SalesTrendPeriod = "Last 6 Months" | "Last 12 Months";
 /** Top-level section within Sales Dashboard (not a separate route). */
 export type SalesDashboardSection = "Sales" | "FIBC Production";
 
-/** In-page tab within the Sales section (Dashboard / Export analysis / Month on Month / Top suppliers). */
+/** In-page tab within the Sales section (Dashboard / Export analysis / Month on Month / Top suppliers / Intercompany sales). */
 export type SalesDashboardSalesPage =
   | "overview"
   | "export-analysis"
   | "month-on-month"
-  | "top-suppliers";
+  | "top-suppliers"
+  | "intercompany-sales";
 
 export interface SalesDashboardFilters {
   company: string;
@@ -215,6 +216,29 @@ export interface DetailedSalesAnalysisItem {
   perKgRate: number;
   gstAmount: number;
   netAmount: number;
+}
+
+/** Intercompany sales line (Sales Dashboard Intercompany sales tab — not the Intercompany balances page). */
+export interface IntercompanySalesProductItem {
+  rank: number;
+  /** Selling company (legacy alias of fromCompany). */
+  companyName: string;
+  fromCompany: string;
+  toCompany: string;
+  saleType: "Domestic" | "Export" | string;
+  /** Item master Deptt: RM / SF / FG (SM is treated as SF). */
+  deptt: string;
+  productName: string;
+  quantity: number;
+  amount: number;
+}
+
+export interface IntercompanySalesProductsData {
+  items: IntercompanySalesProductItem[];
+  totalQuantity: number;
+  totalAmount: number;
+  source: string;
+  note?: string;
 }
 
 export interface SalesDashboardData {
