@@ -1491,17 +1491,33 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
     private async Task<IBrowser> LaunchChromiumAsync(bool headless, bool onScreen = false)
     {
         _playwright ??= await Playwright.CreateAsync();
-        return await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+        var options = new BrowserTypeLaunchOptions
         {
             Headless = headless,
             Args = AutomationChromiumArgs(headless, onScreen)
-        });
+        };
+        // Render already installs Google Chrome for the GST portal. Use that instead of
+        // Playwright's own Chromium download, which is not present in the container.
+        if (OperatingSystem.IsLinux())
+            options.Channel = "chrome";
+
+        return await _playwright.Chromium.LaunchAsync(options);
     }
 
     private static string[] AutomationChromiumArgs(bool headless, bool onScreen)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return
+            [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-dev-shm-usage"
+            ];
+        }
+
         if (headless)
-            return new[] { "--disable-blink-features=AutomationControlled" };
+            return ["--disable-blink-features=AutomationControlled"];
 
         if (onScreen)
         {
