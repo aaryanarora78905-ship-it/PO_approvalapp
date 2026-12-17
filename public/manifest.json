@@ -4,8 +4,8 @@
   "description": "Mobile-first Purchase Order approval portal for manufacturing operations.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#1e3a5f",
-  "theme_color": "#1e3a5f",
+  "background_color": "#ffffff",
+  "theme_color": "#166534",
   "orientation": "any",
   "icons": [
     {
