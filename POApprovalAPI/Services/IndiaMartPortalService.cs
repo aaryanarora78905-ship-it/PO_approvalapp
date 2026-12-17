@@ -1262,12 +1262,35 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
 
     private async Task SendLoginOtpAsync(IPage page, string mobile)
     {
-        var mobileInput = page.GetByPlaceholder("Enter your mobile number");
-        await mobileInput.WaitForAsync(new LocatorWaitForOptions
+        var mobileInput = page.GetByPlaceholder("Enter your mobile number")
+            .Or(page.GetByPlaceholder("mobile number", new() { Exact = false }))
+            .Or(page.Locator("input[type='tel']"));
+        try
         {
-            State = WaitForSelectorState.Visible,
-            Timeout = 25_000
-        });
+            await mobileInput.First.WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = 45_000
+            });
+        }
+        catch (TimeoutException)
+        {
+            var title = "";
+            var snippet = "";
+            try { title = await page.TitleAsync(); } catch { /* ignore */ }
+            try
+            {
+                snippet = await page.Locator("body").InnerTextAsync();
+                if (snippet.Length > 240) snippet = snippet[..240];
+                snippet = snippet.Replace('\n', ' ').Trim();
+            }
+            catch { /* ignore */ }
+
+            throw new InvalidOperationException(
+                $"IndiaMART login field was not shown. url={page.Url} title={title} text={snippet}");
+        }
+
+        mobileInput = mobileInput.First;
 
         var digits = NormalizeMobile(mobile);
         if (digits.Length < 10)
