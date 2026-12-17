@@ -1262,43 +1262,27 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
 
     private async Task SendLoginOtpAsync(IPage page, string mobile)
     {
-        var mobileInput = page.GetByPlaceholder("Enter your mobile number")
-            .Or(page.GetByPlaceholder("mobile number", new() { Exact = false }))
-            .Or(page.Locator("input[type='tel']"));
-        try
-        {
-            await mobileInput.First.WaitForAsync(new LocatorWaitForOptions
-            {
-                State = WaitForSelectorState.Visible,
-                Timeout = 45_000
-            });
-        }
-        catch (TimeoutException)
-        {
-            var title = "";
-            var snippet = "";
-            try { title = await page.TitleAsync(); } catch { /* ignore */ }
-            try
-            {
-                snippet = await page.Locator("body").InnerTextAsync();
-                if (snippet.Length > 240) snippet = snippet[..240];
-                snippet = snippet.Replace('\n', ' ').Trim();
-            }
-            catch { /* ignore */ }
-
-            throw new InvalidOperationException(
-                $"IndiaMART login field was not shown. url={page.Url} title={title} text={snippet}");
-        }
-
-        mobileInput = mobileInput.First;
-
         var digits = NormalizeMobile(mobile);
         if (digits.Length < 10)
             throw new ArgumentException("Enter a valid 10-digit mobile number.");
 
+        ILocator mobileInput;
+        try
+        {
+            mobileInput = await FindLoginMobileInputAsync(page);
+        }
+        catch (TimeoutException)
+        {
+            throw new InvalidOperationException(
+                $"IndiaMART login field was not shown. url={page.Url} text={await ReadVisiblePageTextAsync(page)}");
+        }
+
         await mobileInput.ClickAsync();
-        await mobileInput.FillAsync("");
-        await mobileInput.PressSequentiallyAsync(digits, new LocatorPressSequentiallyOptions { Delay = 80 });
+        await SetInputValueAsync(mobileInput, digits);
+        var typed = (await mobileInput.InputValueAsync()).Trim();
+        if (!typed.Contains(digits[^10..], StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"IndiaMART login field did not keep the mobile number (it shows '{typed}'). text={await ReadVisiblePageTextAsync(page)}");
 
         var terms = page.GetByRole(AriaRole.Checkbox);
         if (await terms.CountAsync() > 0)
@@ -1352,6 +1336,51 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         {
             page.Response -= OnResponse;
         }
+    }
+
+    private static async Task<ILocator> FindLoginMobileInputAsync(IPage page)
+    {
+        var inputs = page.Locator("input");
+        await inputs.First.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible,
+            Timeout = 45_000
+        });
+
+        var count = await inputs.CountAsync();
+        for (var i = 0; i < count; i++)
+        {
+            var input = inputs.Nth(i);
+            if (!await input.IsVisibleAsync())
+                continue;
+            var placeholder = await input.GetAttributeAsync("placeholder") ?? "";
+            var type = await input.GetAttributeAsync("type") ?? "";
+            var name = await input.GetAttributeAsync("name") ?? "";
+            var haystack = $"{placeholder} {type} {name}";
+            if (haystack.Contains("mobile", StringComparison.OrdinalIgnoreCase)
+                || haystack.Contains("email", StringComparison.OrdinalIgnoreCase)
+                || type.Equals("tel", StringComparison.OrdinalIgnoreCase))
+                return input;
+        }
+
+        throw new TimeoutException("No visible email or mobile input.");
+    }
+
+    private static async Task SetInputValueAsync(ILocator input, string value)
+    {
+        await input.EvaluateAsync(
+            """
+            (el, value) => {
+              el.focus();
+              const proto = Object.getPrototypeOf(el);
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+                || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+              setter?.call(el, value);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            """,
+            value);
     }
 
     private static string TrimUrl(string url)
