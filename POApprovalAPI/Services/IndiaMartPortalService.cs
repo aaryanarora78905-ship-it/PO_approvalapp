@@ -1312,7 +1312,7 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
         if (await sendOtp.IsDisabledAsync())
             throw new InvalidOperationException("IndiaMART did not enable Send OTP — check the mobile number on the login form.");
 
-        await sendOtp.ClickAsync();
+        await sendOtp.ClickAsync(new LocatorClickOptions { Timeout = 15_000, NoWaitAfter = true });
         _logger.LogInformation("IndiaMART Send OTP clicked for ******{Last4}", digits[^4..]);
 
         var otpChallenge = page.Locator(
