@@ -94,7 +94,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "PO Approval Portal — HCP" },
       { name: "description", content: "Mobile-first Purchase Order approval portal for manufacturing operations." },
-      { name: "theme-color", content: "#1e3a5f" },
+      { name: "theme-color", content: "#166534" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
       { name: "apple-mobile-web-app-title", content: "PO Approval" },

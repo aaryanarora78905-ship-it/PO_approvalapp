@@ -39,57 +39,57 @@
 
 :root {
   --radius: 0.9rem;
-  --background: oklch(0.955 0.014 245);
-  --foreground: oklch(0.2 0.03 250);
-  --surface: oklch(0.995 0.004 245);
-  --card: oklch(0.995 0.004 245);
-  --card-foreground: oklch(0.2 0.03 250);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.2 0.02 150);
+  --surface: oklch(1 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.02 150);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.03 250);
-  --primary: oklch(0.46 0.14 252);
+  --popover-foreground: oklch(0.2 0.02 150);
+  --primary: oklch(0.48 0.14 150);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.94 0.02 245);
-  --secondary-foreground: oklch(0.27 0.04 250);
-  --muted: oklch(0.94 0.014 245);
-  --muted-foreground: oklch(0.46 0.03 248);
-  --accent: oklch(0.91 0.04 235);
-  --accent-foreground: oklch(0.27 0.05 250);
+  --secondary: oklch(0.965 0.018 150);
+  --secondary-foreground: oklch(0.25 0.03 150);
+  --muted: oklch(0.965 0.014 150);
+  --muted-foreground: oklch(0.42 0.03 150);
+  --accent: oklch(0.945 0.035 150);
+  --accent-foreground: oklch(0.25 0.04 150);
   --destructive: oklch(0.58 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.58 0.14 155);
+  --success: oklch(0.55 0.15 150);
   --success-foreground: oklch(0.99 0 0);
   --warning: oklch(0.74 0.16 75);
   --warning-foreground: oklch(0.2 0.05 70);
-  --border: oklch(0.87 0.02 245);
-  --input: oklch(0.87 0.02 245);
-  --ring: oklch(0.52 0.15 252);
+  --border: oklch(0.9 0.02 150);
+  --input: oklch(0.9 0.02 150);
+  --ring: oklch(0.52 0.14 150);
 }
 
 .dark {
-  --background: oklch(0.16 0.024 250);
-  --foreground: oklch(0.97 0.008 240);
-  --surface: oklch(0.21 0.028 250);
-  --card: oklch(0.23 0.03 250);
-  --card-foreground: oklch(0.97 0.008 240);
-  --popover: oklch(0.23 0.03 250);
-  --popover-foreground: oklch(0.97 0.008 240);
-  --primary: oklch(0.74 0.14 240);
-  --primary-foreground: oklch(0.16 0.03 250);
-  --secondary: oklch(0.28 0.03 250);
-  --secondary-foreground: oklch(0.97 0.008 240);
-  --muted: oklch(0.28 0.03 250);
-  --muted-foreground: oklch(0.74 0.02 240);
-  --accent: oklch(0.33 0.06 240);
-  --accent-foreground: oklch(0.97 0.008 240);
+  --background: oklch(0.11 0 0);
+  --foreground: oklch(0.97 0.008 150);
+  --surface: oklch(0.15 0.008 150);
+  --card: oklch(0.16 0.01 150);
+  --card-foreground: oklch(0.97 0.008 150);
+  --popover: oklch(0.16 0.01 150);
+  --popover-foreground: oklch(0.97 0.008 150);
+  --primary: oklch(0.74 0.16 150);
+  --primary-foreground: oklch(0.14 0.03 150);
+  --secondary: oklch(0.2 0.012 150);
+  --secondary-foreground: oklch(0.97 0.008 150);
+  --muted: oklch(0.2 0.01 150);
+  --muted-foreground: oklch(0.76 0.02 150);
+  --accent: oklch(0.24 0.035 150);
+  --accent-foreground: oklch(0.97 0.008 150);
   --destructive: oklch(0.65 0.21 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.68 0.14 155);
-  --success-foreground: oklch(0.16 0.02 250);
+  --success: oklch(0.72 0.16 150);
+  --success-foreground: oklch(0.14 0.03 150);
   --warning: oklch(0.78 0.16 75);
   --warning-foreground: oklch(0.2 0.05 70);
-  --border: oklch(1 0 0 / 14%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.7 0.16 240);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.72 0.15 150);
 }
 
 @layer base {
@@ -109,18 +109,14 @@
     color: var(--color-foreground);
     font-family: var(--font-display);
     -webkit-font-smoothing: antialiased;
-    background-image:
-      radial-gradient(ellipse 90% 55% at 8% -8%, oklch(0.78 0.1 248 / 0.42), transparent 52%),
-      radial-gradient(ellipse 70% 45% at 98% 0%, oklch(0.82 0.08 210 / 0.38), transparent 48%),
-      radial-gradient(ellipse 50% 35% at 50% 100%, oklch(0.88 0.05 265 / 0.22), transparent 55%),
-      linear-gradient(180deg, oklch(0.97 0.012 245), oklch(0.94 0.018 250));
+    background-image: none;
   }
 
   .dark body {
     background-image:
-      radial-gradient(ellipse 80% 50% at 6% -6%, oklch(0.38 0.08 245 / 0.45), transparent 50%),
-      radial-gradient(ellipse 60% 40% at 100% 0%, oklch(0.34 0.07 220 / 0.38), transparent 48%),
-      linear-gradient(180deg, oklch(0.18 0.03 250), oklch(0.14 0.02 250));
+      radial-gradient(ellipse 80% 50% at 6% -6%, oklch(0.32 0.08 150 / 0.35), transparent 50%),
+      radial-gradient(ellipse 60% 40% at 100% 0%, oklch(0.24 0.05 150 / 0.28), transparent 48%),
+      linear-gradient(180deg, oklch(0.13 0.006 150), oklch(0.09 0 0));
   }
 
   .dark input[type="date"] {
@@ -157,16 +153,16 @@
       linear-gradient(
         180deg,
         color-mix(in oklab, var(--color-surface) 98%, white 2%) 0%,
-        color-mix(in oklab, var(--color-surface) 88%, oklch(0.9 0.04 248) 12%) 100%
+        color-mix(in oklab, var(--color-surface) 88%, oklch(0.94 0.03 150) 12%) 100%
       );
     box-shadow:
       1px 0 0 rgba(255, 255, 255, 0.65) inset,
       12px 0 40px rgba(15, 23, 42, 0.12),
-      4px 0 16px rgba(37, 99, 235, 0.08);
+      4px 0 16px rgba(22, 163, 74, 0.08);
   }
 
   .dark .app-sidebar-3d {
-    background: linear-gradient(180deg, oklch(0.22 0.03 250), oklch(0.18 0.03 250));
+    background: linear-gradient(180deg, oklch(0.16 0.01 150), oklch(0.12 0.006 150));
     box-shadow:
       1px 0 0 rgba(255, 255, 255, 0.06) inset,
       14px 0 42px rgba(0, 0, 0, 0.35);
@@ -197,7 +193,7 @@
       linear-gradient(
         165deg,
         color-mix(in oklab, var(--color-card) 100%, white 0%) 0%,
-        color-mix(in oklab, var(--color-card) 92%, oklch(0.93 0.03 245) 8%) 100%
+        color-mix(in oklab, var(--color-card) 92%, oklch(0.95 0.025 150) 8%) 100%
       );
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.72) inset,
@@ -223,7 +219,7 @@
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.8) inset,
       0 16px 28px rgba(15, 23, 42, 0.1),
-      0 36px 64px rgba(37, 99, 235, 0.16);
+      0 36px 64px rgba(22, 163, 74, 0.16);
   }
 
   .btn-3d {
@@ -263,8 +259,8 @@
       --surface: oklch(1 0 0);
       --card: oklch(1 0 0);
       --popover: oklch(1 0 0);
-      --secondary: oklch(0.97 0.006 245);
-      --muted: oklch(0.97 0.006 245);
+      --secondary: oklch(0.97 0.016 150);
+      --muted: oklch(0.97 0.012 150);
     }
 
     html:not(.dark) body {
@@ -293,7 +289,7 @@
       linear-gradient(
         165deg,
         color-mix(in oklab, var(--color-card) 100%, white 0%) 0%,
-        color-mix(in oklab, var(--color-card) 88%, oklch(0.9 0.04 245) 12%) 100%
+        color-mix(in oklab, var(--color-card) 88%, oklch(0.94 0.03 150) 12%) 100%
       ) !important;
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.78) inset,
@@ -336,7 +332,7 @@
     box-shadow:
       0 1px 0 rgba(255, 255, 255, 0.85) inset,
       0 18px 32px rgba(15, 23, 42, 0.12),
-      0 40px 72px rgba(37, 99, 235, 0.18) !important;
+      0 40px 72px rgba(22, 163, 74, 0.18) !important;
   }
 
   @media (hover: none) {
@@ -514,8 +510,8 @@
   .dark .chat-nav-panel {
     background: linear-gradient(
       180deg,
-      color-mix(in oklch, var(--color-primary) 10%, oklch(0.14 0.02 260)) 0%,
-      oklch(0.12 0.015 260) 100%
+      color-mix(in oklch, var(--color-primary) 10%, oklch(0.13 0.01 150)) 0%,
+      oklch(0.1 0.006 150) 100%
     );
     box-shadow: inset -1px 0 0 color-mix(in oklch, var(--color-primary) 22%, transparent);
   }
@@ -532,10 +528,10 @@
   .dark .chat-insights-panel {
     background: linear-gradient(
       180deg,
-      oklch(0.15 0.02 285) 0%,
-      oklch(0.11 0.018 280) 100%
+      oklch(0.14 0.012 150) 0%,
+      oklch(0.1 0.008 150) 100%
     );
-    box-shadow: inset 1px 0 0 color-mix(in oklch, oklch(0.72 0.12 285) 18%, transparent);
+    box-shadow: inset 1px 0 0 color-mix(in oklch, oklch(0.72 0.12 150) 18%, transparent);
   }
 
   .chat-nav-header {
