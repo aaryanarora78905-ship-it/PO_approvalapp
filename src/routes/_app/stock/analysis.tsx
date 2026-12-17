@@ -357,10 +357,9 @@ function StockAnalysisPage() {
                 this. They are not added into factory opening or closing.
               </p>
               <p>
-                Expand an item for the godown split and the roll cards. The cards follow the roll transfer screen.
-                A roll in Despatch stays on the card until the tax invoice. Rolls already sent to Despatch by the old
-                screen can still show on the card without the same kilograms on the Despatch warehouse. A transfer
-                made with the updated screen puts the kilograms on Despatch and keeps the card.
+                Expand an item for the rolls sitting in each godown on the To date. Each godown shows the roll
+                count and the weight, the same way the roll mail stock list does. Movement is used to work out
+                where the roll was. It is not listed. A roll in Despatch stays on the card until the tax invoice.
               </p>
             </div>
           </SheetContent>
@@ -826,21 +825,46 @@ function ItemBookDetail({
     rollsByPlace.set(r.place, list);
   }
 
+  const bookByPlace = new Map(data.godowns.map((g) => [g.place, g]));
+  const places = [...new Set([...rollsByPlace.keys(), ...data.godowns.map((g) => g.place)])].sort((a, b) => {
+    const aRolls = rollsByPlace.get(a)?.length ?? 0;
+    const bRolls = rollsByPlace.get(b)?.length ?? 0;
+    if (aRolls > 0 && bRolls === 0) return -1;
+    if (bRolls > 0 && aRolls === 0) return 1;
+    return a.localeCompare(b);
+  });
+
   return (
     <div className="space-y-3 rounded-lg border border-border/80 bg-background p-3">
       <p className="text-sm font-medium">
         {company} · {itemName} ({itemCode}) · book total {formatKg(data.totalKg)} kg
       </p>
-      <div className="grid gap-3 lg:grid-cols-2">
-        {data.godowns.map((g) => {
-          const rolls = rollsByPlace.get(g.place) ?? [];
+      <p className="text-xs text-muted-foreground">
+        Rolls in each godown on this date. Count and weight, as on the roll mail. Godowns with rolls are listed first.
+      </p>
+      <div className="space-y-3">
+        {places.map((place) => {
+          const rolls = rollsByPlace.get(place) ?? [];
+          const book = bookByPlace.get(place);
+          const rollKg = rolls.reduce((sum, r) => sum + r.kg, 0);
           return (
-            <div key={g.place} className="rounded-md border border-border/60 p-2">
-              <div className="flex flex-wrap justify-between gap-2 border-b border-border/40 pb-1 text-sm font-medium">
-                <span>{g.place}</span>
-                <span className="tabular-nums">{formatKg(g.kg)} kg</span>
+            <div key={place} className="rounded-md border border-border/60 p-2">
+              <div className="border-b border-border/40 pb-1">
+                <div className="text-sm font-medium">{place}</div>
+                {rolls.length > 0 ? (
+                  <div className="text-sm font-medium tabular-nums">
+                    {rolls.length} roll{rolls.length === 1 ? "" : "s"} · {formatKg(rollKg)} kg
+                  </div>
+                ) : (
+                  <div className="text-sm tabular-nums text-muted-foreground">
+                    0 rolls · book {formatKg(book?.kg ?? 0)} kg
+                  </div>
+                )}
               </div>
-              {g.note && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{g.note}</p>}
+              {book?.note && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{book.note}</p>}
+              {rolls.length > 0 && book && Math.abs(book.kg - rollKg) > 0.05 && (
+                <p className="mt-1 text-xs text-muted-foreground">Warehouse book {formatKg(book.kg)} kg</p>
+              )}
               {rolls.length > 0 ? (
                 <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto text-xs">
                   {rolls.map((r) => (
@@ -850,14 +874,7 @@ function ItemBookDetail({
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p className="mt-2 text-xs text-muted-foreground">No roll cards in this godown.</p>
-              )}
-              {rolls.length > 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {rolls.length} roll{rolls.length === 1 ? "" : "s"}
-                </p>
-              )}
+              ) : null}
             </div>
           );
         })}
