@@ -52,6 +52,7 @@ import { Route as AppPnlRouteImport } from './routes/_app/pnl'
 import { Route as AppPnlResultRouteImport } from './routes/_app/pnl-result'
 import { Route as AppProfileRouteImport } from './routes/_app/profile'
 import { Route as AppReconciliationRouteImport } from './routes/_app/reconciliation'
+import { Route as AppRmReportsRouteImport } from './routes/_app/rm-reports'
 import { Route as AppSalesDashboardRouteImport } from './routes/_app/sales-dashboard'
 import { Route as AppTdsRouteImport } from './routes/_app/tds'
 import { Route as AppWorkordersRouteImport } from './routes/_app/workorders'
@@ -297,6 +298,11 @@ const AppReconciliationRoute = AppReconciliationRouteImport.update({
   path: '/reconciliation',
   getParentRoute: () => AppRoute,
 } as any)
+const AppRmReportsRoute = AppRmReportsRouteImport.update({
+  id: '/rm-reports',
+  path: '/rm-reports',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSalesDashboardRoute = AppSalesDashboardRouteImport.update({
   id: '/sales-dashboard',
   path: '/sales-dashboard',
@@ -497,6 +503,7 @@ export interface FileRoutesByFullPath {
   '/pnl-result': typeof AppPnlResultRoute
   '/profile': typeof AppProfileRoute
   '/reconciliation': typeof AppReconciliationRoute
+  '/rm-reports': typeof AppRmReportsRoute
   '/sales-dashboard': typeof AppSalesDashboardRoute
   '/tds': typeof AppTdsRouteWithChildren
   '/workorders': typeof AppWorkordersRoute
@@ -570,6 +577,7 @@ export interface FileRoutesByTo {
   '/pnl-result': typeof AppPnlResultRoute
   '/profile': typeof AppProfileRoute
   '/reconciliation': typeof AppReconciliationRoute
+  '/rm-reports': typeof AppRmReportsRoute
   '/sales-dashboard': typeof AppSalesDashboardRoute
   '/tds': typeof AppTdsRouteWithChildren
   '/workorders': typeof AppWorkordersRoute
@@ -646,6 +654,7 @@ export interface FileRoutesById {
   '/_app/pnl-result': typeof AppPnlResultRoute
   '/_app/profile': typeof AppProfileRoute
   '/_app/reconciliation': typeof AppReconciliationRoute
+  '/_app/rm-reports': typeof AppRmReportsRoute
   '/_app/sales-dashboard': typeof AppSalesDashboardRoute
   '/_app/tds': typeof AppTdsRouteWithChildren
   '/_app/workorders': typeof AppWorkordersRoute
@@ -722,6 +731,7 @@ export interface FileRouteTypes {
     | '/pnl-result'
     | '/profile'
     | '/reconciliation'
+    | '/rm-reports'
     | '/sales-dashboard'
     | '/tds'
     | '/workorders'
@@ -795,6 +805,7 @@ export interface FileRouteTypes {
     | '/pnl-result'
     | '/profile'
     | '/reconciliation'
+    | '/rm-reports'
     | '/sales-dashboard'
     | '/tds'
     | '/workorders'
@@ -870,6 +881,7 @@ export interface FileRouteTypes {
     | '/_app/pnl-result'
     | '/_app/profile'
     | '/_app/reconciliation'
+    | '/_app/rm-reports'
     | '/_app/sales-dashboard'
     | '/_app/tds'
     | '/_app/workorders'
@@ -1212,6 +1224,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppReconciliationRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/rm-reports': {
+      id: '/_app/rm-reports'
+      path: '/rm-reports'
+      fullPath: '/rm-reports'
+      preLoaderRoute: typeof AppRmReportsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/sales-dashboard': {
       id: '/_app/sales-dashboard'
       path: '/sales-dashboard'
@@ -1535,6 +1554,7 @@ interface AppRouteChildren {
   AppPnlResultRoute: typeof AppPnlResultRoute
   AppProfileRoute: typeof AppProfileRoute
   AppReconciliationRoute: typeof AppReconciliationRoute
+  AppRmReportsRoute: typeof AppRmReportsRoute
   AppSalesDashboardRoute: typeof AppSalesDashboardRoute
   AppTdsRoute: typeof AppTdsRouteWithChildren
   AppWorkordersRoute: typeof AppWorkordersRoute
@@ -1592,6 +1612,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPnlResultRoute: AppPnlResultRoute,
   AppProfileRoute: AppProfileRoute,
   AppReconciliationRoute: AppReconciliationRoute,
+  AppRmReportsRoute: AppRmReportsRoute,
   AppSalesDashboardRoute: AppSalesDashboardRoute,
   AppTdsRoute: AppTdsRouteWithChildren,
   AppWorkordersRoute: AppWorkordersRoute,
