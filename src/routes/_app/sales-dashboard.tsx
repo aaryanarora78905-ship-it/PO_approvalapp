@@ -9,6 +9,7 @@ import { SalesSummaryTables } from "@/components/sales/SalesSummaryTables";
 import { SalesExportAnalysis } from "@/components/sales/SalesExportAnalysis";
 import { SalesMonthOnMonth } from "@/components/sales/SalesMonthOnMonth";
 import { SalesTopSuppliers } from "@/components/sales/SalesTopSuppliers";
+import { SalesIntercompanySales } from "@/components/sales/SalesIntercompanySales";
 import { FibcProductionMom } from "@/components/sales/FibcProductionMom";
 import {
   DEFAULT_SALES_FILTERS,
@@ -21,6 +22,7 @@ import {
   getTopExportCustomers,
   getTopSuppliers,
   getFibcProductionMonthly,
+  getIntercompanySalesProducts,
 } from "@/lib/sales-dashboard-api";
 import type {
   SalesDashboardFilters,
@@ -62,6 +64,7 @@ const SALES_PAGES: { id: SalesDashboardSalesPage; label: string }[] = [
   { id: "export-analysis", label: "Export analysis" },
   { id: "month-on-month", label: "Month on Month" },
   { id: "top-suppliers", label: "Top 50 suppliers" },
+  { id: "intercompany-sales", label: "Intercompany sales" },
 ];
 
 function SalesDashboardPage() {
@@ -75,8 +78,10 @@ function SalesDashboardPage() {
   const isExportAnalysis = salesPage === "export-analysis";
   const isMonthOnMonth = salesPage === "month-on-month";
   const isTopSuppliers = salesPage === "top-suppliers";
+  const isIntercompanySales = salesPage === "intercompany-sales";
   const companyFilter = filters.company?.trim() || "All Companies";
-  const includeIntercompany = filters.includeIntercompany;
+  // Overview and sales tabs stay on excluded intercompany; IC detail is the Intercompany sales tab.
+  const includeIntercompany = false;
 
   /**
    * Export analysis dates — follow the global Period/Date From/To by default so Custom
@@ -106,6 +111,7 @@ function SalesDashboardPage() {
   const showExportQueries = showSalesContent && isExportAnalysis && !isPurchase;
   const showMomQueries = showSalesContent && isMonthOnMonth;
   const showTopSuppliersQueries = showSalesContent && isTopSuppliers;
+  const showIntercompanyQueries = showSalesContent && isIntercompanySales && !isPurchase;
 
   const kpisQuery = useQuery({
     queryKey: [
@@ -362,6 +368,25 @@ function SalesDashboardPage() {
     ...queryOptions,
   });
 
+  const intercompanySalesQuery = useQuery({
+    queryKey: [
+      "sales-intercompany-products",
+      companyFilter,
+      filters.dateFrom,
+      filters.dateTo,
+      refreshToken,
+    ],
+    queryFn: () =>
+      getIntercompanySalesProducts({
+        company: companyFilter,
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+        refresh: bypassCacheRef.current,
+      }),
+    enabled: showIntercompanyQueries,
+    ...queryOptions,
+  });
+
   useEffect(() => {
     const busy = isFibcSection
       ? fibcProdQuery.isFetching
@@ -371,12 +396,14 @@ function SalesDashboardPage() {
           ? momQuery.isFetching
           : isTopSuppliers
             ? top50SuppliersQuery.isFetching
-            : kpisQuery.isFetching ||
-              trendQuery.isFetching ||
-              tablesQuery.isFetching ||
-              overviewExportQuery.isFetching ||
-              overviewDomesticQuery.isFetching ||
-              suppliersQuery.isFetching;
+            : isIntercompanySales
+              ? intercompanySalesQuery.isFetching
+              : kpisQuery.isFetching ||
+                trendQuery.isFetching ||
+                tablesQuery.isFetching ||
+                overviewExportQuery.isFetching ||
+                overviewDomesticQuery.isFetching ||
+                suppliersQuery.isFetching;
     if (busy) return;
     bypassCacheRef.current = false;
   }, [
@@ -384,6 +411,7 @@ function SalesDashboardPage() {
     isExportAnalysis,
     isMonthOnMonth,
     isTopSuppliers,
+    isIntercompanySales,
     kpisQuery.isFetching,
     trendQuery.isFetching,
     tablesQuery.isFetching,
@@ -393,6 +421,7 @@ function SalesDashboardPage() {
     domesticCustomersQuery.isFetching,
     suppliersQuery.isFetching,
     top50SuppliersQuery.isFetching,
+    intercompanySalesQuery.isFetching,
     fibcProdQuery.isFetching,
     momQuery.isFetching,
   ]);
@@ -401,7 +430,7 @@ function SalesDashboardPage() {
   const kpis = kpisQuery.data;
 
   function patchFilters(next: Partial<SalesDashboardFilters>) {
-    setFilters((prev) => ({ ...prev, ...next }));
+    setFilters((prev) => ({ ...prev, ...next, includeIntercompany: false }));
   }
 
   const summary = useMemo<SalesDashboardSummary>(() => {
@@ -430,12 +459,14 @@ function SalesDashboardPage() {
         ? momQuery.isFetching
         : isTopSuppliers
           ? top50SuppliersQuery.isFetching
-          : kpisQuery.isFetching ||
-            trendQuery.isFetching ||
-            tablesQuery.isFetching ||
-            overviewExportQuery.isFetching ||
-            overviewDomesticQuery.isFetching ||
-            suppliersQuery.isFetching;
+          : isIntercompanySales
+            ? intercompanySalesQuery.isFetching
+            : kpisQuery.isFetching ||
+              trendQuery.isFetching ||
+              tablesQuery.isFetching ||
+              overviewExportQuery.isFetching ||
+              overviewDomesticQuery.isFetching ||
+              suppliersQuery.isFetching;
 
   const overviewTablesLoading =
     (overviewExportQuery.isFetching && !overviewExportQuery.data) ||
@@ -461,7 +492,9 @@ function SalesDashboardPage() {
                 ? "Month-by-month sales (or purchase) with MoM change. Same EBIDTA Amount basis as KPI totals; Excel download available."
                 : isTopSuppliers
                   ? "Top 50 suppliers by purchase with name, contact and email. Use company filter (including All Companies) above."
-                  : "Live ERP figures. Switch to Incl. intercompany for the same KPIs with IC, and tick companies to combine units."}
+                  : isIntercompanySales
+                    ? "Intercompany sales only: from company, to company, type, product, quantity and amount. Same-company inter-unit transfers are excluded."
+                    : "Live ERP figures excluding intercompany. Tick companies to combine units. Intercompany sales are on their own tab."}
         </p>
       </div>
 
@@ -659,6 +692,49 @@ function SalesDashboardPage() {
                     : null
                 }
               />
+            </>
+          ) : isIntercompanySales ? (
+            <>
+              {isPurchase ? (
+                <p className="text-sm text-muted-foreground">
+                  Intercompany sales are available for Sales category. Switch Category to Sales above.
+                </p>
+              ) : (
+                <>
+                  {intercompanySalesQuery.isFetching && !intercompanySalesQuery.data && (
+                    <div
+                      className="flex items-center gap-2 text-xs text-muted-foreground"
+                      aria-live="polite"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      Loading intercompany sales…
+                    </div>
+                  )}
+                  {isRefreshing && intercompanySalesQuery.data && (
+                    <div
+                      className="flex items-center gap-2 text-xs text-muted-foreground"
+                      aria-live="polite"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                      Updating intercompany sales…
+                    </div>
+                  )}
+                  <SalesIntercompanySales
+                    items={intercompanySalesQuery.data?.items ?? []}
+                    totalQuantity={intercompanySalesQuery.data?.totalQuantity ?? 0}
+                    totalAmount={intercompanySalesQuery.data?.totalAmount ?? 0}
+                    source={intercompanySalesQuery.data?.source}
+                    loading={intercompanySalesQuery.isFetching && !intercompanySalesQuery.data}
+                    error={
+                      intercompanySalesQuery.isError
+                        ? intercompanySalesQuery.error instanceof Error
+                          ? intercompanySalesQuery.error.message
+                          : "Failed to load intercompany sales"
+                        : null
+                    }
+                  />
+                </>
+              )}
             </>
           ) : (
             <>
