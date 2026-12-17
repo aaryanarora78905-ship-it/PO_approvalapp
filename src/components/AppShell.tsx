@@ -158,10 +158,9 @@ export function AppShell() {
   }, [path, user?.username, navigate]);
   useEffect(() => {
     const stored = localStorage.getItem("po-theme");
-    if (stored === "dark" || (!stored && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
-      document.documentElement.classList.add("dark");
-      setDark(true);
-    }
+    const isDark = stored === "dark" || (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", isDark);
+    setDark(isDark);
   }, []);
 
   useEffect(() => {
