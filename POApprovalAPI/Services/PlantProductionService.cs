@@ -99,7 +99,9 @@ public class PlantProductionService
         }
 
         var bobbins = await Stock(conn, company, "Loom Godown", ct);
-        return new { allocations, bobbins, fgItems };
+        // Preview only (ERP RollNo() on loom select); the number is re-read inside the save transaction.
+        var next = await NextRollPrefix(conn, null, company, "Loom", onDate, ct);
+        return new { allocations, bobbins, fgItems, nextRollNo = $"{next.stem}-{next.index:00000}" };
     }
 
     public async Task<object> GetLaminationRollsAsync(string company, DateTime onDate, CancellationToken ct)
@@ -276,11 +278,28 @@ public class PlantProductionService
             await AssertDateOpen(conn, tx, request.Company, request.EntryDate, ct);
             var approved = await IsGodownApprover(conn, tx, request.Company, "Loom Godown", request.UserName, ct);
             var status = approved ? "Approved" : "Pending";
-            var recordLogId = request.RecordLogId is > 0
-                ? request.RecordLogId.Value
+            var isUpdate = request.RecordLogId is > 0;
+            // ERP save(false) numbers every roll fresh from RollNo(); save(true) keeps each row's roll no.
+            if (!isUpdate)
+                foreach (var roll in rolls) roll.RollNo = "";
+            var kept = rolls.Where(r => !string.IsNullOrWhiteSpace(r.RollNo)).Select(r => r.RollNo.Trim()).ToList();
+            if (kept.Count != kept.Distinct(StringComparer.OrdinalIgnoreCase).Count())
+                throw new ArgumentException("The same roll no appears twice in this entry.");
+
+            // Next index must be read before the entry's own rows are reversed, otherwise a roll added
+            // while editing can be handed a roll no that is still kept on another row of this entry.
+            var prefix = await NextRollPrefix(conn, tx, request.Company, "Loom", request.EntryDate, ct);
+            var index = Math.Max(prefix.index, kept
+                .Where(r => r.StartsWith(prefix.stem + "-", StringComparison.OrdinalIgnoreCase))
+                .Select(IndexOf)
+                .DefaultIfEmpty(0)
+                .Max() + 1);
+
+            var recordLogId = isUpdate
+                ? request.RecordLogId!.Value
                 : await SaveRecordLog(conn, tx, request.UserName, request.Company, "Loom Production Entry", ct);
 
-            if (request.RecordLogId is > 0)
+            if (isUpdate)
                 await ReverseLoom(conn, tx, request.Company, recordLogId, ct);
 
             var groups = new Dictionary<string, (string name, decimal qty)>(StringComparer.OrdinalIgnoreCase);
@@ -301,8 +320,6 @@ public class PlantProductionService
                     throw new InvalidOperationException($"Consumption is above Loom Godown stock for {pair.Value.name}.");
             }
 
-            var prefix = await NextRollPrefix(conn, tx, request.Company, "Loom", request.EntryDate, ct);
-            var index = prefix.index;
             var saved = new List<string>();
             foreach (var roll in rolls)
             {
@@ -930,7 +947,7 @@ public class PlantProductionService
         return found;
     }
 
-    private static async Task<(string stem, int index)> NextRollPrefix(SqlConnection conn, SqlTransaction tx, string company, string kind, DateTime date, CancellationToken ct)
+    private static async Task<(string stem, int index)> NextRollPrefix(SqlConnection conn, SqlTransaction? tx, string company, string kind, DateTime date, CancellationToken ct)
     {
         var code = await ScalarString(conn, tx, "SELECT TOP 1 ISNULL(IndentCode, '') FROM FactoryInfo WHERE Name = @c", ct, ("@c", company));
         var month = "ABCDEFGHIJKL"[date.Month - 1];
