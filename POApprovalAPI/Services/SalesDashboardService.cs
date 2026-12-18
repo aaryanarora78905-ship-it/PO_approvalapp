@@ -1654,6 +1654,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
             });
 
         var slice = await ResolveSliceCompaniesAsync(company);
+        var groupMap = await GetOrLoadIcGroupMapAsync(refresh);
         var rows = FilterByCompany(loaded.Rows, slice, r => r.FromCompany)
             .Select(r =>
             {
@@ -1673,6 +1674,8 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
                 CompanyName = r.FromCompany,
                 FromCompany = r.FromCompany,
                 ToCompany = r.ToCompany,
+                FromGroup = groupMap.SellerGroup(r.FromCompany),
+                ToGroup = groupMap.BuyerGroup(r.FromCompany, r.ToCompany),
                 SaleType = r.SaleType,
                 Deptt = r.Deptt,
                 ProductName = r.ProductName,
@@ -2036,6 +2039,137 @@ GROUP BY
     {
         public List<IntercompanySalesProductLeaf> Rows { get; set; } = new();
         public string Source { get; set; } = "";
+    }
+
+    private const string IcUnmappedGroup = "Unmapped";
+
+    /// <summary>
+    /// Group companies from FactoryInfo.GroupName (same source as GroupCompanySql and Intercompany transactions).
+    /// Buyer ledgers resolve through Ac_InterCompanyLedger (book unit + ledger → FactoryInfo company).
+    /// </summary>
+    private Task<IcGroupMap> GetOrLoadIcGroupMapAsync(bool refresh) =>
+        CachedAsync("sales-ic-group-map-v1", refresh, LoadIcGroupMapAsync, MetaCacheTtl);
+
+    private async Task<IcGroupMap> LoadIcGroupMapAsync()
+    {
+        const string factorySql = """
+            SELECT LTRIM(RTRIM(Name)) AS Name, LTRIM(RTRIM(GroupName)) AS GroupName
+            FROM dbo.FactoryInfo WITH (NOLOCK)
+            WHERE NULLIF(LTRIM(RTRIM(Name)), N'') IS NOT NULL
+              AND NULLIF(LTRIM(RTRIM(GroupName)), N'') IS NOT NULL
+            """;
+        const string ledgerSql = """
+            SELECT DISTINCT
+                LTRIM(RTRIM(l.CompanyName)) AS BookUnit,
+                LTRIM(RTRIM(l.LedgerName)) AS LedgerName,
+                LTRIM(RTRIM(fi.GroupName)) AS GroupName
+            FROM dbo.Ac_InterCompanyLedger ac WITH (NOLOCK)
+            INNER JOIN dbo.LedgerMaster l WITH (NOLOCK) ON ac.LedgerId = l.SrNo
+            INNER JOIN dbo.FactoryInfo fi WITH (NOLOCK) ON fi.SrNo = ac.InterCompanyID
+            WHERE NULLIF(LTRIM(RTRIM(fi.GroupName)), N'') IS NOT NULL
+            """;
+
+        using var connection = _database.CreateConnection();
+        if (connection.State != ConnectionState.Open)
+            connection.Open();
+
+        var factories = (await connection.QueryAsync<IcGroupRow>(factorySql, commandTimeout: QueryTimeoutSeconds)).ToList();
+        List<IcGroupRow> ledgers;
+        try
+        {
+            ledgers = (await connection.QueryAsync<IcGroupRow>(ledgerSql, commandTimeout: QueryTimeoutSeconds)).ToList();
+        }
+        catch (SqlException)
+        {
+            ledgers = new List<IcGroupRow>();
+        }
+
+        return new IcGroupMap(factories, ledgers);
+    }
+
+    private sealed class IcGroupRow
+    {
+        public string? BookUnit { get; set; }
+        public string? LedgerName { get; set; }
+        public string? Name { get; set; }
+        public string? GroupName { get; set; }
+    }
+
+    private sealed class IcGroupMap
+    {
+        private readonly Dictionary<string, string> _companyGroup = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _bookLedgerGroup = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<string>> _ledgerGroups = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<string>> _normalizedGroups = new(StringComparer.Ordinal);
+
+        public IcGroupMap(IEnumerable<IcGroupRow> factories, IEnumerable<IcGroupRow> ledgers)
+        {
+            foreach (var f in factories)
+            {
+                var name = (f.Name ?? "").Trim();
+                var group = (f.GroupName ?? "").Trim();
+                if (name.Length == 0 || group.Length == 0) continue;
+                _companyGroup.TryAdd(name, group);
+                AddTo(_normalizedGroups, NormalizeCompanyName(name), group);
+            }
+
+            foreach (var l in ledgers)
+            {
+                var ledger = (l.LedgerName ?? "").Trim();
+                var group = (l.GroupName ?? "").Trim();
+                if (ledger.Length == 0 || group.Length == 0) continue;
+                _bookLedgerGroup.TryAdd($"{(l.BookUnit ?? "").Trim()}\u001f{ledger}", group);
+                AddTo(_ledgerGroups, ledger, group);
+            }
+        }
+
+        public string SellerGroup(string company)
+        {
+            var name = (company ?? "").Trim();
+            return _companyGroup.TryGetValue(name, out var group) ? group : name;
+        }
+
+        public string BuyerGroup(string bookUnit, string ledger)
+        {
+            var name = (ledger ?? "").Trim();
+            if (name.Length == 0) return IcUnmappedGroup;
+            if (_bookLedgerGroup.TryGetValue($"{(bookUnit ?? "").Trim()}\u001f{name}", out var exact))
+                return exact;
+            if (_ledgerGroups.TryGetValue(name, out var byLedger) && byLedger.Count == 1)
+                return byLedger.First();
+            if (_companyGroup.TryGetValue(name, out var byCompany))
+                return byCompany;
+            var normalized = NormalizeCompanyName(name);
+            if (normalized.Length > 0
+                && _normalizedGroups.TryGetValue(normalized, out var byName)
+                && byName.Count == 1)
+                return byName.First();
+            return IcUnmappedGroup;
+        }
+
+        private static void AddTo(Dictionary<string, HashSet<string>> map, string key, string group)
+        {
+            if (key.Length == 0) return;
+            if (!map.TryGetValue(key, out var set))
+            {
+                set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                map[key] = set;
+            }
+            set.Add(group);
+        }
+
+        /// <summary>Strips ledger suffixes (-Sales), unit text, brackets and Ltd/Limited/Pvt variants.</summary>
+        private static string NormalizeCompanyName(string value)
+        {
+            var s = value.ToLowerInvariant();
+            s = Regex.Replace(s, @"\(.*?\)", " ");
+            s = Regex.Replace(s, @"\bunit\s*[-:.]?\s*([ivx]+|\d+)\b", " ");
+            s = Regex.Replace(s, @"\b(sales|sale|a/c|account)\b", " ");
+            s = Regex.Replace(s, @"\blimited\b", "ltd");
+            s = Regex.Replace(s, @"\bprivate\b", "pvt");
+            s = Regex.Replace(s, @"[^a-z0-9]+", " ");
+            return Regex.Replace(s, @"\s+", " ").Trim();
+        }
     }
 
     /// <summary>
@@ -3935,6 +4069,10 @@ public class IntercompanySalesProductRowDto
     public string CompanyName { get; set; } = "";
     public string FromCompany { get; set; } = "";
     public string ToCompany { get; set; } = "";
+    /// <summary>FactoryInfo.GroupName of the selling company (falls back to the company name, as elsewhere).</summary>
+    public string FromGroup { get; set; } = "";
+    /// <summary>FactoryInfo.GroupName of the buyer ledger via Ac_InterCompanyLedger; "Unmapped" when unresolved.</summary>
+    public string ToGroup { get; set; } = "";
     public string SaleType { get; set; } = "";
     public string Deptt { get; set; } = "";
     public string ProductName { get; set; } = "";

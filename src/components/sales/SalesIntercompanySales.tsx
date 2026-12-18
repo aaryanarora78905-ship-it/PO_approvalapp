@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { ArrowLeftRight, Boxes, Loader2, Search, X } from "lucide-react";
+import { ArrowLeftRight, Boxes, LayoutDashboard, List, Loader2, Search, X } from "lucide-react";
 import type { IntercompanySalesProductItem } from "@/lib/sales-dashboard-types";
 import { formatSalesCurrency, formatSalesQuantity } from "@/lib/sales-dashboard-api";
 import { SearchableSelect } from "@/components/SearchableSelect";
+import { SalesIntercompanySummaryReport } from "@/components/sales/SalesIntercompanySummaryReport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +32,7 @@ const DEPT_ORDER = ["RM", "SF", "FG"] as const;
 
 type SaleTypeFilter = "all" | "Domestic" | "Export";
 type DeptFilter = "all" | "RM" | "SF" | "FG";
+type ViewMode = "summary" | "detail";
 
 function uniqueSorted(values: string[]) {
   return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean))).sort((a, b) =>
@@ -145,24 +147,43 @@ export function SalesIntercompanySales({
   loading = false,
   error = null,
 }: SalesIntercompanySalesProps) {
+  const [fromGroup, setFromGroup] = useState("");
+  const [toGroup, setToGroup] = useState("");
   const [fromCompany, setFromCompany] = useState("");
   const [toCompany, setToCompany] = useState("");
   const [saleType, setSaleType] = useState<SaleTypeFilter>("all");
   const [deptt, setDeptt] = useState<DeptFilter>("all");
   const [productQuery, setProductQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [view, setView] = useState<ViewMode>("summary");
 
-  const fromOptions = useMemo(
-    () => uniqueSorted(items.map((r) => r.fromCompany)).map((v) => ({ value: v, label: v })),
+  const fromGroupOptions = useMemo(
+    () => uniqueSorted(items.map((r) => r.fromGroup)).map((v) => ({ value: v, label: v })),
     [items],
   );
-  const toOptions = useMemo(
-    () => uniqueSorted(items.map((r) => r.toCompany)).map((v) => ({ value: v, label: v })),
+  const toGroupOptions = useMemo(
+    () => uniqueSorted(items.map((r) => r.toGroup)).map((v) => ({ value: v, label: v })),
     [items],
+  );
+  const fromOptions = useMemo(
+    () =>
+      uniqueSorted(
+        items.filter((r) => !fromGroup || r.fromGroup === fromGroup).map((r) => r.fromCompany),
+      ).map((v) => ({ value: v, label: v })),
+    [items, fromGroup],
+  );
+  const toOptions = useMemo(
+    () =>
+      uniqueSorted(
+        items.filter((r) => !toGroup || r.toGroup === toGroup).map((r) => r.toCompany),
+      ).map((v) => ({ value: v, label: v })),
+    [items, toGroup],
   );
 
   const matchesBaseFilters = (row: IntercompanySalesProductItem) => {
     const q = productQuery.trim().toLowerCase();
+    if (fromGroup && row.fromGroup !== fromGroup) return false;
+    if (toGroup && row.toGroup !== toGroup) return false;
     if (fromCompany && row.fromCompany !== fromCompany) return false;
     if (toCompany && row.toCompany !== toCompany) return false;
     if (saleType !== "all" && row.saleType !== saleType) return false;
@@ -172,7 +193,7 @@ export function SalesIntercompanySales({
 
   const baseFiltered = useMemo(
     () => items.filter(matchesBaseFilters),
-    [items, fromCompany, toCompany, saleType, productQuery],
+    [items, fromGroup, toGroup, fromCompany, toCompany, saleType, productQuery],
   );
 
   const filtered = useMemo(
@@ -216,9 +237,13 @@ export function SalesIntercompanySales({
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
   const filtersActive =
-    Boolean(fromCompany || toCompany || productQuery.trim()) || saleType !== "all" || deptt !== "all";
+    Boolean(fromGroup || toGroup || fromCompany || toCompany || productQuery.trim()) ||
+    saleType !== "all" ||
+    deptt !== "all";
 
   function resetFilters() {
+    setFromGroup("");
+    setToGroup("");
     setFromCompany("");
     setToCompany("");
     setSaleType("all");
@@ -232,6 +257,20 @@ export function SalesIntercompanySales({
       setter(value);
       setPage(0);
     };
+  }
+
+  function selectFromGroup(group: string) {
+    setFromGroup(group);
+    if (group && fromCompany && !items.some((r) => r.fromGroup === group && r.fromCompany === fromCompany))
+      setFromCompany("");
+    setPage(0);
+  }
+
+  function selectToGroup(group: string) {
+    setToGroup(group);
+    if (group && toCompany && !items.some((r) => r.toGroup === group && r.toCompany === toCompany))
+      setToCompany("");
+    setPage(0);
   }
 
   return (
@@ -322,7 +361,31 @@ export function SalesIntercompanySales({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="min-w-0 space-y-1.5">
+              <Label>From group</Label>
+              <SearchableSelect
+                options={fromGroupOptions}
+                value={fromGroup}
+                onChange={selectFromGroup}
+                placeholder="All selling groups"
+                emptyOptionLabel="All selling groups"
+                searchPlaceholder="Search group…"
+                disabled={loading && items.length === 0}
+              />
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <Label>To group</Label>
+              <SearchableSelect
+                options={toGroupOptions}
+                value={toGroup}
+                onChange={selectToGroup}
+                placeholder="All buying groups"
+                emptyOptionLabel="All buying groups"
+                searchPlaceholder="Search group…"
+                disabled={loading && items.length === 0}
+              />
+            </div>
             <div className="min-w-0 space-y-1.5">
               <Label>From company</Label>
               <SearchableSelect
@@ -386,6 +449,43 @@ export function SalesIntercompanySales({
               />
             </div>
           </div>
+
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              className="grid w-full grid-cols-2 rounded-xl border border-border bg-muted/40 p-1 sm:w-auto"
+              role="tablist"
+              aria-label="Intercompany view"
+            >
+              {(
+                [
+                  { id: "summary", label: "Summary report", icon: LayoutDashboard },
+                  { id: "detail", label: "Detailed lines", icon: List },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === id}
+                  onClick={() => setView(id)}
+                  className={cn(
+                    "inline-flex min-h-10 touch-manipulation items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors sm:text-sm",
+                    view === id
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                  )}
+                >
+                  <Icon className="h-4 w-4" aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground sm:text-xs">
+              {view === "summary"
+                ? "Totals reflect the active filters and match the cards above."
+                : `${filtered.length.toLocaleString("en-IN")} product lines · ${PAGE_SIZE} per page`}
+            </p>
+          </div>
         </header>
 
         {error ? (
@@ -411,6 +511,28 @@ export function SalesIntercompanySales({
               </Button>
             )}
           </div>
+        ) : view === "summary" ? (
+          <SalesIntercompanySummaryReport
+            rows={filtered}
+            active={{ fromGroup, toGroup, fromCompany, toCompany }}
+            onSelectGroupFlow={(from, to) => {
+              setFromGroup(from);
+              setToGroup(to);
+              setFromCompany("");
+              setToCompany("");
+              setPage(0);
+            }}
+            onSelectFromGroup={selectFromGroup}
+            onSelectToGroup={selectToGroup}
+            onSelectPair={(from, to) => {
+              setFromCompany(from);
+              setToCompany(to);
+              setPage(0);
+            }}
+            onSelectFrom={patchPageReset(setFromCompany)}
+            onSelectTo={patchPageReset(setToCompany)}
+            onViewDetails={() => setView("detail")}
+          />
         ) : (
           <>
             <div className="space-y-2 p-3 sm:hidden">
