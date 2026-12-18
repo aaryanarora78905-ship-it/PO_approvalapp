@@ -73,6 +73,7 @@ import { Route as AppTds94cRouteImport } from './routes/_app/tds.94c'
 import { Route as AppTds94aRouteImport } from './routes/_app/tds.94a'
 import { Route as AppStockWarehouseTransferRouteImport } from './routes/_app/stock/warehouse-transfer'
 import { Route as AppStockWarehouseItemTransferRouteImport } from './routes/_app/stock/warehouse-item-transfer'
+import { Route as AppStockLaminationRouteImport } from './routes/_app/stock/lamination'
 import { Route as AppStockAnalysisRouteImport } from './routes/_app/stock/analysis'
 import { Route as AppPoPoNoRouteImport } from './routes/_app/po.$poNo'
 import { Route as AppPaymentPaymentNoRouteImport } from './routes/_app/payment.$paymentNo'
@@ -97,12 +98,16 @@ import { Route as AppBankRequirementsBobLodgementRouteImport } from './routes/_a
 import { Route as AppAdvancePaymentPaymentNoRouteImport } from './routes/_app/advance-payment.$paymentNo'
 import { Route as AppStockMrnIndexRouteImport } from './routes/_app/stock/mrn/index'
 import { Route as AppStockMrnWithoutPoRouteImport } from './routes/_app/stock/mrn/without-po'
+import { Route as AppStockMrnSalesReturnRouteImport } from './routes/_app/stock/mrn/sales-return'
 import { Route as AppStockMrnRollInwardRouteImport } from './routes/_app/stock/mrn/roll-inward'
 import { Route as AppStockMrnPiWithoutIndentRouteImport } from './routes/_app/stock/mrn/pi-without-indent'
 import { Route as AppStockMrnMultiPoWithoutIndentRouteImport } from './routes/_app/stock/mrn/multi-po-without-indent'
 import { Route as AppStockMrnMultiPoRouteImport } from './routes/_app/stock/mrn/multi-po'
 import { Route as AppStockMrnMultiIndentRouteImport } from './routes/_app/stock/mrn/multi-indent'
+import { Route as AppStockMrnJroRouteImport } from './routes/_app/stock/mrn/jro'
+import { Route as AppStockMrnJobworkRouteImport } from './routes/_app/stock/mrn/jobwork'
 import { Route as AppStockMrnCancelRouteImport } from './routes/_app/stock/mrn/cancel'
+import { Route as AppStockMrnBillDateRouteImport } from './routes/_app/stock/mrn/bill-date'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -425,6 +430,11 @@ const AppStockWarehouseItemTransferRoute =
     path: '/stock/warehouse-item-transfer',
     getParentRoute: () => AppRoute,
   } as any)
+const AppStockLaminationRoute = AppStockLaminationRouteImport.update({
+  id: '/stock/lamination',
+  path: '/stock/lamination',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppStockAnalysisRoute = AppStockAnalysisRouteImport.update({
   id: '/stock/analysis',
   path: '/stock/analysis',
@@ -551,6 +561,11 @@ const AppStockMrnWithoutPoRoute = AppStockMrnWithoutPoRouteImport.update({
   path: '/stock/mrn/without-po',
   getParentRoute: () => AppRoute,
 } as any)
+const AppStockMrnSalesReturnRoute = AppStockMrnSalesReturnRouteImport.update({
+  id: '/stock/mrn/sales-return',
+  path: '/stock/mrn/sales-return',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppStockMrnRollInwardRoute = AppStockMrnRollInwardRouteImport.update({
   id: '/stock/mrn/roll-inward',
   path: '/stock/mrn/roll-inward',
@@ -578,9 +593,24 @@ const AppStockMrnMultiIndentRoute = AppStockMrnMultiIndentRouteImport.update({
   path: '/stock/mrn/multi-indent',
   getParentRoute: () => AppRoute,
 } as any)
+const AppStockMrnJroRoute = AppStockMrnJroRouteImport.update({
+  id: '/stock/mrn/jro',
+  path: '/stock/mrn/jro',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStockMrnJobworkRoute = AppStockMrnJobworkRouteImport.update({
+  id: '/stock/mrn/jobwork',
+  path: '/stock/mrn/jobwork',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppStockMrnCancelRoute = AppStockMrnCancelRouteImport.update({
   id: '/stock/mrn/cancel',
   path: '/stock/mrn/cancel',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStockMrnBillDateRoute = AppStockMrnBillDateRouteImport.update({
+  id: '/stock/mrn/bill-date',
+  path: '/stock/mrn/bill-date',
   getParentRoute: () => AppRoute,
 } as any)
 
@@ -657,6 +687,7 @@ export interface FileRoutesByFullPath {
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
   '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/lamination': typeof AppStockLaminationRoute
   '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
@@ -670,12 +701,16 @@ export interface FileRoutesByFullPath {
   '/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/bom/': typeof AppBomIndexRoute
   '/invoice/': typeof AppInvoiceIndexRoute
+  '/stock/mrn/bill-date': typeof AppStockMrnBillDateRoute
   '/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/stock/mrn/jobwork': typeof AppStockMrnJobworkRoute
+  '/stock/mrn/jro': typeof AppStockMrnJroRoute
   '/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
   '/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
   '/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
   '/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
   '/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/stock/mrn/sales-return': typeof AppStockMrnSalesReturnRoute
   '/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
   '/stock/mrn/': typeof AppStockMrnIndexRoute
 }
@@ -751,6 +786,7 @@ export interface FileRoutesByTo {
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
   '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/lamination': typeof AppStockLaminationRoute
   '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
@@ -764,12 +800,16 @@ export interface FileRoutesByTo {
   '/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/bom': typeof AppBomIndexRoute
   '/invoice': typeof AppInvoiceIndexRoute
+  '/stock/mrn/bill-date': typeof AppStockMrnBillDateRoute
   '/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/stock/mrn/jobwork': typeof AppStockMrnJobworkRoute
+  '/stock/mrn/jro': typeof AppStockMrnJroRoute
   '/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
   '/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
   '/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
   '/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
   '/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/stock/mrn/sales-return': typeof AppStockMrnSalesReturnRoute
   '/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
   '/stock/mrn': typeof AppStockMrnIndexRoute
 }
@@ -848,6 +888,7 @@ export interface FileRoutesById {
   '/_app/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/_app/po/$poNo': typeof AppPoPoNoRoute
   '/_app/stock/analysis': typeof AppStockAnalysisRoute
+  '/_app/stock/lamination': typeof AppStockLaminationRoute
   '/_app/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/_app/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/_app/tds/94a': typeof AppTds94aRoute
@@ -861,12 +902,16 @@ export interface FileRoutesById {
   '/_app/workorder/$poNo': typeof AppWorkorderPoNoRoute
   '/_app/bom/': typeof AppBomIndexRoute
   '/_app/invoice/': typeof AppInvoiceIndexRoute
+  '/_app/stock/mrn/bill-date': typeof AppStockMrnBillDateRoute
   '/_app/stock/mrn/cancel': typeof AppStockMrnCancelRoute
+  '/_app/stock/mrn/jobwork': typeof AppStockMrnJobworkRoute
+  '/_app/stock/mrn/jro': typeof AppStockMrnJroRoute
   '/_app/stock/mrn/multi-indent': typeof AppStockMrnMultiIndentRoute
   '/_app/stock/mrn/multi-po': typeof AppStockMrnMultiPoRoute
   '/_app/stock/mrn/multi-po-without-indent': typeof AppStockMrnMultiPoWithoutIndentRoute
   '/_app/stock/mrn/pi-without-indent': typeof AppStockMrnPiWithoutIndentRoute
   '/_app/stock/mrn/roll-inward': typeof AppStockMrnRollInwardRoute
+  '/_app/stock/mrn/sales-return': typeof AppStockMrnSalesReturnRoute
   '/_app/stock/mrn/without-po': typeof AppStockMrnWithoutPoRoute
   '/_app/stock/mrn/': typeof AppStockMrnIndexRoute
 }
@@ -945,6 +990,7 @@ export interface FileRouteTypes {
     | '/payment/$paymentNo'
     | '/po/$poNo'
     | '/stock/analysis'
+    | '/stock/lamination'
     | '/stock/warehouse-item-transfer'
     | '/stock/warehouse-transfer'
     | '/tds/94a'
@@ -958,12 +1004,16 @@ export interface FileRouteTypes {
     | '/workorder/$poNo'
     | '/bom/'
     | '/invoice/'
+    | '/stock/mrn/bill-date'
     | '/stock/mrn/cancel'
+    | '/stock/mrn/jobwork'
+    | '/stock/mrn/jro'
     | '/stock/mrn/multi-indent'
     | '/stock/mrn/multi-po'
     | '/stock/mrn/multi-po-without-indent'
     | '/stock/mrn/pi-without-indent'
     | '/stock/mrn/roll-inward'
+    | '/stock/mrn/sales-return'
     | '/stock/mrn/without-po'
     | '/stock/mrn/'
   fileRoutesByTo: FileRoutesByTo
@@ -1039,6 +1089,7 @@ export interface FileRouteTypes {
     | '/payment/$paymentNo'
     | '/po/$poNo'
     | '/stock/analysis'
+    | '/stock/lamination'
     | '/stock/warehouse-item-transfer'
     | '/stock/warehouse-transfer'
     | '/tds/94a'
@@ -1052,12 +1103,16 @@ export interface FileRouteTypes {
     | '/workorder/$poNo'
     | '/bom'
     | '/invoice'
+    | '/stock/mrn/bill-date'
     | '/stock/mrn/cancel'
+    | '/stock/mrn/jobwork'
+    | '/stock/mrn/jro'
     | '/stock/mrn/multi-indent'
     | '/stock/mrn/multi-po'
     | '/stock/mrn/multi-po-without-indent'
     | '/stock/mrn/pi-without-indent'
     | '/stock/mrn/roll-inward'
+    | '/stock/mrn/sales-return'
     | '/stock/mrn/without-po'
     | '/stock/mrn'
   id:
@@ -1135,6 +1190,7 @@ export interface FileRouteTypes {
     | '/_app/payment/$paymentNo'
     | '/_app/po/$poNo'
     | '/_app/stock/analysis'
+    | '/_app/stock/lamination'
     | '/_app/stock/warehouse-item-transfer'
     | '/_app/stock/warehouse-transfer'
     | '/_app/tds/94a'
@@ -1148,12 +1204,16 @@ export interface FileRouteTypes {
     | '/_app/workorder/$poNo'
     | '/_app/bom/'
     | '/_app/invoice/'
+    | '/_app/stock/mrn/bill-date'
     | '/_app/stock/mrn/cancel'
+    | '/_app/stock/mrn/jobwork'
+    | '/_app/stock/mrn/jro'
     | '/_app/stock/mrn/multi-indent'
     | '/_app/stock/mrn/multi-po'
     | '/_app/stock/mrn/multi-po-without-indent'
     | '/_app/stock/mrn/pi-without-indent'
     | '/_app/stock/mrn/roll-inward'
+    | '/_app/stock/mrn/sales-return'
     | '/_app/stock/mrn/without-po'
     | '/_app/stock/mrn/'
   fileRoutesById: FileRoutesById
@@ -1615,6 +1675,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppStockWarehouseItemTransferRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/stock/lamination': {
+      id: '/_app/stock/lamination'
+      path: '/stock/lamination'
+      fullPath: '/stock/lamination'
+      preLoaderRoute: typeof AppStockLaminationRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/stock/analysis': {
       id: '/_app/stock/analysis'
       path: '/stock/analysis'
@@ -1783,6 +1850,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppStockMrnWithoutPoRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/stock/mrn/sales-return': {
+      id: '/_app/stock/mrn/sales-return'
+      path: '/stock/mrn/sales-return'
+      fullPath: '/stock/mrn/sales-return'
+      preLoaderRoute: typeof AppStockMrnSalesReturnRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/stock/mrn/roll-inward': {
       id: '/_app/stock/mrn/roll-inward'
       path: '/stock/mrn/roll-inward'
@@ -1818,11 +1892,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppStockMrnMultiIndentRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/stock/mrn/jro': {
+      id: '/_app/stock/mrn/jro'
+      path: '/stock/mrn/jro'
+      fullPath: '/stock/mrn/jro'
+      preLoaderRoute: typeof AppStockMrnJroRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/jobwork': {
+      id: '/_app/stock/mrn/jobwork'
+      path: '/stock/mrn/jobwork'
+      fullPath: '/stock/mrn/jobwork'
+      preLoaderRoute: typeof AppStockMrnJobworkRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/stock/mrn/cancel': {
       id: '/_app/stock/mrn/cancel'
       path: '/stock/mrn/cancel'
       fullPath: '/stock/mrn/cancel'
       preLoaderRoute: typeof AppStockMrnCancelRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/mrn/bill-date': {
+      id: '/_app/stock/mrn/bill-date'
+      path: '/stock/mrn/bill-date'
+      fullPath: '/stock/mrn/bill-date'
+      preLoaderRoute: typeof AppStockMrnBillDateRouteImport
       parentRoute: typeof AppRoute
     }
   }
@@ -1960,16 +2055,21 @@ interface AppRouteChildren {
   AppPaymentPaymentNoRoute: typeof AppPaymentPaymentNoRoute
   AppPoPoNoRoute: typeof AppPoPoNoRoute
   AppStockAnalysisRoute: typeof AppStockAnalysisRoute
+  AppStockLaminationRoute: typeof AppStockLaminationRoute
   AppStockWarehouseItemTransferRoute: typeof AppStockWarehouseItemTransferRoute
   AppStockWarehouseTransferRoute: typeof AppStockWarehouseTransferRoute
   AppWorkorderPoNoRoute: typeof AppWorkorderPoNoRoute
   AppInvoiceIndexRoute: typeof AppInvoiceIndexRoute
+  AppStockMrnBillDateRoute: typeof AppStockMrnBillDateRoute
   AppStockMrnCancelRoute: typeof AppStockMrnCancelRoute
+  AppStockMrnJobworkRoute: typeof AppStockMrnJobworkRoute
+  AppStockMrnJroRoute: typeof AppStockMrnJroRoute
   AppStockMrnMultiIndentRoute: typeof AppStockMrnMultiIndentRoute
   AppStockMrnMultiPoRoute: typeof AppStockMrnMultiPoRoute
   AppStockMrnMultiPoWithoutIndentRoute: typeof AppStockMrnMultiPoWithoutIndentRoute
   AppStockMrnPiWithoutIndentRoute: typeof AppStockMrnPiWithoutIndentRoute
   AppStockMrnRollInwardRoute: typeof AppStockMrnRollInwardRoute
+  AppStockMrnSalesReturnRoute: typeof AppStockMrnSalesReturnRoute
   AppStockMrnWithoutPoRoute: typeof AppStockMrnWithoutPoRoute
   AppStockMrnIndexRoute: typeof AppStockMrnIndexRoute
 }
@@ -2038,16 +2138,21 @@ const AppRouteChildren: AppRouteChildren = {
   AppPaymentPaymentNoRoute: AppPaymentPaymentNoRoute,
   AppPoPoNoRoute: AppPoPoNoRoute,
   AppStockAnalysisRoute: AppStockAnalysisRoute,
+  AppStockLaminationRoute: AppStockLaminationRoute,
   AppStockWarehouseItemTransferRoute: AppStockWarehouseItemTransferRoute,
   AppStockWarehouseTransferRoute: AppStockWarehouseTransferRoute,
   AppWorkorderPoNoRoute: AppWorkorderPoNoRoute,
   AppInvoiceIndexRoute: AppInvoiceIndexRoute,
+  AppStockMrnBillDateRoute: AppStockMrnBillDateRoute,
   AppStockMrnCancelRoute: AppStockMrnCancelRoute,
+  AppStockMrnJobworkRoute: AppStockMrnJobworkRoute,
+  AppStockMrnJroRoute: AppStockMrnJroRoute,
   AppStockMrnMultiIndentRoute: AppStockMrnMultiIndentRoute,
   AppStockMrnMultiPoRoute: AppStockMrnMultiPoRoute,
   AppStockMrnMultiPoWithoutIndentRoute: AppStockMrnMultiPoWithoutIndentRoute,
   AppStockMrnPiWithoutIndentRoute: AppStockMrnPiWithoutIndentRoute,
   AppStockMrnRollInwardRoute: AppStockMrnRollInwardRoute,
+  AppStockMrnSalesReturnRoute: AppStockMrnSalesReturnRoute,
   AppStockMrnWithoutPoRoute: AppStockMrnWithoutPoRoute,
   AppStockMrnIndexRoute: AppStockMrnIndexRoute,
 }

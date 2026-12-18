@@ -28,11 +28,17 @@ var loginConnection = builder.Configuration.GetConnectionString("LoginEntryConne
 var productionConnection = builder.Configuration.GetConnectionString("ProductionConnection");
 var payrollLoginConnection = builder.Configuration.GetConnectionString("PayrollLoginEntryConnection");
 
+static bool UsesIntegratedSecurity(string? connection)
+    => connection?.Contains("Integrated Security=true", StringComparison.OrdinalIgnoreCase) == true
+       || connection?.Contains("Integrated Security=SSPI", StringComparison.OrdinalIgnoreCase) == true;
+
 if (!string.IsNullOrEmpty(dbPassword))
 {
-    defaultConnection = $"{defaultConnection}Password={dbPassword};";
-    loginConnection = $"{loginConnection}Password={dbPassword};";
-    if (!string.IsNullOrEmpty(productionConnection))
+    if (!UsesIntegratedSecurity(defaultConnection))
+        defaultConnection = $"{defaultConnection}Password={dbPassword};";
+    if (!UsesIntegratedSecurity(loginConnection))
+        loginConnection = $"{loginConnection}Password={dbPassword};";
+    if (!string.IsNullOrEmpty(productionConnection) && !UsesIntegratedSecurity(productionConnection))
         productionConnection = $"{productionConnection}Password={dbPassword};";
 }
 
@@ -112,13 +118,18 @@ builder.Services.AddScoped<BillWiseTransactionService>();
 builder.Services.AddScoped<LedgerSummaryService>();
 builder.Services.AddScoped<ItemStockService>();
 builder.Services.AddScoped<StockAnalysisService>();
+builder.Services.AddScoped<TestInstanceService>();
+builder.Services.AddSingleton<SchemaCopyService>();
 builder.Services.AddScoped<MrnService>();
+builder.Services.AddScoped<MrnPostService>();
+builder.Services.AddScoped<LaminationEntryService>();
 builder.Services.AddScoped<MrnRollMaterialService>();
 builder.Services.AddScoped<WarehouseTransferService>();
 builder.Services.AddScoped<ItemWarehouseTransferService>();
 builder.Services.AddScoped<RmAutoMailReportService>();
 builder.Services.AddScoped<PendingPaymentService>();
 builder.Services.AddScoped<InvoiceRuleDespatchService>();
+builder.Services.AddScoped<InvoiceDocumentService>();
 builder.Services.AddScoped<DomesticInvoiceService>();
 builder.Services.AddScoped<PlantConsumptionService>();
 builder.Services.AddScoped<PlantProductionService>();

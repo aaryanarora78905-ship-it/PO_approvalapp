@@ -73,6 +73,7 @@ public class LaminationRollRequest
     public decimal SourceGross { get; set; }
     public decimal SourceTare { get; set; }
     public decimal SourceNet { get; set; }
+    public decimal OriginalNet { get; set; }
     public string LamRoll { get; set; } = "";
     public decimal LamSize { get; set; }
     public decimal LamGsm { get; set; }

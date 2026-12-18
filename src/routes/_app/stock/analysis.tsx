@@ -158,13 +158,13 @@ function StockAnalysisPage() {
 
   const displayColumns = useMemo(() => {
     const cols = reportQuery.data?.columns ?? [];
-    if (reportType === 1) {
+    if (cols.some((c) => c.toLowerCase() === "itemcode")) {
       const prefer = [
         "CompanyName",
         "MainGroup",
+        "ItemCode",
         "SubGroupName",
         "ItemName",
-        "ItemCode",
         "Op.Factory Owned",
         "Purchase",
         "Total Production Own+JW",
@@ -177,7 +177,7 @@ function StockAnalysisPage() {
       return [...ordered, ...rest];
     }
     return cols;
-  }, [reportQuery.data?.columns, reportType]);
+  }, [reportQuery.data?.columns]);
 
   const reportRows = reportQuery.data?.rows ?? [];
 
@@ -559,7 +559,7 @@ function StockAnalysisPage() {
                 <tr className="border-b border-border bg-muted/50 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   {submitted.reportType === 1 && <th className="w-8 p-2" />}
                   {displayColumns.map((col) => (
-                    <th key={col} className="whitespace-nowrap p-2">
+                    <th key={col} className="min-w-[9.5rem] whitespace-nowrap px-5 py-3">
                       {col}
                     </th>
                   ))}
@@ -567,7 +567,7 @@ function StockAnalysisPage() {
                 <tr className="border-b border-border bg-muted/30">
                   {submitted.reportType === 1 && <th className="w-8 p-1" />}
                   {displayColumns.map((col) => (
-                    <th key={`f-${col}`} className="p-1 font-normal normal-case">
+                    <th key={`f-${col}`} className="min-w-[9.5rem] px-4 py-2 font-normal normal-case">
                       <StockColumnFilter
                         column={col}
                         filter={columnFilters[col]}
@@ -602,7 +602,7 @@ function StockAnalysisPage() {
                           </td>
                         )}
                         {displayColumns.map((col) => (
-                          <td key={col} className="whitespace-nowrap p-2 tabular-nums">
+                          <td key={col} className="whitespace-nowrap px-5 py-3 tabular-nums">
                             {row[col] ?? ""}
                           </td>
                         ))}

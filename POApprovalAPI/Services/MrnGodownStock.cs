@@ -15,9 +15,10 @@ internal static class MrnGodownStock
             || g.Equals("Store Godown", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static async Task<string> GetItemUnitAsync(SqlConnection connection, string company, string itemCode, CancellationToken ct)
+    internal static async Task<string> GetItemUnitAsync(SqlConnection connection, SqlTransaction tx, string company, string itemCode, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = "SELECT TOP 1 unit FROM item WITH (NOLOCK) WHERE itemcode = @ic AND CompanyName = @co";
         cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
@@ -45,7 +46,7 @@ internal static class MrnGodownStock
     {
         if (Math.Abs(deltaQty) < 0.0001)
             return;
-        var itemUnit = await GetItemUnitAsync(connection, company, itemCode, ct);
+        var itemUnit = await GetItemUnitAsync(connection, tx, company, itemCode, ct);
         var qty = ConvertQty(itemUnit, poUnit, deltaQty);
         if (IsStoreBook(godown))
             await AdjustItemStkInHandAsync(connection, tx, company, itemCode, qty, ct);

@@ -86,6 +86,7 @@ type AppPath =
   | "/stock/mrn/pi-without-indent"
   | "/stock/warehouse-transfer"
   | "/stock/warehouse-item-transfer"
+  | "/stock/lamination"
   | "/rm-reports"
   | "/company-inventory"
   | "/pending-payment"
@@ -501,7 +502,7 @@ export function AppShell() {
     {
       to: "/invoice/export-order",
       icon: FileText,
-      label: "Export by order",
+      label: "Export against order",
       match: (p) => p.startsWith("/invoice/export-order"),
     },
     {
@@ -552,14 +553,20 @@ export function AppShell() {
     {
       to: "/stock/warehouse-transfer",
       icon: Truck,
-      label: "Roll transfer",
+      label: "Roll Transfer",
       match: (p) => p.startsWith("/stock/warehouse-transfer") && !p.startsWith("/stock/warehouse-item-transfer"),
     },
     {
       to: "/stock/warehouse-item-transfer",
       icon: Truck,
-      label: "Item transfer",
+      label: "Raw material transfer",
       match: (p) => p.startsWith("/stock/warehouse-item-transfer"),
+    },
+    {
+      to: "/stock/lamination",
+      icon: Layers,
+      label: "Lamination",
+      match: (p) => p.startsWith("/stock/lamination"),
     },
   ];
 

@@ -163,7 +163,7 @@ function ItemWarehouseTransferPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Item warehouse transfer</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Raw Material Transfer</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
           Same path as ERP <strong>frmWareHousetoWareHouseTransfer_New1</strong> (invoice-rule copy):{" "}
           <code className="text-xs">WarehousetoWareHouse</code>, warehouse stock, Despatch plus until invoice, tape packing.

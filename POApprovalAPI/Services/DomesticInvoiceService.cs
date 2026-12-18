@@ -319,7 +319,7 @@ public class DomesticInvoiceService
     {
         await using var con = _db.CreateConnection();
         return await Rows(con, """
-            SELECT * FROM Despatch.dbo.vw_PackingListAll_Pending WITH (NOLOCK)
+            SELECT * FROM MaterialProcessing.dbo.vw_PackingListAll_Pending WITH (NOLOCK)
             WHERE companyname=@c ORDER BY despatchdate, packinglistno, invno
             """, ct, r => new DomesticPackingListRow
         {
@@ -974,7 +974,7 @@ public class DomesticInvoiceService
         var names = numbers.Select((_, i) => "@p" + i).ToArray();
         await using var cmd = new SqlCommand($"""
             SELECT Itemcode, SUM(netwt) Netwt
-            FROM Despatch.dbo.vw_PackingListAll_Pending_dtl WITH (NOLOCK)
+            FROM MaterialProcessing.dbo.vw_PackingListAll_Pending_dtl WITH (NOLOCK)
             WHERE PACKINGLISTNO IN ({string.Join(",", names)})
             GROUP BY Itemcode
             """, con);

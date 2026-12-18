@@ -38,7 +38,6 @@ public partial class WarehouseTransferService
             return Fail("Transfer date cannot be in the future.");
 
         await using var connection = _database.CreateConnection();
-        await connection.OpenAsync(ct);
         if (!await IsProductionDateOpenAsync(connection, company, transferDate, ct))
             return Fail("Production entry is frozen for this date.");
 
@@ -210,28 +209,28 @@ WHERE companyname = @co
                 continue;
             list.Add(new RollDetail
             {
-                RollNo = r.GetString(0).Trim(),
-                ItemCode = r.IsDBNull(1) ? "" : r.GetString(1).Trim(),
-                ItemName = r.IsDBNull(2) ? "" : r.GetString(2).Trim(),
-                Quality = r.IsDBNull(3) ? "" : r.GetString(3).Trim(),
-                NetWt = Convert.ToDecimal(r.GetValue(4)),
-                Metre = r.IsDBNull(5) ? 0 : Convert.ToDecimal(r.GetValue(5)),
-                Status = r.IsDBNull(6) ? rollType : r.GetString(6).Trim(),
-                ReqGsm = Convert.ToDecimal(r.GetValue(7)),
-                RollType = r.IsDBNull(8) ? "" : r.GetString(8).Trim(),
-                Category = r.IsDBNull(9) ? "" : r.GetString(9).Trim(),
-                Mesh = r.IsDBNull(10) ? "" : r.GetString(10).Trim(),
-                Sector = r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
-                GrossWt = Convert.ToDecimal(r.GetValue(12)),
-                TareWt = Convert.ToDecimal(r.GetValue(13)),
-                Marking = r.IsDBNull(14) ? "" : r.GetString(14).Trim(),
-                PartyName = r.IsDBNull(15) ? "" : r.GetString(15).Trim(),
-                MarketingOrderNo = r.IsDBNull(16) ? "" : r.GetString(16).Trim(),
-                Size = r.IsDBNull(17) ? "" : r.GetString(17).Trim(),
-                Color = r.IsDBNull(18) ? "" : r.GetString(18).Trim(),
-                ActualGpm = Convert.ToDecimal(r.GetValue(19)),
-                ActualGsm = Convert.ToDecimal(r.GetValue(20)),
-                Remarks = r.IsDBNull(21) ? "" : r.GetString(21).Trim(),
+                RollNo = Text(r, 0),
+                ItemCode = Text(r, 1),
+                ItemName = Text(r, 2),
+                Quality = Text(r, 3),
+                NetWt = Num(r, 4),
+                Metre = Num(r, 5),
+                Status = Text(r, 6).Length == 0 ? rollType : Text(r, 6),
+                ReqGsm = Num(r, 7),
+                RollType = Text(r, 8),
+                Category = Text(r, 9),
+                Mesh = Text(r, 10),
+                Sector = Text(r, 11),
+                GrossWt = Num(r, 12),
+                TareWt = Num(r, 13),
+                Marking = Text(r, 14),
+                PartyName = Text(r, 15),
+                MarketingOrderNo = Text(r, 16),
+                Size = Text(r, 17),
+                Color = Text(r, 18),
+                ActualGpm = Num(r, 19),
+                ActualGsm = Num(r, 20),
+                Remarks = Text(r, 21),
             });
         }
         return list;

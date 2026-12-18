@@ -15,6 +15,7 @@ public class ItemWarehouseTransferService
         "WIP00005", "WIP00006", "WIP00007", "WIP00008",
         "WIP00023", "WIP00024", "WIP00025", "WIP00026",
         "WIP00032", "WIP00033", "WIP00034",
+        "WIPTEST01", "WIPTEST02",
     };
 
     private readonly DatabaseService _database;

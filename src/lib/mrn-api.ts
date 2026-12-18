@@ -219,6 +219,102 @@ export async function saveMrnDespatchRolls(
   return str(data.message);
 }
 
+export type MrnFormKind =
+  | "withoutPo"
+  | "withPo"
+  | "withPoNoIndent"
+  | "withIndent"
+  | "purchaseInvoice"
+  | "jobwork"
+  | "jro"
+  | "salesReturn";
+
+export type MrnEntryLookups = {
+  vendors: { firmName: string; isInternal: boolean; gstin: string }[];
+  items: { itemCode: string; itemName: string; unit: string; loomType: string }[];
+  godowns: string[];
+  departments: string[];
+  categories: string[];
+  subCategories: { category: string; subCategory: string }[];
+  reportTypes: string[];
+  paymentTerms: string[];
+};
+
+export async function getMrnLookups(companyName: string): Promise<MrnEntryLookups> {
+  const q = new URLSearchParams({ companyName });
+  const response = await fetch(getApiUrl(`/api/mrn/lookups?${q}`));
+  const payload = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(payload.message) || "Failed to load MRN lists");
+  const vendors = ((payload.vendors ?? payload.Vendors ?? []) as Array<Record<string, unknown>>).map((v) => ({
+    firmName: str(v.firmName ?? v.FirmName),
+    isInternal: Boolean(v.isInternal ?? v.IsInternal),
+    gstin: str(v.gstin ?? v.Gstin),
+  }));
+  const items = ((payload.items ?? payload.Items ?? []) as Array<Record<string, unknown>>).map((v) => ({
+    itemCode: str(v.itemCode ?? v.ItemCode),
+    itemName: str(v.itemName ?? v.ItemName),
+    unit: str(v.unit ?? v.Unit),
+    loomType: str(v.loomType ?? v.LoomType),
+  }));
+  const godowns = ((payload.godowns ?? payload.Godowns ?? []) as unknown[]).map((g) => str(g)).filter(Boolean);
+  const departments = ((payload.departments ?? payload.Departments ?? []) as unknown[]).map((g) => str(g)).filter(Boolean);
+  const categories = ((payload.categories ?? payload.Categories ?? []) as unknown[]).map((g) => str(g)).filter(Boolean);
+  const subCategories = ((payload.subCategories ?? payload.SubCategories ?? []) as Array<Record<string, unknown>>).map((v) => ({
+    category: str(v.category ?? v.Category),
+    subCategory: str(v.subCategory ?? v.SubCategory),
+  }));
+  const reportTypes = ((payload.reportTypes ?? payload.ReportTypes ?? []) as unknown[]).map((g) => str(g)).filter(Boolean);
+  const paymentTerms = ((payload.paymentTerms ?? payload.PaymentTerms ?? []) as unknown[]).map((g) => str(g)).filter(Boolean);
+  return { vendors, items, godowns, departments, categories, subCategories, reportTypes, paymentTerms };
+}
+
+export async function getMrnInternalRolls(companyName: string, billNo: string, itemCode: string, loomType: string): Promise<{ rollNo: string; netWt: number }[]> {
+  const q = new URLSearchParams({ companyName, billNo, itemCode, loomType });
+  const response = await fetch(getApiUrl(`/api/mrn/internal-rolls?${q}`));
+  const payload = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(payload.message) || "Failed to load despatch rolls");
+  const note = str(payload.message ?? payload.Message);
+  const rolls = ((payload.rolls ?? payload.Rolls ?? []) as Array<Record<string, unknown>>).map((r) => ({
+    rollNo: str(r.rollNo ?? r.RollNo),
+    netWt: num(r.netWt ?? r.NetWt),
+  }));
+  if (rolls.length === 0 && note) throw new Error(note);
+  return rolls;
+}
+
+export async function postMrn(body: Record<string, unknown>): Promise<{ message: string; srNo: string }> {
+  const response = await fetch(getApiUrl("/api/mrn/post"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(data.message ?? data.Message) || "MRN save failed");
+  return { message: str(data.message ?? data.Message), srNo: str(data.srNo ?? data.SrNo) };
+}
+
+export async function cancelMrn(srNo: string, companyName: string): Promise<string> {
+  const response = await fetch(getApiUrl(`/api/mrn/${encodeURIComponent(srNo.trim())}/cancel`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ companyName }),
+  });
+  const data = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(data.message ?? data.Message) || "Cancel failed");
+  return str(data.message ?? data.Message);
+}
+
+export async function changeMrnBillDate(srNo: string, companyName: string, billDate: string): Promise<string> {
+  const response = await fetch(getApiUrl(`/api/mrn/${encodeURIComponent(srNo.trim())}/bill-date`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ companyName, billDate }),
+  });
+  const data = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(data.message ?? data.Message) || "Bill date change failed");
+  return str(data.message ?? data.Message);
+}
+
 export async function getMrn(srNo: string, loadMode: MrnLoadMode = "standard", signal?: AbortSignal): Promise<MrnHeader> {
   const q = loadMode !== "standard" ? `?loadMode=${encodeURIComponent(loadMode)}` : "";
   const response = await fetch(getApiUrl(`/api/mrn/${encodeURIComponent(srNo.trim())}${q}`), { signal });

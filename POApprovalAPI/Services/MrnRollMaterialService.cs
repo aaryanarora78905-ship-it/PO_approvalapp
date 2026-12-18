@@ -7,8 +7,8 @@ namespace POApprovalAPI.Services;
 public class MrnRollMaterialService
 {
     private const string RollGodown = "Roll Material Godown";
-    private static readonly string[] LoomFabricCodes = { "WIP00023", "WIP00024", "WIP00025", "WIP00026" };
-    private static readonly string[] NeedleFabricCodes = { "WIP00032", "WIP00033", "WIP00034", "SMFOO161" };
+    private static readonly string[] LoomFabricCodes = { "WIP00023", "WIP00024", "WIP00025", "WIP00026", "WIPTEST01" };
+    private static readonly string[] NeedleFabricCodes = { "WIP00032", "WIP00033", "WIP00034", "SMFOO161", "WIPTEST02" };
     private readonly DatabaseService _database;
 
     public MrnRollMaterialService(DatabaseService database) => _database = database;

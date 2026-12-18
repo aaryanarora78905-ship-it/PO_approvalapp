@@ -10,13 +10,84 @@ public class MrnController : ControllerBase
 {
     private readonly MrnService _service;
     private readonly MrnRollMaterialService _rolls;
+    private readonly MrnPostService _post;
     private readonly StockAnalysisService _companies;
 
-    public MrnController(MrnService service, MrnRollMaterialService rolls, StockAnalysisService companies)
+    public MrnController(MrnService service, MrnRollMaterialService rolls, MrnPostService post, StockAnalysisService companies)
     {
         _service = service;
         _rolls = rolls;
+        _post = post;
         _companies = companies;
+    }
+
+    [HttpGet("lookups")]
+    public async Task<IActionResult> Lookups([FromQuery] string companyName, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _post.LookupsAsync(companyName, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpGet("internal-rolls")]
+    public async Task<IActionResult> InternalRolls(
+        [FromQuery] string companyName, [FromQuery] string billNo, [FromQuery] string itemCode, [FromQuery] string loomType, CancellationToken ct)
+    {
+        var (rolls, message) = await _post.InternalRollsAsync(companyName, billNo, itemCode, loomType, ct);
+        return Ok(new { rolls, message });
+    }
+
+    [HttpPost("post")]
+    public async Task<IActionResult> Post([FromBody] MrnPostRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _post.PostAsync(request, ct);
+            if (!result.Success)
+                return BadRequest(result);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{srNo}/cancel")]
+    public async Task<IActionResult> Cancel(string srNo, [FromBody] MrnCancelRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _post.CancelAsync(srNo, request, ct);
+            if (!result.Success)
+                return BadRequest(result);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{srNo}/bill-date")]
+    public async Task<IActionResult> BillDate(string srNo, [FromBody] MrnBillDateRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _post.ChangeBillDateAsync(srNo, request, ct);
+            if (!result.Success)
+                return BadRequest(result);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpGet("companies")]

@@ -13,10 +13,12 @@ namespace POApprovalAPI.Controllers;
 public class InvoiceRuleController : ControllerBase
 {
     private readonly InvoiceRuleDespatchService _despatch;
+    private readonly InvoiceDocumentService _documents;
 
-    public InvoiceRuleController(InvoiceRuleDespatchService despatch)
+    public InvoiceRuleController(InvoiceRuleDespatchService despatch, InvoiceDocumentService documents)
     {
         _despatch = despatch;
+        _documents = documents;
     }
 
     public class PackingListBody
@@ -41,6 +43,42 @@ public class InvoiceRuleController : ControllerBase
         {
             await _despatch.AdjustPackingListAsync(body.CompanyName, body.PackingListNo, body.RemoveFromDespatch, ct);
             return Ok(new { message = body.RemoveFromDespatch ? "Despatch reduced for this packing list." : "Despatch restored for this packing list." });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("packing-list/save")]
+    public Task<IActionResult> SavePackingList([FromBody] PackingListDocument body, CancellationToken ct)
+        => Run(() => _documents.SavePackingListAsync(body, ct));
+
+    [HttpPost("export/save")]
+    public Task<IActionResult> SaveExport([FromBody] ExportDocument body, CancellationToken ct)
+        => Run(() => _documents.SaveExportAsync(body, ct));
+
+    [HttpPost("challan/save")]
+    public Task<IActionResult> SaveChallan([FromBody] ChallanDocument body, CancellationToken ct)
+        => Run(() => _documents.SaveChallanAsync(body, ct));
+
+    [HttpPost("subsidiary/save")]
+    public Task<IActionResult> SaveSubsidiary([FromBody] SubsidiaryDocument body, CancellationToken ct)
+        => Run(() => _documents.SaveSubsidiaryAsync(body, ct));
+
+    [HttpPost("fibc/save")]
+    public Task<IActionResult> SaveFibc([FromBody] BagDespatchDocument body, CancellationToken ct)
+        => Run(() => _documents.SaveFibcAsync(body, ct));
+
+    [HttpPost("small-bag/save")]
+    public Task<IActionResult> SaveSmallBag([FromBody] BagDespatchDocument body, CancellationToken ct)
+        => Run(() => _documents.SaveSmallBagAsync(body, ct));
+
+    async Task<IActionResult> Run(Func<Task<string>> action)
+    {
+        try
+        {
+            return Ok(new { message = await action() });
         }
         catch (Exception ex)
         {

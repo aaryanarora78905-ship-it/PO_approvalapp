@@ -7,13 +7,13 @@ export const Route = createFileRoute("/_app/invoice/")({
 
 const links = [
   { to: "/domestic-invoice", label: "Domestic invoice", note: "Full invoice. Mapping a packing list takes those kg off Despatch." },
-  { to: "/invoice/export", label: "Export invoice", note: "Packing list off Despatch when it is mapped." },
-  { to: "/invoice/export-order", label: "Export by order", note: "Update rewrites the map and moves Despatch with it." },
-  { to: "/invoice/packing-list", label: "Packing list", note: "Direct export and SEZ." },
-  { to: "/invoice/challan", label: "Challan 5A", note: "Job-work outward." },
-  { to: "/invoice/subsidiary", label: "Subsidiary challan", note: "Subsidiary multi issue." },
-  { to: "/invoice/fibc", label: "FIBC despatch", note: "Bag item from FIBC Bag Godown onto Despatch." },
-  { to: "/invoice/small-bag", label: "Small bag despatch", note: "Bag item from Small Bag Godown onto Despatch." },
+  { to: "/invoice/export", label: "Export invoice", note: "Buyer, ports, shipping bill, then the packing list leaves Despatch." },
+  { to: "/invoice/export-order", label: "Export against order", note: "Order lines. An update rewrites the packing list and Despatch." },
+  { to: "/invoice/packing-list", label: "Packing list", note: "Direct export and SEZ. Invoice, vessel, container, then the list." },
+  { to: "/invoice/challan", label: "Challan 5A", note: "Job worker outward. Does not touch Despatch." },
+  { to: "/invoice/subsidiary", label: "Subsidiary challan", note: "Subsidiary buyer and processor. Separate from Challan 5A." },
+  { to: "/invoice/fibc", label: "FIBC despatch", note: "Load bails, then move them from FIBC Bag Godown onto Despatch." },
+  { to: "/invoice/small-bag", label: "Small bag despatch", note: "Party, order type, invoice, then the bails." },
 ] as const;
 
 function InvoiceHome() {

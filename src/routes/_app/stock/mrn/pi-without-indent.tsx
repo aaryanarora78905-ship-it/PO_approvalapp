@@ -1,13 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { MrnExplorer } from "@/components/stock/MrnExplorer";
+import { MrnEntryForm } from "@/components/stock/MrnEntryForm";
 
 export const Route = createFileRoute("/_app/stock/mrn/pi-without-indent")({
-  head: () => ({ meta: [{ title: "MRN PI — PO Portal" }] }),
-  component: () => (
-    <MrnExplorer
-      title="PI — multi PO without indent"
-      description="Import store inward (MRNGodown_Fixes frmStoreInwardsMultiPIwithoutIndent). View godown and lines before save is enabled in the portal."
-      loadMode="standard"
-    />
-  ),
+  head: () => ({ meta: [{ title: "Store Inwards with Purchase Invoice" }] }),
+  component: () => <MrnEntryForm kind="purchaseInvoice" />,
 });

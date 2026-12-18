@@ -158,10 +158,9 @@ function WarehouseTransferPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Roll warehouse transfer</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Roll Transfer</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Same roll grid as the updated WinForms copies (MRNGodown_Fixes and InvoiceRule_SA_Fixes). Despatch transfers also
-          plus kg onto Despatch Godown until the tax invoice; fabric stays there on the board.
+          FrmWareHouseTransferNew. Search rolls between two dates, tick them, and transfer. A move onto Despatch adds the same kilograms there. The roll card stays. Raw material quantity uses Raw material transfer.
         </p>
       </div>
 
@@ -261,6 +260,9 @@ function WarehouseTransferPage() {
       </div>
 
       {rollsQuery.data?.note && <p className="text-xs text-muted-foreground">{rollsQuery.data.note}</p>}
+      {rollsQuery.isError && (
+        <p className="text-sm text-destructive">{rollsQuery.error instanceof Error ? rollsQuery.error.message : "Roll list failed"}</p>
+      )}
 
       {submitted && (
         <div className="space-y-3">

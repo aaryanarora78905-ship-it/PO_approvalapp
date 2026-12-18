@@ -1,13 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { MrnExplorer } from "@/components/stock/MrnExplorer";
+import { MrnEntryForm } from "@/components/stock/MrnEntryForm";
 
 export const Route = createFileRoute("/_app/stock/mrn/multi-po-without-indent")({
-  head: () => ({ meta: [{ title: "MRN multi PO w/o indent" }] }),
-  component: () => (
-    <MrnExplorer
-      title="Multi PO without indent"
-      description="frmStoreInwardsMultiPOwithoutIndent — same godown and MRNLineGodown rules as the fixes copy."
-      loadMode="standard"
-    />
-  ),
+  head: () => ({ meta: [{ title: "Store Inwards with PO w/o Indent" }] }),
+  component: () => <MrnEntryForm kind="withPoNoIndent" />,
 });

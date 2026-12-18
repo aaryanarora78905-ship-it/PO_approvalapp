@@ -4,7 +4,8 @@
 -- Purchase, production, consumption, sales, godown transfers and adjustments
 -- are the kilograms written to WarehouseStoreinwards / WarehouseStoreoutwards,
 -- except SF WIP item codes (Deptt SF, ItemCode LIKE WIP%): those use roll
--- transfers, lamination, outside-roll purchase and invoiced sale. A roll leaving
+-- transfers, lamination, outside-roll purchase and the domestic invoice sale.
+-- A move to or from Invoiced is that sale, not a godown transfer. A roll leaving
 -- the loom for Roll Material is an inward and an outward, not production.
 -- Today's WareHouse.StkInHand (Store and Store Department excluded) is the anchor,
 -- so any From/To uses the same rows. dbo.SP_STOCKANALYSIS_RPT_ALL is not changed.
@@ -153,17 +154,20 @@ BEGIN
 	WHERE v.TransferDate >= @ParaDATEFROM AND v.TransferDate < DATEADD(day, 1, @Today)
 	  AND ABS(ISNULL(v.NetWt, 0)) > 0;
 
+	-- Invoiced is the domestic invoice, not a godown. Those hops are sales below.
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT CompanyName, ItemCode, MoveDate, 'Br Transfer Sent', Qty, -1
 	FROM #RollXfer
 	WHERE NULLIF(RTRIM(FromGodown), '') IS NOT NULL
-	  AND UPPER(RTRIM(FromGodown)) NOT IN ('STORE', 'STORE DEPARTMENT');
+	  AND UPPER(RTRIM(FromGodown)) NOT IN ('STORE', 'STORE DEPARTMENT', 'INVOICED')
+	  AND UPPER(RTRIM(ToGodown)) <> 'INVOICED';
 
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT CompanyName, ItemCode, MoveDate, 'Warehouse Inwards', Qty, 1
 	FROM #RollXfer
 	WHERE NULLIF(RTRIM(ToGodown), '') IS NOT NULL
-	  AND UPPER(RTRIM(ISNULL(NULLIF(RTRIM(ToGodown), ''), FromGodown))) NOT IN ('STORE', 'STORE DEPARTMENT')
+	  AND UPPER(RTRIM(ISNULL(NULLIF(RTRIM(ToGodown), ''), FromGodown))) NOT IN ('STORE', 'STORE DEPARTMENT', 'INVOICED')
+	  AND UPPER(RTRIM(FromGodown)) <> 'INVOICED'
 	  AND NOT (ToGodown = 'Roll Material Godown' AND FromNorm IN ('LOOMGODOWN', 'NEEDLELOOMGODOWN') AND IsOutsidePurchase = 1);
 
 	-- Loom / needle output is the transfer above (out of loom, into Roll Material). It is not
@@ -207,18 +211,35 @@ BEGIN
 	WHERE o.sysdate >= @ParaDATEFROM AND o.sysdate < DATEADD(day, 1, @Today)
 	  AND ABS(ISNULL(o.NetWt, 0)) > 0;
 
+	-- Mapped roll kilograms leave stock on the domestic invoice date. The printed
+	-- GST number is DomesticInvoice.InvType. A packing-list document is used only
+	-- when that invoice row is absent, so the same kilograms are not sold twice.
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
-	SELECT r.Companyname, r.FGItemCode, CAST(p.Invoice_dt AS date), 'Sales',
+	SELECT r.Companyname, r.FGItemCode, CAST(x.SaleDate AS date), 'Sales',
 		CAST(ABS(ISNULL(r.NetWt, 0)) AS decimal(18,3)), -1
 	FROM MISRollforDespatch r WITH (NOLOCK)
 	INNER JOIN Despatch.dbo.MappPackingList m WITH (NOLOCK)
 		ON m.CompanyName = r.Companyname COLLATE DATABASE_DEFAULT
 	   AND m.PackingListNo = r.PACKINGLISTNO COLLATE DATABASE_DEFAULT
-	INNER JOIN Despatch.dbo.Packinglist p WITH (NOLOCK)
-		ON p.CompanyName = m.CompanyName COLLATE DATABASE_DEFAULT
-	   AND p.Invoice_no = m.InvNo COLLATE DATABASE_DEFAULT
+	CROSS APPLY (
+		SELECT TOP 1 s.SaleDate
+		FROM (
+			SELECT d.InvDate AS SaleDate, 1 AS Pri
+			FROM Despatch.dbo.DomesticInvoice d WITH (NOLOCK)
+			WHERE d.CompanyName = m.CompanyName COLLATE DATABASE_DEFAULT
+			  AND d.Suffix = m.Yr COLLATE DATABASE_DEFAULT
+			  AND d.InvType = m.InvNo COLLATE DATABASE_DEFAULT
+			UNION ALL
+			SELECT p.Invoice_dt, 2
+			FROM Despatch.dbo.Packinglist p WITH (NOLOCK)
+			WHERE p.CompanyName = m.CompanyName COLLATE DATABASE_DEFAULT
+			  AND p.Invoice_no = m.InvNo COLLATE DATABASE_DEFAULT
+		) s
+		WHERE s.SaleDate IS NOT NULL
+		ORDER BY s.Pri
+	) x
 	INNER JOIN #WipSf w ON w.CompanyName = r.Companyname AND w.ItemCode = r.FGItemCode
-	WHERE p.Invoice_dt >= @ParaDATEFROM AND p.Invoice_dt < DATEADD(day, 1, @Today)
+	WHERE x.SaleDate >= @ParaDATEFROM AND x.SaleDate < DATEADD(day, 1, @Today)
 	  AND ABS(ISNULL(r.NetWt, 0)) > 0;
 
 	CREATE TABLE #Bal (
@@ -560,6 +581,17 @@ BEGIN
 	WHERE NOT EXISTS (SELECT 1 FROM #Bal b WHERE b.CompanyName = a.CompanyName AND b.ItemCode = a.ItemCode)
 	  AND ISNULL(i.Deptt, '') IN ('RM', 'SF', 'FG', 'RM Consumables');
 
+	-- Every item code for the selected company stays on the grid, including a zero balance.
+	INSERT INTO #Bal (CompanyName, ItemCode, ItemName, MainGroup, SubGroupName, Sort, OpenKg, CloseKg)
+	SELECT i.CompanyName, i.ItemCode, ISNULL(i.ItemName, i.ItemCode), i.Deptt,
+		ISNULL(NULLIF(RTRIM(ISNULL(i.SubGroupName, '')), ''), ISNULL(i.GroupName, '')),
+		CASE i.Deptt WHEN 'RM' THEN 1 WHEN 'SF' THEN 2 WHEN 'FG' THEN 3 ELSE 4 END,
+		0, 0
+	FROM Item i WITH (NOLOCK)
+	INNER JOIN #Co c ON c.CompanyName = i.CompanyName
+	WHERE i.Deptt IN ('RM', 'SF', 'FG', 'RM Consumables')
+	  AND NOT EXISTS (SELECT 1 FROM #Bal b WHERE b.CompanyName = i.CompanyName AND b.ItemCode = i.ItemCode);
+
 	-- First result set is unused. The form binds the second.
 	-- Aditya, 15 Dec 2026. Skipped when the 10:00 mail job calls this procedure.
 	IF ISNULL(@SkipReady, 0) = 0
@@ -568,7 +600,7 @@ BEGIN
 	IF @RptType = 0
 	BEGIN
 		SELECT CASE WHEN b.CompanyName IS NULL THEN 'Total ' ELSE b.CompanyName END AS CompanyName,
-			b.MainGroup, b.SubGroupName,
+			b.MainGroup, b.ItemCode AS ItemCode, b.SubGroupName,
 			format(round(ISNULL(SUM(b.OpenKg), 0), @qtyPar), '0.000') AS [Op.Factory Owned],
 			format(round(ISNULL(SUM(a.OpOth), 0), @qtyPar), '0.000') AS [Op.Factory JW (Others)],
 			format(round(ISNULL(SUM(a.OpOwn), 0), @qtyPar), '0.000') AS [Op.At JW (Own)],
@@ -595,15 +627,8 @@ BEGIN
 			format(round(ISNULL(SUM(a.OpOwn), 0) - ISNULL(SUM(a.RecdOwn), 0) + ISNULL(SUM(a.SentOwn), 0) - ISNULL(SUM(a.ConsAt), 0) + ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Cl.At JW (Own)]
 		FROM #Bal b
 		LEFT JOIN #Agg a ON a.CompanyName = b.CompanyName AND a.ItemCode = b.ItemCode
-		WHERE ABS(b.OpenKg) > 0.001 OR ABS(b.CloseKg) > 0.001
-		   OR ABS(ISNULL(a.Purchase, 0)) + ABS(ISNULL(a.WhIn, 0)) + ABS(ISNULL(a.Sales, 0))
-			  + ABS(ISNULL(a.BrSent, 0)) + ABS(ISNULL(a.Prod, 0)) + ABS(ISNULL(a.Cons, 0)) + ABS(ISNULL(a.Adj, 0))
-			  + ABS(ISNULL(a.BranchIn, 0)) + ABS(ISNULL(a.OpOwn, 0)) + ABS(ISNULL(a.OpOth, 0))
-			  + ABS(ISNULL(a.RecdOwn, 0)) + ABS(ISNULL(a.RecdOth, 0)) + ABS(ISNULL(a.SentOwn, 0))
-			  + ABS(ISNULL(a.RetOth, 0)) + ABS(ISNULL(a.ProdAt, 0)) + ABS(ISNULL(a.ConsAt, 0))
-			  + ABS(ISNULL(a.Pord, 0)) + ABS(ISNULL(a.ConsOf, 0)) > 0.001
-		GROUP BY GROUPING SETS ((b.CompanyName, b.Sort, b.MainGroup, b.SubGroupName), ())
-		ORDER BY CASE WHEN b.CompanyName IS NULL THEN 1 ELSE 0 END, b.Sort, b.SubGroupName;
+		GROUP BY GROUPING SETS ((b.CompanyName, b.Sort, b.MainGroup, b.ItemCode, b.SubGroupName), ())
+		ORDER BY CASE WHEN b.CompanyName IS NULL THEN 1 ELSE 0 END, b.Sort, b.MainGroup, b.ItemCode;
 	END
 	ELSE IF @RptType = 2
 	BEGIN
@@ -737,7 +762,7 @@ BEGIN
 	ELSE
 	BEGIN
 		SELECT CASE WHEN b.CompanyName IS NULL THEN 'Total ' ELSE b.CompanyName END AS CompanyName,
-			b.MainGroup, b.SubGroupName, b.ItemName, b.ItemCode AS ItemCode,
+			b.MainGroup, b.ItemCode AS ItemCode, b.SubGroupName, b.ItemName,
 			format(round(ISNULL(SUM(b.OpenKg), 0), @qtyPar), '0.000') AS [Op.Factory Owned],
 			format(round(ISNULL(SUM(a.OpOth), 0), @qtyPar), '0.000') AS [Op.Factory JW (Others)],
 			format(round(ISNULL(SUM(a.OpOwn), 0), @qtyPar), '0.000') AS [Op.At JW (Own)],
@@ -764,13 +789,6 @@ BEGIN
 			format(round(ISNULL(SUM(a.OpOwn), 0) - ISNULL(SUM(a.RecdOwn), 0) + ISNULL(SUM(a.SentOwn), 0) - ISNULL(SUM(a.ConsAt), 0) + ISNULL(SUM(a.ProdAt), 0), @qtyPar), '0.000') AS [Cl.At JW (Own)]
 		FROM #Bal b
 		LEFT JOIN #Agg a ON a.CompanyName = b.CompanyName AND a.ItemCode = b.ItemCode
-		WHERE ABS(b.OpenKg) > 0.001 OR ABS(b.CloseKg) > 0.001
-		   OR ABS(ISNULL(a.Purchase, 0)) + ABS(ISNULL(a.WhIn, 0)) + ABS(ISNULL(a.Sales, 0))
-			  + ABS(ISNULL(a.BrSent, 0)) + ABS(ISNULL(a.Prod, 0)) + ABS(ISNULL(a.Cons, 0)) + ABS(ISNULL(a.Adj, 0))
-			  + ABS(ISNULL(a.BranchIn, 0)) + ABS(ISNULL(a.OpOwn, 0)) + ABS(ISNULL(a.OpOth, 0))
-			  + ABS(ISNULL(a.RecdOwn, 0)) + ABS(ISNULL(a.RecdOth, 0)) + ABS(ISNULL(a.SentOwn, 0))
-			  + ABS(ISNULL(a.RetOth, 0)) + ABS(ISNULL(a.ProdAt, 0)) + ABS(ISNULL(a.ConsAt, 0))
-			  + ABS(ISNULL(a.Pord, 0)) + ABS(ISNULL(a.ConsOf, 0)) > 0.001
 		GROUP BY GROUPING SETS ((b.CompanyName, b.Sort, b.MainGroup, b.SubGroupName, b.ItemName, b.ItemCode), ())
 		ORDER BY CASE WHEN b.CompanyName IS NULL THEN 1 ELSE 0 END, b.Sort, b.SubGroupName, b.ItemName;
 	END
