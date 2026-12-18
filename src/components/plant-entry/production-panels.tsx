@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
@@ -886,6 +886,18 @@ export function LoomPanel({
                       <MobileField label="Remarks" className="col-span-2">
                         <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
                       </MobileField>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-3">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="w-full gap-1.5"
+                        onClick={() => toggleRollExpanded(row.key)}
+                      >
+                        <Check className="h-4 w-4" />
+                        Confirm roll
+                      </Button>
                     </div>
                   </div>
                 ) : null}

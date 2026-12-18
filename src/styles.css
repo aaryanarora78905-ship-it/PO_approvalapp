@@ -381,7 +381,7 @@
   }
 
   .pb-action {
-    padding-bottom: calc(5.25rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(6.5rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
   }
 
   @media (max-width: 767px) {
