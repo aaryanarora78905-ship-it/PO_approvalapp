@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import {
   deleteLoom,
@@ -329,6 +328,36 @@ function calculateLoom(
   return { rolls: next, summary, stockError: over ? `Consumption is above Loom Godown stock for ${over.item}.` : null };
 }
 
+function rollStem(rollNo: string) {
+  const cut = rollNo.lastIndexOf("-");
+  return cut < 0 ? "" : rollNo.slice(0, cut);
+}
+
+function rollIndexOf(rollNo: string) {
+  const n = Number(rollNo.slice(rollNo.lastIndexOf("-") + 1));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatRollNo(stem: string, index: number) {
+  return `${stem}-${String(index).padStart(5, "0")}`;
+}
+
+/** Same numbering the API applies on save: unsaved rolls continue after the next ERP index and any kept roll. */
+function previewRollNos(rolls: LoomRoll[], next: string) {
+  const map = new Map<string, string>();
+  const stem = rollStem(next);
+  if (!stem) return map;
+  let index = rolls
+    .filter((row) => row.rollNo && rollStem(row.rollNo) === stem)
+    .reduce((max, row) => Math.max(max, rollIndexOf(row.rollNo) + 1), rollIndexOf(next));
+  for (const row of rolls) {
+    if (row.rollNo) continue;
+    map.set(row.key, formatRollNo(stem, index));
+    index++;
+  }
+  return map;
+}
+
 function loomRoll(loom = "", masters: LoomMaster[] = []): LoomRoll {
   const row = allocation(loom || (masters[0]?.loom ?? ""), masters);
   return {
@@ -395,6 +424,8 @@ export function LoomPanel({
   const [summary, setSummary] = useState<BobbinSummary[] | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [recent, setRecent] = useState<LoomSaved[]>(company ? [] : seedLoomRecent(date, shift));
+  const [nextRollNo, setNextRollNo] = useState("");
+  const [saving, setSaving] = useState(false);
 
   function toggleRollExpanded(key: string) {
     setExpandedRollKeys((prev) => {
@@ -415,9 +446,11 @@ export function LoomPanel({
     setMasters([]);
     setStock([]);
     setFgItems([]);
+    setNextRollNo("");
     getLoomSetup(company, date, userName)
       .then((data) => {
         if (cancel) return;
+        setNextRollNo(data.nextRollNo ?? "");
         if (data.allocations.length === 0) {
           setMasters([]);
           setRolls([loomRoll("", [])]);
@@ -464,7 +497,8 @@ export function LoomPanel({
     };
   }, [company, date, userName]);
 
-  const active = allocation(loom, masters);
+  const headerLoom = rolls.find((row) => row.loom)?.loom || loom;
+  const active = allocation(headerLoom, masters);
   const fgOptions = (() => {
     const list = fgItems.map((row) => ({ value: row.code, label: row.name || row.code }));
     const seen = new Set(list.map((row) => row.value));
@@ -485,9 +519,11 @@ export function LoomPanel({
   })();
   const rollNet = rolls.reduce((sum, row) => sum + num(row.net), 0);
   const bobbinQty = rolls.reduce((sum, row) => sum + num(row.warpQty) + num(row.weftQty), 0);
+  const previews = previewRollNos(rolls, nextRollNo);
 
-  function applyLoom(next: string) {
-    setLoom(next);
+  function bobbinName(code: string, fallbackCode: string, fallbackName: string) {
+    if (!code) return fallbackName;
+    return stock.find((row) => row.itemCode === code)?.item || (code === fallbackCode ? fallbackName : code);
   }
 
   function patchRoll(key: string, patch: Partial<LoomRoll>) {
@@ -556,6 +592,16 @@ export function LoomPanel({
   }
 
   async function save() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await saveRolls();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveRolls() {
     const result = runCalculate(true);
     if (!result) return;
     if (result.stockError) return;
@@ -609,6 +655,13 @@ export function LoomPanel({
       setSavedId(String(saved.recordLogId));
       const numbers = [...saved.rollNos];
       setRolls(result.rolls.map((row) => (num(row.net) > 0 ? { ...row, rollNo: numbers.shift() || row.rollNo } : row)));
+      setNextRollNo((prev) => {
+        const stem = rollStem(prev);
+        const last = saved.rollNos
+          .filter((rollNo) => rollStem(rollNo) === stem)
+          .reduce((max, rollNo) => Math.max(max, rollIndexOf(rollNo)), 0);
+        return stem && last >= rollIndexOf(prev) ? formatRollNo(stem, last + 1) : prev;
+      });
       setSummary(result.summary);
       const listed = await getLoomRecent(company, date, userName);
       setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, loom: row.loom, rolls: row.rolls, net: row.net, bobbin: row.net, snapshot: [] })));
@@ -631,29 +684,34 @@ export function LoomPanel({
     if (!company || !/^\d+$/.test(entry.id)) return;
     try {
       const rows = await getLoomEntry(company, Number(entry.id), userName);
-      setRolls(rows.map((row) => ({
-        ...loomRoll(row.loom, masters),
-        rollNo: row.rollNo,
-        quality: row.quality,
-        mesh: row.mesh,
-        gsm: String(row.gsm),
-        sector: row.sector,
-        metre: String(row.metre),
-        gross: String(row.gross),
-        tare: String(row.tare),
-        cover: String(row.cover),
-        net: String(row.net),
-        gpm: String(row.gpm),
-        actualGsm: String(row.actualGsm),
-        remarks: row.remarks,
-        party: row.party,
-        order: row.order,
-        warpQty: String(row.warpQty),
-        weftQty: String(row.weftQty),
-        warpCode: row.warpCode,
-        weftCode: row.weftCode,
-        fg: row.fg,
-      })));
+      setRolls(rows.map((row) => {
+        const base = loomRoll(row.loom, masters);
+        return {
+          ...base,
+          warp: bobbinName(row.warpCode, base.warpCode, base.warp),
+          weft: bobbinName(row.weftCode, base.weftCode, base.weft),
+          rollNo: row.rollNo,
+          quality: row.quality,
+          mesh: row.mesh,
+          gsm: String(row.gsm),
+          sector: row.sector,
+          metre: String(row.metre),
+          gross: String(row.gross),
+          tare: String(row.tare),
+          cover: String(row.cover),
+          net: String(row.net),
+          gpm: String(row.gpm),
+          actualGsm: String(row.actualGsm),
+          remarks: row.remarks,
+          party: row.party,
+          order: row.order,
+          warpQty: String(row.warpQty),
+          weftQty: String(row.weftQty),
+          warpCode: row.warpCode,
+          weftCode: row.weftCode,
+          fg: row.fg,
+        };
+      }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not open the entry");
     }
@@ -678,26 +736,19 @@ export function LoomPanel({
         </p>
       ) : null}
       <section className="shadow-soft overflow-hidden rounded-2xl">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 px-4 py-4 md:px-5">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Loom</p>
-            <h2 className="text-lg font-semibold tracking-tight">Rolls</h2>
-          </div>
-          <div className="w-40">
-            <Field label="Loom number">
-              <Pick value={loom} onChange={applyLoom} options={masters.map((row) => row.loom)} placeholder="Loom" />
-            </Field>
-          </div>
+        <div className="border-b border-border/70 px-4 py-4 md:px-5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Loom</p>
+          <h2 className="text-lg font-semibold tracking-tight">Rolls</h2>
         </div>
         <dl className="grid grid-cols-2 gap-3 border-b border-border/70 bg-muted/30 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 md:px-5">
-          <Meta label="Quality" value={active.quality} />
+          <Meta label="Quality" value={active.quality} wide />
           <Meta label="Mesh" value={active.mesh} />
           <Meta label="Size (cm)" value={active.size ? String(active.size) : "—"} />
           <Meta label="Required GSM" value={active.gsm} />
           <Meta label="Sector" value={active.sector} />
-          <Meta label="Party" value={active.party} />
-          <Meta label="Order" value={active.order} />
-          <Meta label="Fabric / FG" value={active.fgName || active.fg} />
+          <Meta label="Party" value={active.party} wide />
+          <Meta label="Order" value={active.order} wide />
+          <Meta label="Fabric / FG" value={active.fgName || active.fg} wide />
         </dl>
 
         {/* Portrait phone: collapsed roll cards (user expands deliberately) */}
@@ -708,38 +759,28 @@ export function LoomPanel({
             const expanded = expandedRollKeys.has(row.key);
             return (
               <article key={row.key} className="rounded-xl border border-border bg-card shadow-sm">
-                <div className="flex items-center gap-2 px-3 py-3">
+                <div className="flex items-start gap-2 px-3 pt-3">
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     aria-expanded={expanded}
                     onClick={() => toggleRollExpanded(row.key)}
                   >
-                    <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition", expanded && "rotate-180")} />
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Roll {index + 1}</p>
-                      <p className="truncate font-mono text-xs text-muted-foreground">{row.rollNo || "Assigned on save"}</p>
-                    </div>
-                    <div className="ml-auto grid shrink-0 grid-cols-3 gap-3 text-right">
-                      <div>
-                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Loom</p>
-                        <p className="text-sm font-medium tabular-nums">{row.loom || "—"}</p>
+                    <ChevronDown className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition", expanded && "rotate-180")} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Roll {index + 1}</span>
+                        <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">Loom {row.loom || "—"}</span>
                       </div>
-                      <div>
-                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Net</p>
-                        <p className="text-sm font-medium tabular-nums">{row.net || "—"}</p>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Mtr</p>
-                        <p className="text-sm font-medium tabular-nums">{row.metre || "—"}</p>
-                      </div>
+                      <RollNoText rollNo={row.rollNo} preview={previews.get(row.key)} />
+                      {row.quality ? <p className="mt-0.5 break-words text-xs text-muted-foreground">{row.quality}</p> : null}
                     </div>
                   </button>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-10 shrink-0 px-2 text-muted-foreground"
+                    className="h-9 shrink-0 px-2 text-muted-foreground"
                     disabled={rolls.length <= 1}
                     onClick={() => {
                       setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)));
@@ -753,25 +794,45 @@ export function LoomPanel({
                     Remove
                   </Button>
                 </div>
+                <button
+                  type="button"
+                  className="mt-2.5 grid w-full grid-cols-4 gap-2 border-t border-border/50 px-3 py-2.5 text-center"
+                  aria-expanded={expanded}
+                  onClick={() => toggleRollExpanded(row.key)}
+                >
+                  {([
+                    ["Metre", row.metre],
+                    ["Gross", row.gross],
+                    ["Net", row.net],
+                    ["Act. GSM", row.actualGsm],
+                  ] as const).map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+                      <p className={cn("text-sm font-semibold tabular-nums", label === "Act. GSM" && warn && "text-warning-foreground")}>
+                        {value.trim() ? money(num(value)) : "—"}
+                      </p>
+                    </div>
+                  ))}
+                </button>
                 {expanded ? (
                   <div className="space-y-3 border-t border-border/60 px-3 pb-3 pt-3">
                     <div className="grid grid-cols-2 gap-3">
                       <MobileField label="Loom no">
                         <Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} />
                       </MobileField>
-                      <MobileField label="FG code">
+                      <MobileField label="Mesh">
+                        <Input value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} />
+                      </MobileField>
+                      <MobileField label="FG code" className="col-span-2">
                         <LabeledPick value={row.fg} options={fgOptions} placeholder="FG code" onChange={(fg) => patchRoll(row.key, { fg })} />
                       </MobileField>
                       <MobileField label="Quality" className="col-span-2">
                         <Input value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} />
                       </MobileField>
-                      <MobileField label="Mesh">
-                        <Input value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} />
-                      </MobileField>
                       <MobileField label="Req GSM">
                         <Num value={row.gsm} onChange={(gsm) => patchRoll(row.key, { gsm })} full />
                       </MobileField>
-                      <MobileField label="Sector" className="col-span-2">
+                      <MobileField label="Sector">
                         <Input value={row.sector} onChange={(e) => patchRoll(row.key, { sector: e.target.value })} />
                       </MobileField>
                     </div>
@@ -810,9 +871,11 @@ export function LoomPanel({
                       </MobileField>
                       <MobileField label="Warp bobbin" className="col-span-2">
                         <Input value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} />
+                        {row.warpCode ? <span className="block font-mono text-[10px] text-muted-foreground">{row.warpCode}</span> : null}
                       </MobileField>
                       <MobileField label="Weft bobbin" className="col-span-2">
                         <Input value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} />
+                        {row.weftCode ? <span className="block font-mono text-[10px] text-muted-foreground">{row.weftCode}</span> : null}
                       </MobileField>
                       <MobileField label="Warp qty">
                         <ReadNum value={row.warpQty} full />
@@ -823,6 +886,18 @@ export function LoomPanel({
                       <MobileField label="Remarks" className="col-span-2">
                         <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
                       </MobileField>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-3">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="w-full gap-1.5"
+                        onClick={() => toggleRollExpanded(row.key)}
+                      >
+                        <Check className="h-4 w-4" />
+                        Confirm roll
+                      </Button>
                     </div>
                   </div>
                 ) : null}
@@ -857,7 +932,7 @@ export function LoomPanel({
                   return (
                     <tr key={row.key} className="border-b border-border/60 last:border-b-0">
                       <td className="min-w-[5rem] px-2 py-2"><Pick value={row.loom} options={masters.map((item) => item.loom)} placeholder="Loom" onChange={(loomNo) => patchRoll(row.key, { loom: loomNo })} /></td>
-                      <td className="px-2 py-2"><Input className="h-8 min-w-[9rem] font-mono text-xs" value={row.rollNo} placeholder="On save" readOnly /></td>
+                      <td className="px-2 py-2"><Input className="h-8 min-w-[11.5rem] font-mono text-xs" value={row.rollNo} placeholder={previews.get(row.key) ?? "On save"} title={row.rollNo || previews.get(row.key) || undefined} readOnly /></td>
                       {/* ERP: Quality / Mesh / ReqGSM / Sector are editable text (filled from allocation, not locked) */}
                       <td className="px-2 py-2"><Input className="h-8 min-w-[12rem]" value={row.quality} onChange={(e) => patchRoll(row.key, { quality: e.target.value })} /></td>
                       <td className="px-2 py-2"><Input className="h-8 w-24" value={row.mesh} onChange={(e) => patchRoll(row.key, { mesh: e.target.value })} /></td>
@@ -893,7 +968,7 @@ export function LoomPanel({
                       </td>
                       <td className="px-2 py-2"><Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} /></td>
                       <td className="px-2 py-2 text-right">
-                        <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" onClick={() => setRolls((rows) => rows.filter((item) => item.key !== row.key))}>Remove</Button>
+                        <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" disabled={rolls.length <= 1} onClick={() => setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)))}>Remove</Button>
                       </td>
                     </tr>
                   );
@@ -940,8 +1015,8 @@ export function LoomPanel({
             <Button type="button" variant="secondary" className="flex-1" onClick={() => runCalculate(true)}>
               Calculate
             </Button>
-            <Button type="button" className="flex-1" onClick={() => void save()}>
-              {savedId ? "Update" : "Save"}
+            <Button type="button" className="flex-1" disabled={saving} onClick={() => void save()}>
+              {saving ? "Saving…" : savedId ? "Update" : "Save"}
             </Button>
           </div>
         </div>
@@ -967,33 +1042,32 @@ export function LoomPanel({
             </div>
           </DialogContent>
         </Dialog>
-        <div className="pb-action md:pb-0 landscape:pb-0">
-          <Totals
-            stats={[
-              ["Roll net", money(rollNet)],
-              ["Bobbins consumed", money(bobbinQty)],
-              ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
-            ]}
-            saved={savedId}
-            onSave={save}
-            onClear={clear}
-            hideActionsOnMobile
-            onDelete={
-              savedId
-                ? async () => {
-                    try {
-                      if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
-                      setRecent((rows) => rows.filter((row) => row.id !== savedId));
-                      clear();
-                      toast.success("Deleted.");
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Delete failed");
-                    }
+        <Totals
+          stats={[
+            ["Roll net", money(rollNet)],
+            ["Bobbins consumed", money(bobbinQty)],
+            ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
+          ]}
+          saved={savedId}
+          saveDisabled={saving}
+          onSave={save}
+          onClear={clear}
+          hideActionsOnMobile
+          onDelete={
+            savedId
+              ? async () => {
+                  try {
+                    if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
+                    setRecent((rows) => rows.filter((row) => row.id !== savedId));
+                    clear();
+                    toast.success("Deleted.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Delete failed");
                   }
-                : undefined
-            }
-          />
-        </div>
+                }
+              : undefined
+          }
+        />
       </section>
       <Recent
         date={date}
@@ -1005,6 +1079,7 @@ export function LoomPanel({
           onOpen: () => open(row),
         }))}
       />
+      <div className="pb-action plant-portrait-only" aria-hidden />
     </div>
   );
 }
@@ -1672,22 +1747,26 @@ function groupTh() {
   return "sticky top-0 z-30 h-8 border-b border-border/50 bg-muted px-2 py-0 text-left text-[10px] font-semibold uppercase leading-8 tracking-[0.16em] text-muted-foreground";
 }
 
-function Meta({ label, value }: { label: string; value: string }) {
+function Meta({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", wide && "col-span-2 lg:col-span-1")}>
       <dt className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{label}</dt>
-      <dd className="truncate text-sm font-medium">{value}</dd>
+      <dd className="break-words text-sm font-medium" title={value || undefined}>{value || "—"}</dd>
     </div>
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      {children}
-    </label>
-  );
+function RollNoText({ rollNo, preview }: { rollNo: string; preview?: string }) {
+  if (rollNo) return <p className="mt-1 break-all font-mono text-sm font-semibold">{rollNo}</p>;
+  if (preview) {
+    return (
+      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="break-all font-mono text-sm text-muted-foreground">{preview}</span>
+        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Next no.</span>
+      </p>
+    );
+  }
+  return <p className="mt-1 text-xs text-muted-foreground">Roll no assigned on save</p>;
 }
 
 function MobileField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {

@@ -160,7 +160,7 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
                             <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">Shift {e.shift}</span>
                             <span className="ml-auto font-mono text-xs text-muted-foreground">#{e.recordLogId}</span>
                           </div>
-                          <p className="mt-1.5 truncate text-sm" title={e.companyName}>{e.companyName}</p>
+                          <p className="mt-1.5 break-words text-sm" title={e.companyName}>{e.companyName}</p>
                           <p className="text-xs text-muted-foreground">{e.userName || "—"}</p>
                           <div className="mt-2.5 grid grid-cols-4 gap-2 border-t border-border/50 pt-2.5 text-center">
                             <div>

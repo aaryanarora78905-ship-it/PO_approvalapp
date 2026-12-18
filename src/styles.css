@@ -351,15 +351,18 @@
 
   :root {
     --app-mobile-nav-h: 0px;
+    --app-mobile-nav-total-h: 0px;
   }
 
   html.has-mobile-nav {
     --app-mobile-nav-h: 3.75rem;
+    --app-mobile-nav-total-h: calc(3.75rem + env(safe-area-inset-bottom, 0px));
   }
 
   @media (min-width: 768px) {
     html.has-mobile-nav {
       --app-mobile-nav-h: 0px;
+      --app-mobile-nav-total-h: 0px;
     }
   }
 
@@ -369,24 +372,26 @@
 
   /* Fixed mobile action bars sit above the bottom nav */
   .app-sticky-actions {
-    bottom: var(--app-mobile-nav-h, 0px);
+    bottom: var(--app-mobile-nav-total-h, 0px);
     padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
 
-  .pb-action {
-    padding-bottom: calc(7.25rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+  html.has-mobile-nav .app-sticky-actions {
+    padding-bottom: 0.75rem;
   }
 
-  .app-main-mobile-pad {
-    padding-bottom: calc(1rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+  .pb-action {
+    padding-bottom: calc(6.5rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (max-width: 767px) {
+    .app-main-mobile-pad {
+      padding-bottom: calc(1.5rem + var(--app-mobile-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   @media (min-width: 768px) {
     .pb-action {
-      padding-bottom: 0;
-    }
-
-    .app-main-mobile-pad {
       padding-bottom: 0;
     }
   }
