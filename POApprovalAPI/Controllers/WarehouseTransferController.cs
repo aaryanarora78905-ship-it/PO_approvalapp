@@ -49,6 +49,13 @@ public class WarehouseTransferController : ControllerBase
         }
     }
 
+    [HttpPost("fibc-bailing")]
+    public async Task<IActionResult> FibcBailing([FromBody] FibcBailRequest request, CancellationToken ct)
+    {
+        var result = await _service.BailFibcAsync(request, ct);
+        return result.Success ? Ok(result) : BadRequest(result);
+    }
+
     [HttpPost("execute")]
     public async Task<IActionResult> Execute([FromBody] WarehouseTransferExecuteRequest request, CancellationToken ct)
     {

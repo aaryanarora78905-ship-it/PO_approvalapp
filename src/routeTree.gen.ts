@@ -73,7 +73,9 @@ import { Route as AppTds94cRouteImport } from './routes/_app/tds.94c'
 import { Route as AppTds94aRouteImport } from './routes/_app/tds.94a'
 import { Route as AppStockWarehouseTransferRouteImport } from './routes/_app/stock/warehouse-transfer'
 import { Route as AppStockWarehouseItemTransferRouteImport } from './routes/_app/stock/warehouse-item-transfer'
+import { Route as AppStockNeedleRouteImport } from './routes/_app/stock/needle'
 import { Route as AppStockLaminationRouteImport } from './routes/_app/stock/lamination'
+import { Route as AppStockFibcBailingRouteImport } from './routes/_app/stock/fibc-bailing'
 import { Route as AppStockAnalysisRouteImport } from './routes/_app/stock/analysis'
 import { Route as AppPoPoNoRouteImport } from './routes/_app/po.$poNo'
 import { Route as AppPaymentPaymentNoRouteImport } from './routes/_app/payment.$paymentNo'
@@ -430,9 +432,19 @@ const AppStockWarehouseItemTransferRoute =
     path: '/stock/warehouse-item-transfer',
     getParentRoute: () => AppRoute,
   } as any)
+const AppStockNeedleRoute = AppStockNeedleRouteImport.update({
+  id: '/stock/needle',
+  path: '/stock/needle',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppStockLaminationRoute = AppStockLaminationRouteImport.update({
   id: '/stock/lamination',
   path: '/stock/lamination',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppStockFibcBailingRoute = AppStockFibcBailingRouteImport.update({
+  id: '/stock/fibc-bailing',
+  path: '/stock/fibc-bailing',
   getParentRoute: () => AppRoute,
 } as any)
 const AppStockAnalysisRoute = AppStockAnalysisRouteImport.update({
@@ -687,7 +699,9 @@ export interface FileRoutesByFullPath {
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
   '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/fibc-bailing': typeof AppStockFibcBailingRoute
   '/stock/lamination': typeof AppStockLaminationRoute
+  '/stock/needle': typeof AppStockNeedleRoute
   '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
@@ -786,7 +800,9 @@ export interface FileRoutesByTo {
   '/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/po/$poNo': typeof AppPoPoNoRoute
   '/stock/analysis': typeof AppStockAnalysisRoute
+  '/stock/fibc-bailing': typeof AppStockFibcBailingRoute
   '/stock/lamination': typeof AppStockLaminationRoute
+  '/stock/needle': typeof AppStockNeedleRoute
   '/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/tds/94a': typeof AppTds94aRoute
@@ -888,7 +904,9 @@ export interface FileRoutesById {
   '/_app/payment/$paymentNo': typeof AppPaymentPaymentNoRoute
   '/_app/po/$poNo': typeof AppPoPoNoRoute
   '/_app/stock/analysis': typeof AppStockAnalysisRoute
+  '/_app/stock/fibc-bailing': typeof AppStockFibcBailingRoute
   '/_app/stock/lamination': typeof AppStockLaminationRoute
+  '/_app/stock/needle': typeof AppStockNeedleRoute
   '/_app/stock/warehouse-item-transfer': typeof AppStockWarehouseItemTransferRoute
   '/_app/stock/warehouse-transfer': typeof AppStockWarehouseTransferRoute
   '/_app/tds/94a': typeof AppTds94aRoute
@@ -990,7 +1008,9 @@ export interface FileRouteTypes {
     | '/payment/$paymentNo'
     | '/po/$poNo'
     | '/stock/analysis'
+    | '/stock/fibc-bailing'
     | '/stock/lamination'
+    | '/stock/needle'
     | '/stock/warehouse-item-transfer'
     | '/stock/warehouse-transfer'
     | '/tds/94a'
@@ -1089,7 +1109,9 @@ export interface FileRouteTypes {
     | '/payment/$paymentNo'
     | '/po/$poNo'
     | '/stock/analysis'
+    | '/stock/fibc-bailing'
     | '/stock/lamination'
+    | '/stock/needle'
     | '/stock/warehouse-item-transfer'
     | '/stock/warehouse-transfer'
     | '/tds/94a'
@@ -1190,7 +1212,9 @@ export interface FileRouteTypes {
     | '/_app/payment/$paymentNo'
     | '/_app/po/$poNo'
     | '/_app/stock/analysis'
+    | '/_app/stock/fibc-bailing'
     | '/_app/stock/lamination'
+    | '/_app/stock/needle'
     | '/_app/stock/warehouse-item-transfer'
     | '/_app/stock/warehouse-transfer'
     | '/_app/tds/94a'
@@ -1675,11 +1699,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppStockWarehouseItemTransferRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/stock/needle': {
+      id: '/_app/stock/needle'
+      path: '/stock/needle'
+      fullPath: '/stock/needle'
+      preLoaderRoute: typeof AppStockNeedleRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/stock/lamination': {
       id: '/_app/stock/lamination'
       path: '/stock/lamination'
       fullPath: '/stock/lamination'
       preLoaderRoute: typeof AppStockLaminationRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/stock/fibc-bailing': {
+      id: '/_app/stock/fibc-bailing'
+      path: '/stock/fibc-bailing'
+      fullPath: '/stock/fibc-bailing'
+      preLoaderRoute: typeof AppStockFibcBailingRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/stock/analysis': {
@@ -2055,7 +2093,9 @@ interface AppRouteChildren {
   AppPaymentPaymentNoRoute: typeof AppPaymentPaymentNoRoute
   AppPoPoNoRoute: typeof AppPoPoNoRoute
   AppStockAnalysisRoute: typeof AppStockAnalysisRoute
+  AppStockFibcBailingRoute: typeof AppStockFibcBailingRoute
   AppStockLaminationRoute: typeof AppStockLaminationRoute
+  AppStockNeedleRoute: typeof AppStockNeedleRoute
   AppStockWarehouseItemTransferRoute: typeof AppStockWarehouseItemTransferRoute
   AppStockWarehouseTransferRoute: typeof AppStockWarehouseTransferRoute
   AppWorkorderPoNoRoute: typeof AppWorkorderPoNoRoute
@@ -2138,7 +2178,9 @@ const AppRouteChildren: AppRouteChildren = {
   AppPaymentPaymentNoRoute: AppPaymentPaymentNoRoute,
   AppPoPoNoRoute: AppPoPoNoRoute,
   AppStockAnalysisRoute: AppStockAnalysisRoute,
+  AppStockFibcBailingRoute: AppStockFibcBailingRoute,
   AppStockLaminationRoute: AppStockLaminationRoute,
+  AppStockNeedleRoute: AppStockNeedleRoute,
   AppStockWarehouseItemTransferRoute: AppStockWarehouseItemTransferRoute,
   AppStockWarehouseTransferRoute: AppStockWarehouseTransferRoute,
   AppWorkorderPoNoRoute: AppWorkorderPoNoRoute,

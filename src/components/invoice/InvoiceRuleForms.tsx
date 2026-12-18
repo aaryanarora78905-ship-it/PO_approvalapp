@@ -313,6 +313,7 @@ export function Challan5AForm() {
   const [challanDate, setChallanDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [year, setYear] = useState("26-27");
   const [worker, setWorker] = useState("");
+  const [godown, setGodown] = useState("Raw Material Godown");
   const [nature, setNature] = useState("");
   const [days, setDays] = useState("");
   const [vehicle, setVehicle] = useState("");
@@ -329,14 +330,14 @@ export function Challan5AForm() {
   const [busy, setBusy] = useState(false);
 
   async function save() {
-    if (!company || !challanNo.trim() || !worker.trim() || !nature.trim()) {
-      toast.error("Company, challan number, job worker, and nature of processing are required.");
+    if (!company || !challanNo.trim() || !worker.trim() || !nature.trim() || !godown.trim()) {
+      toast.error("Company, challan number, job worker, godown, and nature of processing are required.");
       return;
     }
     setBusy(true);
     try {
       const result = await saveChallanDocument({
-        companyName: company, challanNo, challanDate, year, jobWorker: worker, nature, days, vehicle,
+        companyName: company, challanNo, challanDate, year, jobWorker: worker, godown, nature, days, vehicle,
         transporter, lrNo, consignee, eway, description, qty, unit, value, remarks, lines,
       });
       toast.success(result.message);
@@ -352,7 +353,7 @@ export function Challan5AForm() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Challan 5A</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          frmChallan5A. Goods go to a job worker. The challan and its lines are stored. This is not a tax invoice, so Despatch is not reduced.
+          frmChallan5A. Goods leave the godown for a job worker. The report shows them as Sent for JW (Own). This is not a tax invoice.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -361,6 +362,7 @@ export function Challan5AForm() {
         <Field label="Challan date" value={challanDate} onChange={setChallanDate} />
         <Field label="Year" value={year} onChange={setYear} />
         <Field label="Job worker" value={worker} onChange={setWorker} />
+        <Field label="Godown the material leaves" value={godown} onChange={setGodown} />
         <Field label="Nature of processing" value={nature} onChange={setNature} />
         <Field label="Expected days" value={days} onChange={setDays} />
         <Field label="Vehicle number" value={vehicle} onChange={setVehicle} />
@@ -396,6 +398,7 @@ export function SubsidiaryChallanForm() {
   const [company, setCompany] = useState("");
   const [buyer, setBuyer] = useState("");
   const [processor, setProcessor] = useState("");
+  const [godown, setGodown] = useState("Roll Material Godown");
   const [year, setYear] = useState("26-27");
   const [issueDate, setIssueDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [lrNo, setLrNo] = useState("");
@@ -429,7 +432,7 @@ export function SubsidiaryChallanForm() {
     setBusy(true);
     try {
       const result = await saveSubsidiaryDocument({
-        companyName: company, buyer, processor, year, issueDate, lrNo, lrDate, qtyDesc, remarks, vatType,
+        companyName: company, buyer, processor, godown, year, issueDate, lrNo, lrDate, qtyDesc, remarks, vatType,
         vatPercent, vatAmount, total, nature, vehicle, transporter, place, placeDate, driverName: driver,
         driverAddress, destination, licenceNo: licence, licenceState, transactionNature: transaction,
         placeOfOrigin: origin, lines,
@@ -454,6 +457,7 @@ export function SubsidiaryChallanForm() {
         <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
         <Field label="Subsidiary buyer" value={buyer} onChange={setBuyer} />
         <Field label="Processor" value={processor} onChange={setProcessor} />
+        <Field label="Godown the return lands in" value={godown} onChange={setGodown} />
         <Field label="Year" value={year} onChange={setYear} />
         <Field label="Date of issue" value={issueDate} onChange={setIssueDate} />
         <Field label="LR number" value={lrNo} onChange={setLrNo} />

@@ -491,6 +491,7 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
           rate: Number(line.rate) || 0,
           godownName: copy.lineGodown ? line.godown : godown,
           indentSubCode: line.indentSubCode || line.jobSubCode,
+          jobworkCode: line.jobworkCode,
           purpose: line.purpose,
           lineRemarks: line.lineRemarks,
           hsnCode: line.hsn,

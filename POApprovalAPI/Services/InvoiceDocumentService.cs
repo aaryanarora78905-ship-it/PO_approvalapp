@@ -158,20 +158,35 @@ public class InvoiceDocumentService
         var company = Need(doc.CompanyName, "Company");
         var challanNo = Need(doc.ChallanNo, "Challan number");
         var worker = Need(doc.JobWorker, "Job worker");
+        var godown = Need(doc.Godown, "Godown");
+        var issued = doc.Lines.Where(l => !string.IsNullOrWhiteSpace(l.ItemCode) && Num(l.Qty) > 0).ToList();
+        if (issued.Count == 0) throw new ArgumentException("Enter at least one item and quantity. That is the material leaving the godown.");
         await using var connection = _database.CreateConnection();
         await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
         try
         {
+            var compCode = await ScalarString(connection, tx, """
+                SELECT TOP 1 CompanyCode FROM Despatch.dbo.CompanyMaster WHERE CompanyName = @n OR CompanyCode = @n
+                """, ct, ("@n", worker));
+            if (string.IsNullOrWhiteSpace(compCode))
+            {
+                compCode = "JW" + Math.Abs(worker.GetHashCode() % 100000).ToString("00000");
+                await Exec(connection, tx, """
+                    INSERT INTO Despatch.dbo.CompanyMaster (CompanyName, CompanyCode, Region, NewGSTNo)
+                    VALUES (@n, @c, 'West', '')
+                    """, ct, ("@n", worker), ("@c", compCode));
+            }
             await Exec(connection, tx, """
                 INSERT INTO Despatch.dbo.challan5a
-                    (DescGoods, Qty, value, SysDate, NatureProc, Duration, VehicalNo, CompNam, ChallanNo,
+                    (DescGoods, Qty, value, SysDate, NatureProc, Duration, VehicalNo, CompNam, CompCode, ChallanNo,
                      CompanyName, Yr, unit, TransportName, LRNo, ConsigneeName, EWayBillNo, Remarks, Header)
                 VALUES
-                    (@desc, @qty, @value, @dt, @nature, @days, @vehicle, @worker, @no,
+                    (@desc, @qty, @value, @dt, @nature, @days, @vehicle, @worker, @code, @no,
                      @co, @yr, @unit, @transport, @lr, @consignee, @eway, @remarks, 'CHALLAN 5A')
                 """, ct,
                 ("@desc", doc.Description), ("@qty", doc.Qty), ("@value", doc.Value), ("@dt", ParseDate(doc.ChallanDate)),
                 ("@nature", doc.Nature), ("@days", doc.Days), ("@vehicle", doc.Vehicle), ("@worker", worker),
+                ("@code", compCode),
                 ("@no", challanNo), ("@co", company), ("@yr", doc.Year), ("@unit", doc.Unit),
                 ("@transport", doc.Transporter), ("@lr", doc.LrNo), ("@consignee", doc.Consignee),
                 ("@eway", doc.Eway), ("@remarks", doc.Remarks));
@@ -192,8 +207,28 @@ public class InvoiceDocumentService
                     ("@sgst", line.SgstRate), ("@sgstAmt", line.SgstAmt), ("@igst", line.IgstRate), ("@igstAmt", line.IgstAmt),
                     ("@item", line.ItemCode), ("@rate", line.Rate));
             }
+            foreach (var line in issued)
+            {
+                var qty = Num(line.Qty);
+                var onHand = await ScalarDouble(connection, tx, """
+                    SELECT ISNULL(SUM(StkInHand), 0) FROM WareHouse
+                    WHERE CompanyName = @co AND WareHouseName = @wh AND ItemCode = @ic
+                    """, ct, ("@co", company), ("@wh", godown), ("@ic", line.ItemCode!.Trim()));
+                if (onHand + 0.001 < (double)qty)
+                    throw new ArgumentException($"{line.ItemCode} has {onHand:0.###} kg in {godown}. Job out cannot take {qty:0.###} kg.");
+                await Exec(connection, tx, """
+                    UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @q, 3)
+                    WHERE CompanyName = @co AND WareHouseName = @wh AND ItemCode = @ic
+                    """, ct, ("@q", qty), ("@co", company), ("@wh", godown), ("@ic", line.ItemCode!.Trim()));
+                await Exec(connection, tx, """
+                    INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                    SELECT @ic, ItemName, @q, 0, @dt, @co, @from, 'Job Worker'
+                    FROM Item WHERE CompanyName = @co AND ItemCode = @ic
+                    """, ct, ("@ic", line.ItemCode!.Trim()), ("@q", qty), ("@dt", ParseDate(doc.ChallanDate)),
+                    ("@co", company), ("@from", godown));
+            }
             await tx.CommitAsync(ct);
-            return "Challan 5A " + challanNo + " saved. Despatch stock is not changed.";
+            return "Challan 5A " + challanNo + " saved. The kilograms left " + godown + " and show as Sent for JW (Own).";
         }
         catch
         {
@@ -206,6 +241,7 @@ public class InvoiceDocumentService
     {
         var processor = Need(doc.Processor, "Processor");
         var buyer = Need(doc.Buyer, "Subsidiary buyer");
+        var godown = string.IsNullOrWhiteSpace(doc.Godown) ? "Roll Material Godown" : doc.Godown.Trim();
         var year = string.IsNullOrWhiteSpace(doc.Year) ? "26-27" : doc.Year.Trim();
         await using var connection = _database.CreateConnection();
         await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
@@ -249,9 +285,23 @@ public class InvoiceDocumentService
                     ("@challan", line.MainChallanNo), ("@dt", ParseDate(line.ChallanDate)), ("@commodity", line.Commodity),
                     ("@hsn", line.Hsn), ("@pkg", line.Packages), ("@qty", Num(line.Qty)), ("@unit", line.Unit),
                     ("@bal", Num(line.BalanceQty)), ("@item", line.ItemCode));
+                if (!string.IsNullOrWhiteSpace(line.ItemCode) && Num(line.Qty) > 0)
+                {
+                    var qty = Num(line.Qty);
+                    await Exec(connection, tx, """
+                        UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) + @q, 3)
+                        WHERE CompanyName = @co AND WareHouseName = @wh AND ItemCode = @ic
+                        """, ct, ("@q", qty), ("@co", processor), ("@wh", godown), ("@ic", line.ItemCode.Trim()));
+                    await Exec(connection, tx, """
+                        INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                        SELECT @ic, ItemName, @q, 0, @dt, @co, 'Job Worker', @wh
+                        FROM Item WHERE CompanyName = @co AND ItemCode = @ic
+                        """, ct, ("@ic", line.ItemCode.Trim()), ("@q", qty), ("@dt", ParseDate(doc.IssueDate)),
+                        ("@co", processor), ("@wh", godown));
+                }
             }
             await tx.CommitAsync(ct);
-            return "Subsidiary challan " + srno + " saved for " + year + ". Despatch stock is not changed.";
+            return "Subsidiary challan " + srno + " saved. The returned item is on " + godown + " and the job-work columns pick up the challan.";
         }
         catch
         {
@@ -370,6 +420,24 @@ public class InvoiceDocumentService
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         var found = await cmd.ExecuteScalarAsync(ct);
         return found == null || found == DBNull.Value ? 1 : Convert.ToInt32(found);
+    }
+
+    private static async Task<string> ScalarString(SqlConnection connection, SqlTransaction tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = new SqlCommand(sql, connection, tx);
+        foreach (var (name, value) in parameters)
+            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        var found = await cmd.ExecuteScalarAsync(ct);
+        return found == null || found == DBNull.Value ? "" : Convert.ToString(found)?.Trim() ?? "";
+    }
+
+    private static async Task<double> ScalarDouble(SqlConnection connection, SqlTransaction tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = new SqlCommand(sql, connection, tx);
+        foreach (var (name, value) in parameters)
+            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        var found = await cmd.ExecuteScalarAsync(ct);
+        return found == null || found == DBNull.Value ? 0 : Convert.ToDouble(found);
     }
 
     private static string Need(string? value, string label)
@@ -504,6 +572,7 @@ public class ChallanDocument
     public string? ChallanDate { get; set; }
     public string? Year { get; set; }
     public string? JobWorker { get; set; }
+    public string? Godown { get; set; }
     public string? Nature { get; set; }
     public string? Days { get; set; }
     public string? Vehicle { get; set; }
@@ -523,6 +592,7 @@ public class SubsidiaryDocument
 {
     public string? CompanyName { get; set; }
     public string? Processor { get; set; }
+    public string? Godown { get; set; }
     public string? Buyer { get; set; }
     public string? Year { get; set; }
     public string? IssueDate { get; set; }

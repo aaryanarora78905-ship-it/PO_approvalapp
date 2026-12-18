@@ -449,6 +449,12 @@ public class PlantConsumptionService
                     ("@q", line.quality), ("@g", line.grade));
                 if (updated != 1)
                     throw new InvalidOperationException($"Could not reduce stock for {line.grade}.");
+                await Exec(conn, tx, """
+                    INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                    VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)
+                    """, ct,
+                    ("@ic", itemCode), ("@name", line.grade), ("@qty", line.qty), ("@dt", request.EntryDate.Date),
+                    ("@co", request.Company), ("@from", request.FromWarehouse), ("@to", plant));
                 first = false;
             }
 
@@ -477,7 +483,19 @@ public class PlantConsumptionService
                     """, ct,
                     ("@c", request.Company), ("@qty", net), ("@from", plant), ("@to", request.ToWarehouse),
                     ("@item", request.Product.Trim()), ("@date", request.EntryDate.Date), ("@code", fg), ("@tid", group));
+                if (!skipFinishedStock)
+                {
+                    await Exec(conn, tx, """
+                        INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                        VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)
+                        """, ct,
+                        ("@ic", fg), ("@name", request.Product.Trim()), ("@qty", net), ("@dt", request.EntryDate.Date),
+                        ("@co", request.Company), ("@from", plant), ("@to", request.ToWarehouse));
+                }
             }
+
+            if (waste > 0)
+                await PostWastageGodownAsync(conn, tx, request, waste, ct);
 
             await WriteStockJournalAsync(conn, tx, request, lines, net, waste, isLam, ct, group);
 
@@ -538,17 +556,33 @@ public class PlantConsumptionService
                 UPDATE warehouse SET StkInHand = StkInHand + @qty
                 WHERE companyname = @c AND warehousename = @w AND subgroupname = @q AND itemname = @g
                 """, ct, ("@qty", line.qty), ("@c", company), ("@w", fromWh), ("@q", line.q), ("@g", line.g));
+            await Exec(conn, tx, """
+                DELETE TOP (1) FROM WarehouseStoreoutwards
+                WHERE companyname = @c AND itemname = @name AND fromwarehouse = @from AND towarehouse = @to
+                  AND ABS(ISNULL(qty, 0) - @qty) < 0.05
+                """, ct,
+                ("@c", company), ("@name", line.g), ("@from", fromWh), ("@to", plant), ("@qty", line.qty));
         }
+
+        var waste = lines.Max(l => l.waste);
+        if (waste > 0)
+            await ReverseWastageGodownAsync(conn, tx, company, plant, group, waste, ct);
 
         var skipFinishedStock = plant.Equals("Lamination", StringComparison.OrdinalIgnoreCase)
             || plant.Equals("Liner Roll Plant", StringComparison.OrdinalIgnoreCase);
-        var net = lines.Sum(l => l.qty) - lines.Max(l => l.waste);
+        var net = lines.Sum(l => l.qty) - waste;
         if (!skipFinishedStock && net > 0 && !string.IsNullOrWhiteSpace(toWh))
         {
             await Exec(conn, tx, """
                 UPDATE warehouse SET StkInHand = StkInHand - @qty
                 WHERE companyname = @c AND warehousename = @w AND itemname = @n
                 """, ct, ("@qty", net), ("@c", company), ("@w", toWh), ("@n", lines[0].product));
+            await Exec(conn, tx, """
+                DELETE TOP (1) FROM WarehouseStoreinwards
+                WHERE companyname = @c AND itemname = @name AND fromwarehouse = @from AND towarehouse = @to
+                  AND ABS(ISNULL(qty, 0) - @qty) < 0.05
+                """, ct,
+                ("@c", company), ("@name", lines[0].product), ("@from", plant), ("@to", toWh), ("@qty", net));
         }
 
         await Exec(conn, tx, "DELETE FROM Prod_Transaction WHERE CompanyName = @c AND tid = @g", ct, ("@c", company), ("@g", group));
@@ -663,6 +697,79 @@ public class PlantConsumptionService
         cmd.Parameters.AddWithValue("@shift", shift ?? "");
         var value = await cmd.ExecuteScalarAsync(ct);
         return value == null || value is DBNull ? 0m : Convert.ToDecimal(value);
+    }
+
+    private const string WastageGodown = "Wastage Godown";
+
+    private static async Task PostWastageGodownAsync(
+        SqlConnection conn, SqlTransaction tx, PlantConsumptionSaveRequest request, decimal waste, CancellationToken ct)
+    {
+        var (code, name) = await WastageItemAsync(conn, tx, request.Company, request.Plant, ct);
+        await EnsureWastageRowAsync(conn, tx, request.Company, code, ct);
+        var updated = await Exec(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) + @qty, 2)
+            WHERE companyname = @c AND warehousename = @w AND itemcode = @ic
+            """, ct, ("@qty", waste), ("@c", request.Company), ("@w", WastageGodown), ("@ic", code));
+        if (updated < 1)
+            throw new InvalidOperationException($"{name} is not in {WastageGodown}.");
+        await Exec(conn, tx, """
+            INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+            VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)
+            """, ct,
+            ("@ic", code), ("@name", name), ("@qty", waste), ("@dt", request.EntryDate.Date),
+            ("@co", request.Company), ("@from", WastageGodown), ("@to", WastageGodown));
+    }
+
+    private static async Task ReverseWastageGodownAsync(
+        SqlConnection conn, SqlTransaction tx, string company, string plant, int group, decimal waste, CancellationToken ct)
+    {
+        var (code, _) = await WastageItemAsync(conn, tx, company, plant, ct);
+        var onDate = await Scalar(conn, tx, """
+            SELECT TOP 1 CAST(sysDate AS date) FROM TapePlantConsumption
+            WHERE companyname = @c AND GroupSrNo = @g
+            """, ct, ("@c", company), ("@g", group));
+        await Exec(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @qty, 2)
+            WHERE companyname = @c AND warehousename = @w AND itemcode = @ic
+            """, ct, ("@qty", waste), ("@c", company), ("@w", WastageGodown), ("@ic", code));
+        await Exec(conn, tx, """
+            DELETE TOP (1) FROM WarehouseStoreinwards
+            WHERE companyname = @c AND Itemcode = @ic
+              AND fromwarehouse = @w AND towarehouse = @w
+              AND ABS(ISNULL(qty, 0) - @qty) < 0.05
+              AND CAST(sysdate AS date) = @d
+            """, ct,
+            ("@c", company), ("@ic", code), ("@w", WastageGodown), ("@qty", waste),
+            ("@d", onDate is DateTime d ? d.Date : DateTime.Today));
+    }
+
+    private static async Task<(string code, string name)> WastageItemAsync(
+        SqlConnection conn, SqlTransaction tx, string company, string plant, CancellationToken ct)
+    {
+        var code = await ScalarString(conn, tx, """
+            SELECT TOP 1 wastageItemCode FROM plantmaster
+            WHERE companyname = @c AND plantname = @p AND ISNULL(wastageItemCode, '') <> ''
+            """, ct, ("@c", company), ("@p", plant.Trim()));
+        if (string.IsNullOrWhiteSpace(code)) code = "WIP00031";
+        var name = await ScalarString(conn, tx, """
+            SELECT TOP 1 ItemName FROM item WHERE companyname = @c AND itemcode = @ic
+            """, ct, ("@c", company), ("@ic", code));
+        if (string.IsNullOrWhiteSpace(name)) name = "PP/HD Wastage/Scrap";
+        return (code.Trim(), name.Trim());
+    }
+
+    private static async Task EnsureWastageRowAsync(SqlConnection conn, SqlTransaction tx, string company, string code, CancellationToken ct)
+    {
+        var rows = await ScalarInt(conn, tx, """
+            SELECT COUNT(*) FROM warehouse
+            WHERE companyname = @c AND warehousename = @w AND itemcode = @ic
+            """, ct, ("@c", company), ("@w", WastageGodown), ("@ic", code));
+        if (rows > 0) return;
+        await Exec(conn, tx, """
+            INSERT INTO warehouse (ItemCode, ItemName, GroupName, Deptt, Unit, StkInHand, OpeningStock, CompanyName, SubGroupName, WareHouseName)
+            SELECT ItemCode, ItemName, GroupName, Deptt, Unit, 0, 0, CompanyName, SubGroupName, @wh
+            FROM item WHERE itemcode = @ic AND companyname = @co
+            """, ct, ("@wh", WastageGodown), ("@ic", code), ("@co", company));
     }
 
     private static async Task WriteStockJournalAsync(

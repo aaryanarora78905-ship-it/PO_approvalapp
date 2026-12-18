@@ -42,6 +42,7 @@ public class MrnPostLine
     public double NetWt { get; set; }
     public double Rate { get; set; }
     public string? IndentSubCode { get; set; }
+    public string? JobworkCode { get; set; }
     public string? GodownName { get; set; }
     public string? Purpose { get; set; }
     public string? LineRemarks { get; set; }

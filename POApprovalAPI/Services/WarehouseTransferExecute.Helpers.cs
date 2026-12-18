@@ -309,6 +309,87 @@ FROM item WHERE itemcode = @ic AND companyname = @co";
         }
     }
 
+    private static async Task ApplyConvertedItemAsync(
+        SqlConnection connection, SqlTransaction tx, string company, string toGodown, double qty, DateTime transferDate, CancellationToken ct)
+    {
+        if (qty <= 0) return;
+        string itemName;
+        string fromWarehouse;
+        string toWarehouse;
+        if (toGodown.Equals("Wastage Godown", StringComparison.OrdinalIgnoreCase))
+        {
+            itemName = "PP/HD Wastage/Scrap";
+            fromWarehouse = "Wastage Godown";
+            toWarehouse = "Wastage Godown";
+        }
+        else if (toGodown.Equals("Small Bag Godown", StringComparison.OrdinalIgnoreCase))
+        {
+            itemName = "Small Bags WIP";
+            fromWarehouse = "Small Bag Plant";
+            toWarehouse = "Small Bag Godown";
+        }
+        else
+        {
+            itemName = "FIBC WIP";
+            fromWarehouse = "FIBC Plant";
+            toWarehouse = "FIBC Bag Godown";
+        }
+
+        await using var find = connection.CreateCommand();
+        find.Transaction = tx;
+        find.CommandText = "SELECT TOP 1 ItemCode, ItemName FROM Item WHERE CompanyName = @co AND ItemName = @n";
+        find.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        find.Parameters.Add("@n", SqlDbType.VarChar, 600).Value = itemName;
+        string code;
+        string name;
+        await using (var r = await find.ExecuteReaderAsync(ct))
+        {
+            if (!await r.ReadAsync(ct))
+                return;
+            code = r.GetString(0).Trim();
+            name = r.GetString(1).Trim();
+        }
+
+        if (await WarehouseRowCountAsync(connection, tx, company, toWarehouse, code, ct) == 0)
+        {
+            await using var ins = connection.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = @"
+INSERT INTO warehouse (ItemCode, ItemName, GroupName, Deptt, Unit, StkInHand, OpeningStock, CompanyName, SubGroupName, WareHouseName)
+SELECT ItemCode, ItemName, GroupName, Deptt, Unit, 0, 0, CompanyName, SubGroupName, @wh
+FROM item WHERE itemcode = @ic AND companyname = @co";
+            ins.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = toWarehouse;
+            ins.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = code;
+            ins.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+            await ins.ExecuteNonQueryAsync(ct);
+        }
+
+        await using var plus = connection.CreateCommand();
+        plus.Transaction = tx;
+        plus.CommandText = @"
+UPDATE Warehouse SET stkinHand = ROUND(ISNULL(stkinHand, 0) + @w, 2)
+WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic";
+        plus.Parameters.Add("@w", SqlDbType.Float).Value = qty;
+        plus.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        plus.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = toWarehouse;
+        plus.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = code;
+        await plus.ExecuteNonQueryAsync(ct);
+
+        await using var move = connection.CreateCommand();
+        move.Transaction = tx;
+        move.CommandText = @"
+INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)";
+        move.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = code;
+        move.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = name;
+        move.Parameters.Add("@qty", SqlDbType.Float).Value = qty;
+        move.Parameters.Add("@dt", SqlDbType.DateTime).Value = transferDate;
+        move.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        move.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = fromWarehouse;
+        move.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = toWarehouse;
+        await move.ExecuteNonQueryAsync(ct);
+    }
+
     private static async Task<int> WarehouseRowCountAsync(
         SqlConnection connection,
         SqlTransaction tx,

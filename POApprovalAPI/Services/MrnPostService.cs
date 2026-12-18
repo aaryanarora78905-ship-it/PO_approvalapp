@@ -250,6 +250,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co)
                 await InsertStoreMovementAsync(connection, tx, company, item, line.GodownName!, line, billDate, ct);
                 await MrnGodownStock.EnsureMrnLineGodownTableAsync(connection, tx, ct);
                 await SaveLineGodownAsync(connection, tx, sr, line.ItemCode!, line.IndentSubCode ?? "No Subcode", line.GodownName!, ct);
+                await InsertJobInSelfReturnAsync(connection, tx, company, party, sr, billDate, request, item, line, ct);
                 index++;
             }
 
@@ -455,6 +456,39 @@ VALUES (@ic, @name, @qty, 0, GETDATE(), @co, @from, 'Stock Adjustment')";
         return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)) > 0;
     }
 
+    private static async Task<(string Series, int SeriesNo)> JobInSeriesAsync(
+        SqlConnection connection, SqlTransaction tx, string company, string category, string subCategory, DateTime billDate, CancellationToken ct)
+    {
+        if (category.Length == 0 || subCategory.Length == 0)
+            return ("", 0);
+        await using var read = connection.CreateCommand();
+        read.Transaction = tx;
+        read.CommandText = @"
+SELECT TOP 1 Series
+FROM categorymaster WITH (UPDLOCK, HOLDLOCK)
+WHERE category = @c AND subcategory = @s AND Series IN ('JBIN-SE', 'JBIN-OT')";
+        read.Parameters.Add("@c", SqlDbType.VarChar, 100).Value = category;
+        read.Parameters.Add("@s", SqlDbType.VarChar, 100).Value = subCategory;
+        var series = Convert.ToString(await read.ExecuteScalarAsync(ct))?.Trim() ?? "";
+        if (series.Length == 0)
+            return ("", 0);
+
+        var yearStart = billDate.Month >= 4 ? billDate.Year : billDate.Year - 1;
+        var year = $"{yearStart % 100:00}-{(yearStart + 1) % 100:00}";
+        await using var next = connection.CreateCommand();
+        next.Transaction = tx;
+        next.CommandText = @"
+SELECT ISNULL(MAX(categorySeriesNo), 0) + 1
+FROM storeinwardspayment WITH (UPDLOCK, HOLDLOCK)
+WHERE CompanyName = @co AND category = @c AND subcategory = @s AND Yr = @y";
+        next.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        next.Parameters.Add("@c", SqlDbType.VarChar, 100).Value = category;
+        next.Parameters.Add("@s", SqlDbType.VarChar, 100).Value = subCategory;
+        next.Parameters.Add("@y", SqlDbType.VarChar, 20).Value = year;
+        var number = Convert.ToInt32(await next.ExecuteScalarAsync(ct));
+        return (series, number);
+    }
+
     private static async Task<string> NextSrNoAsync(SqlConnection connection, SqlTransaction tx, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
@@ -486,6 +520,10 @@ WHERE SrNo LIKE 'ZZT[0-9]%'";
         SqlConnection connection, SqlTransaction tx, string sr, string mr, string poNo, string indentNo, string report,
         string company, string party, string godown, string bill, string challan, string user, DateTime billDate, MrnPostRequest request, CancellationToken ct)
     {
+        var category = (request.Category ?? "").Trim();
+        var subCategory = (request.SubCategory ?? "").Trim();
+        var (series, seriesNo) = await JobInSeriesAsync(connection, tx, company, category, subCategory, billDate, ct);
+        var mrNo = series.Length > 0 ? $"{series} {seriesNo}" : mr;
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = @"
@@ -493,13 +531,13 @@ INSERT INTO storeinwardspayment
     (SrNo, PONo, PartyName, Deptt, sysdate, BillNo, ChallanNo, MRNo, Remarks, CompanyName, LoginName, Yr,
      ChallanDate, BillDate, BillAMount, SupplierName, ReportType, IndentNo, Cancel, TaxInvoice, GodownName,
      VehicalNo, TransportName, LRNoDate, PaymentTerms, EWayNo, EWayDt, Gate_Inward_No, Gate_Inward_Date,
-     Category, SubCategory, purchasetype,
+     Category, SubCategory, Categoryseries, categorySeriesNo, purchasetype,
      Frieght, PkgFwd, OtherChg, DiscAmt, DiscAmt1, InsuranceAmt, SpDutyName, SpDutyAmt, additionalduty, servicetax, RoundOff,
      Note, BatchNo, FormToIssue, TypeofForm, FormNo, FormDate, Billofladingnumber, BillofEntryNumber, FOBValue, CIFValue, ExpenseHead)
 VALUES
     (@sr, @po, @party, @dept, @dt, @bill, @challan, @mr, @remarks, @co, @user, @yr,
      @challanDt, @dt, @billAmt, @supplier, @report, @indent, '', @taxinv, @godown,
-     @vehicle, @transport, @lr, @terms, @eway, @ewayDt, @gate, @gateDt, @category, @subcat, @ptype,
+     @vehicle, @transport, @lr, @terms, @eway, @ewayDt, @gate, @gateDt, @category, @subcat, @series, @seriesNo, @ptype,
      @freight, @pkg, @other, @disc, @disc1, @ins, @dutyName, @dutyAmt, @addDuty, @svc, @round,
      @note, @batch, @formTo, @formType, @formNo, @formDt, @bl, @be, @fob, @cif, @expense)";
         cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
@@ -514,7 +552,9 @@ VALUES
         cmd.Parameters.Add("@challanDt", SqlDbType.DateTime).Value = (request.ChallanDate ?? billDate).Date;
         cmd.Parameters.Add("@bill", SqlDbType.VarChar, 50).Value = bill;
         cmd.Parameters.Add("@challan", SqlDbType.VarChar, 100).Value = challan;
-        cmd.Parameters.Add("@mr", SqlDbType.VarChar, 50).Value = mr;
+        cmd.Parameters.Add("@mr", SqlDbType.VarChar, 50).Value = mrNo;
+        cmd.Parameters.Add("@series", SqlDbType.VarChar, 50).Value = series.Length == 0 ? DBNull.Value : series;
+        cmd.Parameters.Add("@seriesNo", SqlDbType.Int).Value = series.Length == 0 ? DBNull.Value : seriesNo;
         cmd.Parameters.Add("@remarks", SqlDbType.VarChar, 500).Value = (request.Remarks ?? "").Trim();
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@user", SqlDbType.VarChar, 50).Value = user;
@@ -622,6 +662,40 @@ VALUES
         {
             // Optional lookup. A missing master table leaves the box empty.
         }
+    }
+
+    private static async Task InsertJobInSelfReturnAsync(
+        SqlConnection connection, SqlTransaction tx, string company, string party, string sr, DateTime billDate, MrnPostRequest request, ItemRow item, MrnPostLine line, CancellationToken ct)
+    {
+        if (!string.Equals((request.Category ?? "").Trim(), "Job In", StringComparison.OrdinalIgnoreCase))
+            return;
+        if (!string.Equals((request.SubCategory ?? "").Trim(), "Self", StringComparison.OrdinalIgnoreCase))
+            return;
+        var challan = (line.JobworkCode ?? "").Trim();
+        if (challan.Length == 0)
+            return;
+        var sub = (line.IndentSubCode ?? "").Trim();
+        var subCode = challan.Contains('/') ? challan : challan + "/" + (sub.Length == 0 ? "1" : sub);
+        var yearStart = billDate.Month >= 4 ? billDate.Year : billDate.Year - 1;
+        var year = $"{yearStart % 100:00}-{(yearStart + 1) % 100:00}";
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+INSERT INTO Challan5AInward
+    (companyname, sysdate, SrNO, yr, BuyerName, AcceptedQty, OrderQty, ChallanSubCode, InwardNo, Itemcode, Unit, DescOfGoods)
+VALUES
+    (@co, @dt, (SELECT ISNULL(MAX(SrNO), 0) + 1 FROM Challan5AInward), @yr, @buyer, @qty, @qty, @sub, @inward, @ic, @unit, @name)";
+        cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = billDate;
+        cmd.Parameters.Add("@yr", SqlDbType.VarChar, 20).Value = year;
+        cmd.Parameters.Add("@buyer", SqlDbType.VarChar, 200).Value = party;
+        cmd.Parameters.Add("@qty", SqlDbType.Float).Value = line.Qty;
+        cmd.Parameters.Add("@sub", SqlDbType.VarChar, 80).Value = subCode;
+        cmd.Parameters.Add("@inward", SqlDbType.VarChar, 50).Value = sr;
+        cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = item.Code;
+        cmd.Parameters.Add("@unit", SqlDbType.VarChar, 20).Value = item.Unit;
+        cmd.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = item.Name;
+        await cmd.ExecuteNonQueryAsync(ct);
     }
 
     private static async Task InsertStoreMovementAsync(

@@ -54,6 +54,13 @@ public class WarehouseTransferExecuteRequest
     public string? DespatchMainRemarks { get; set; }
 }
 
+public class FibcBailRequest
+{
+    public string CompanyName { get; set; } = "";
+    public double Qty { get; set; }
+    public DateTime BailDate { get; set; }
+}
+
 public class WarehouseTransferExecuteResponse
 {
     public bool Success { get; set; }

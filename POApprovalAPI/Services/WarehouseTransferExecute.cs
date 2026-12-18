@@ -143,6 +143,11 @@ public partial class WarehouseTransferService
             else
                 await ApplyStandardWarehouseMovesAsync(connection, tx, company, from, to, rollType, rolls.Select(r => r.RollNo).ToList(), status, ct);
 
+            if (to.Equals("Wastage Godown", StringComparison.OrdinalIgnoreCase)
+                || to.Equals("FIBC Bag Godown", StringComparison.OrdinalIgnoreCase)
+                || to.Equals("Small Bag Godown", StringComparison.OrdinalIgnoreCase))
+                await ApplyConvertedItemAsync(connection, tx, company, to, rolls.Sum(r => (double)r.NetWt), transferDate, ct);
+
             await tx.CommitAsync(ct);
             return new WarehouseTransferExecuteResponse
             {
@@ -151,6 +156,60 @@ public partial class WarehouseTransferService
                 RollsTransferred = rolls.Count,
                 PackingListNo = packingListNo.Length > 0 ? packingListNo : null,
             };
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync(ct);
+            return Fail(ex.Message);
+        }
+    }
+
+    public async Task<WarehouseTransferExecuteResponse> BailFibcAsync(FibcBailRequest request, CancellationToken ct)
+    {
+        var company = (request.CompanyName ?? "").Trim();
+        var qty = request.Qty;
+        var when = request.BailDate == default ? DateTime.Today : request.BailDate.Date;
+        if (company.Length == 0) return Fail("Company is required.");
+        if (qty <= 0) return Fail("Quantity must be greater than zero.");
+
+        await using var connection = _database.CreateConnection();
+        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
+        try
+        {
+            async Task<double> OnHand(string code)
+            {
+                await using var cmd = connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT ISNULL(SUM(StkInHand), 0) FROM WareHouse WHERE CompanyName = @co AND WareHouseName = 'FIBC Bag Godown' AND ItemCode = @ic";
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = code;
+                return Convert.ToDouble(await cmd.ExecuteScalarAsync(ct));
+            }
+            var wip = await OnHand("FIG00001");
+            if (wip + 0.001 < qty)
+            {
+                await tx.RollbackAsync(ct);
+                return Fail($"FIBC WIP has {wip:0.###} kg in FIBC Bag Godown. Bailing cannot take {qty:0.###} kg.");
+            }
+            await using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @q, 3)
+WHERE CompanyName = @co AND WareHouseName = 'FIBC Bag Godown' AND ItemCode = 'FIG00001';
+INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+SELECT 'FIG00001', ItemName, @q, 0, @dt, @co, 'FIBC Bag Godown', 'Bailing' FROM Item WHERE CompanyName = @co AND ItemCode = 'FIG00001';
+UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) + @q, 3)
+WHERE CompanyName = @co AND WareHouseName = 'FIBC Bag Godown' AND ItemCode = 'WIP00003';
+INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+SELECT 'WIP00003', ItemName, @q, 0, @dt, @co, 'FIBC Plant', 'FIBC Bag Godown' FROM Item WHERE CompanyName = @co AND ItemCode = 'WIP00003';";
+                cmd.Parameters.Add("@q", SqlDbType.Float).Value = qty;
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = when;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+            return new WarehouseTransferExecuteResponse { Success = true, Message = "FIBC bailing posted. FIBC WIP was consumed and the bag was produced." };
         }
         catch (Exception ex)
         {

@@ -87,6 +87,8 @@ type AppPath =
   | "/stock/warehouse-transfer"
   | "/stock/warehouse-item-transfer"
   | "/stock/lamination"
+  | "/stock/needle"
+  | "/stock/fibc-bailing"
   | "/rm-reports"
   | "/company-inventory"
   | "/pending-payment"
@@ -567,6 +569,18 @@ export function AppShell() {
       icon: Layers,
       label: "Lamination",
       match: (p) => p.startsWith("/stock/lamination"),
+    },
+    {
+      to: "/stock/needle",
+      icon: Layers,
+      label: "Needle loom",
+      match: (p) => p.startsWith("/stock/needle"),
+    },
+    {
+      to: "/stock/fibc-bailing",
+      icon: Package,
+      label: "FIBC bailing",
+      match: (p) => p.startsWith("/stock/fibc-bailing"),
     },
   ];
 

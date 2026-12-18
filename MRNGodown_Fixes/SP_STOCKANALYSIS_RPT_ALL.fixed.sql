@@ -67,6 +67,20 @@ BEGIN
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT i.companyname, i.Itemcode, CAST(i.sysdate AS date),
 		CASE
+			WHEN EXISTS (
+				SELECT 1
+				FROM storeinwards s WITH (NOLOCK)
+				INNER JOIN storeinwardspayment p WITH (NOLOCK)
+					ON p.CompanyName = s.companyname AND p.SrNo = s.SrNo
+				WHERE s.companyname = i.companyname
+				  AND s.ItemCode = i.Itemcode
+				  AND CAST(s.SysDate AS date) = CAST(i.sysdate AS date)
+				  AND ABS(ISNULL(s.AcceptedQty, 0) - ISNULL(i.qty, 0)) < 0.05
+				  AND p.Categoryseries IN ('JBIN-SE', 'JBIN-OT')
+				  AND ISNULL(p.Cancel, '') <> 'Cancelled'
+			) THEN 'JobInBalance'
+			WHEN CASE WHEN NULLIF(RTRIM(ISNULL(i.towarehouse, '')), '') IS NULL THEN ISNULL(i.fromwarehouse, '') ELSE i.towarehouse END LIKE '%Wastage%'
+				THEN 'Stock Adjustment Entry'
 			WHEN ISNULL(i.fromwarehouse, '') LIKE '%Plant%'
 				AND CASE WHEN NULLIF(RTRIM(ISNULL(i.towarehouse, '')), '') IS NULL THEN ISNULL(i.fromwarehouse, '') ELSE i.towarehouse END LIKE '%Godown%'
 				THEN 'Total Production Own+JW'
@@ -97,6 +111,14 @@ BEGIN
 			WHEN ISNULL(o.fromwarehouse, '') LIKE '%Loom%'
 				AND (NULLIF(RTRIM(ISNULL(o.towarehouse, '')), '') IS NULL OR ISNULL(o.towarehouse, '') NOT LIKE '%Godown%')
 				THEN 'Total Consumption Own+JW'
+			WHEN ISNULL(o.towarehouse, '') LIKE '%Wastage%'
+				THEN 'Stock Adjustment Entry'
+			WHEN ISNULL(o.towarehouse, '') = 'Job Worker'
+				THEN 'JobOutBalance'
+			WHEN ISNULL(o.towarehouse, '') = 'Bailing'
+				THEN 'Total Consumption Own+JW'
+			WHEN ISNULL(o.towarehouse, '') LIKE '%Plant%'
+				THEN 'Total Consumption Own+JW'
 			ELSE 'Br Transfer Sent'
 		END,
 		CAST(ABS(ISNULL(o.qty, 0)) AS decimal(18,3)),
@@ -117,7 +139,8 @@ BEGIN
 	SELECT DISTINCT i.CompanyName, i.ItemCode
 	FROM Item i WITH (NOLOCK)
 	INNER JOIN #Co c ON c.CompanyName = i.CompanyName
-	WHERE i.Deptt = 'SF' AND i.ItemCode LIKE 'WIP%';
+	WHERE i.Deptt = 'SF' AND i.ItemCode LIKE 'WIP%'
+	  AND ISNULL(i.GroupName, '') NOT LIKE '%Wastage%';
 
 	DELETE m
 	FROM #Mv m
@@ -160,14 +183,15 @@ BEGIN
 	FROM #RollXfer
 	WHERE NULLIF(RTRIM(FromGodown), '') IS NOT NULL
 	  AND UPPER(RTRIM(FromGodown)) NOT IN ('STORE', 'STORE DEPARTMENT', 'INVOICED')
-	  AND UPPER(RTRIM(ToGodown)) <> 'INVOICED';
+	  AND UPPER(RTRIM(ToGodown)) NOT IN ('INVOICED', 'WASTAGE GODOWN', 'FIBC BAG GODOWN', 'SMALL BAG GODOWN');
 
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT CompanyName, ItemCode, MoveDate, 'Warehouse Inwards', Qty, 1
 	FROM #RollXfer
 	WHERE NULLIF(RTRIM(ToGodown), '') IS NOT NULL
-	  AND UPPER(RTRIM(ISNULL(NULLIF(RTRIM(ToGodown), ''), FromGodown))) NOT IN ('STORE', 'STORE DEPARTMENT', 'INVOICED')
+	  AND UPPER(RTRIM(ISNULL(NULLIF(RTRIM(ToGodown), ''), FromGodown))) NOT IN ('STORE', 'STORE DEPARTMENT', 'INVOICED', 'WASTAGE GODOWN', 'FIBC BAG GODOWN', 'SMALL BAG GODOWN')
 	  AND UPPER(RTRIM(FromGodown)) <> 'INVOICED'
+	  AND UPPER(RTRIM(ToGodown)) NOT IN ('WASTAGE GODOWN', 'FIBC BAG GODOWN', 'SMALL BAG GODOWN')
 	  AND NOT (ToGodown = 'Roll Material Godown' AND FromNorm IN ('LOOMGODOWN', 'NEEDLELOOMGODOWN') AND IsOutsidePurchase = 1);
 
 	-- Loom / needle output is the transfer above (out of loom, into Roll Material). It is not
@@ -176,7 +200,7 @@ BEGIN
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT CompanyName, ItemCode, MoveDate, 'Total Consumption Own+JW', Qty, -1
 	FROM #RollXfer
-	WHERE ToGodown IN ('FIBC Bag Godown', 'Small Bag Godown');
+	WHERE ToGodown IN ('FIBC Bag Godown', 'Small Bag Godown', 'Wastage Godown');
 
 	INSERT INTO #Mv (CompanyName, ItemCode, MoveDate, MoveType, Qty, Dir)
 	SELECT l.Companyname, l.FGItemCode, CAST(l.Sysdate AS date), 'Total Consumption Own+JW',
