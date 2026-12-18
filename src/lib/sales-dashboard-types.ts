@@ -225,6 +225,10 @@ export interface IntercompanySalesProductItem {
   companyName: string;
   fromCompany: string;
   toCompany: string;
+  /** ERP FactoryInfo.GroupName of the selling company. */
+  fromGroup: string;
+  /** ERP FactoryInfo.GroupName of the buyer ledger; "Unmapped" when the API could not resolve it. */
+  toGroup: string;
   saleType: "Domestic" | "Export" | string;
   /** Item master Deptt: RM / SF / FG (SM is treated as SF). */
   deptt: string;
