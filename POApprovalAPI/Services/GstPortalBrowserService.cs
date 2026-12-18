@@ -949,37 +949,92 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             if (_browser is not null)
                 return _browser;
             _playwright = await Playwright.CreateAsync();
-            var options = new BrowserTypeLaunchOptions
+            var errors = new List<string>();
+            foreach (var options in GstBrowserLaunchAttempts())
             {
-                Headless = false,
-                Channel = "chrome",
-                IgnoreDefaultArgs = ["--enable-automation"],
-                Args = OperatingSystem.IsLinux()
-                    // Containers run Chrome as root with a small /dev/shm; it needs a virtual display (xvfb-run) to stay headed.
-                    ? ["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-dev-shm-usage"]
-                    : ["--disable-blink-features=AutomationControlled"]
-            };
-            try
-            {
-                _browser = await _playwright.Chromium.LaunchAsync(options);
+                try
+                {
+                    _browser = await _playwright.Chromium.LaunchAsync(options);
+                    return _browser;
+                }
+                catch (PlaywrightException ex)
+                {
+                    errors.Add(TrimLaunchError(ex.Message));
+                }
             }
-            catch (PlaywrightException)
-            {
-                options.Channel = "msedge";
-                _browser = await _playwright.Chromium.LaunchAsync(options);
-            }
-            return _browser;
+
+            throw new InvalidOperationException(
+                "GST browser failed to start on the API host. " + string.Join(" | ", errors));
         }
-        catch (PlaywrightException ex)
+        catch (PlaywrightException ex) when (_browser is null)
         {
             throw new InvalidOperationException(
-                "The GST browser runtime is not installed. Run the Playwright Chromium install command on the API host.",
+                "GST browser failed to start on the API host. " + TrimLaunchError(ex.Message),
                 ex);
         }
         finally
         {
             _browserLock.Release();
         }
+    }
+
+    private static IEnumerable<BrowserTypeLaunchOptions> GstBrowserLaunchAttempts()
+    {
+        var windowsArgs = new[] { "--disable-blink-features=AutomationControlled" };
+        var linuxArgs = new[]
+        {
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu"
+        };
+
+        if (!OperatingSystem.IsLinux())
+        {
+            yield return new BrowserTypeLaunchOptions
+            {
+                Headless = false,
+                Channel = "chrome",
+                IgnoreDefaultArgs = ["--enable-automation"],
+                Args = windowsArgs
+            };
+            yield return new BrowserTypeLaunchOptions
+            {
+                Headless = false,
+                Channel = "msedge",
+                IgnoreDefaultArgs = ["--enable-automation"],
+                Args = windowsArgs
+            };
+            yield break;
+        }
+
+        // Headed Chrome on the Xvfb display, then the same binary headless if that display is down.
+        yield return LinuxChromeLaunch(headless: false, channel: "chrome", executablePath: null, linuxArgs);
+        foreach (var path in new[] { "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/google/chrome/chrome" })
+        {
+            if (File.Exists(path))
+                yield return LinuxChromeLaunch(headless: false, channel: null, executablePath: path, linuxArgs);
+        }
+
+        yield return LinuxChromeLaunch(headless: true, channel: "chrome", executablePath: null, linuxArgs);
+    }
+
+    private static BrowserTypeLaunchOptions LinuxChromeLaunch(bool headless, string? channel, string? executablePath, string[] args)
+    {
+        return new BrowserTypeLaunchOptions
+        {
+            Headless = headless,
+            Channel = channel,
+            ExecutablePath = executablePath,
+            IgnoreDefaultArgs = ["--enable-automation"],
+            Args = args
+        };
+    }
+
+    private static string TrimLaunchError(string message)
+    {
+        message = message.Replace('\n', ' ').Replace('\r', ' ').Trim();
+        return message.Length > 280 ? message[..280] : message;
     }
 
     private PortalSession GetSession(string id)
