@@ -1643,7 +1643,7 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
 
         var from = dateFrom.Date;
         var to = dateTo.Date;
-        var cacheKey = $"sales-ic-products-v4:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}";
+        var cacheKey = $"sales-ic-products-v5:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}";
         var loaded = await CachedAsync(
             cacheKey,
             refresh,
@@ -1674,8 +1674,8 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
                 CompanyName = r.FromCompany,
                 FromCompany = r.FromCompany,
                 ToCompany = r.ToCompany,
-                FromGroup = groupMap.SellerGroup(r.FromCompany),
-                ToGroup = groupMap.BuyerGroup(r.FromCompany, r.ToCompany),
+                FromGroup = groupMap.CompanyGroup(r.FromCompany),
+                ToGroup = groupMap.LedgerGroup(r.FromCompany, r.ToCompany),
                 SaleType = r.SaleType,
                 Deptt = r.Deptt,
                 ProductName = r.ProductName,
@@ -1736,6 +1736,8 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
         var amountCol = FirstExisting(itemCols, new[] { "Amount", "TaxableAmount", "NetAmount" });
         var itemInvCol = FirstExisting(itemCols, new[] { "InvNo", "InvoiceNo", "InvNO" });
         var itemCompanyCol = FirstExisting(itemCols, CompanyColumnCandidates);
+        var yearCol = FirstExisting(headerCols, new[] { "InvYear", "Invyear", "yr" });
+        var itemYearCol = FirstExisting(itemCols, new[] { "Invyear", "InvYear", "yr" });
         var masterCols = await GetViewColumnsAsync(connection, "CommonLedgerMaster");
         var icCol = FirstExisting(masterCols, new[] { "IsInterCompany" });
         var countryCol = FirstExisting(masterCols, CountryColumnCandidates);
@@ -1768,6 +1770,11 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), LTRIM(RTRIM(v.{partySql}))";
         var itemInvSql = Bracket(itemInvCol);
         var itemCompanySql = Bracket(itemCompanyCol);
         var icSql = Bracket(icCol);
+
+        // InvNo repeats across financial years, so lines must also match on invoice year.
+        var itemYearJoinSql = yearCol != null && itemYearCol != null
+            ? $"\n   AND svi.{Bracket(itemYearCol)} = pv.{Bracket(yearCol)}"
+            : "";
 
         var productExpr = itemCodeCol == null
             ? $"LTRIM(RTRIM(ISNULL(svi.{itemNameSql}, N'')))"
@@ -1854,7 +1861,7 @@ SELECT
 FROM dbo.{viewName} pv WITH (NOLOCK)
 INNER JOIN dbo.SalesVoucherItem svi WITH (NOLOCK)
     ON svi.{itemCompanySql} = pv.{companySql}
-   AND svi.{itemInvSql} = pv.{invSql}
+   AND svi.{itemInvSql} = pv.{invSql}{itemYearJoinSql}
 INNER JOIN dbo.CommonLedgerMaster cm WITH (NOLOCK)
     ON cm.LedgerName = pv.{partySql}
 {deptJoinSql}
@@ -2041,6 +2048,179 @@ GROUP BY
         public string Source { get; set; } = "";
     }
 
+    /// <summary>
+    /// Intercompany purchases by product (Domestic / Import), excl. same-company inter-unit transfers.
+    /// Reads PurchaseVoucher + PurchaseVoucherItem; Item master Deptt RM/SF/FG (SM treated as SF).
+    /// </summary>
+    public async Task<IntercompanyPurchaseProductsDto> GetIntercompanyPurchaseProductsAsync(
+        string company,
+        DateTime dateFrom,
+        DateTime dateTo,
+        bool refresh = false)
+    {
+        if (dateTo.Date < dateFrom.Date)
+            (dateFrom, dateTo) = (dateTo, dateFrom);
+
+        var from = dateFrom.Date;
+        var to = dateTo.Date;
+        var cacheKey = $"purchase-ic-products-v1:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}";
+        var loaded = await CachedAsync(
+            cacheKey,
+            refresh,
+            async () => new IntercompanyPurchaseProductCacheEntry
+            {
+                Rows = await LoadIntercompanyPurchaseProductLeavesAsync(from, to),
+                Source = "PurchaseVoucher+PurchaseVoucherItem+Item",
+            });
+
+        var slice = await ResolveSliceCompaniesAsync(company);
+        var groupMap = await GetOrLoadIcGroupMapAsync(refresh);
+        var rows = FilterByCompany(loaded.Rows, slice, r => r.BuyerCompany)
+            .Select(r =>
+            {
+                r.Deptt = NormalizeIcDeptt(r.Deptt);
+                return r;
+            })
+            .Where(r => IsIcSalesDeptt(r.Deptt))
+            .OrderByDescending(r => r.Amount)
+            .ThenBy(r => r.BuyerCompany, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.SupplierCompany, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.PurchaseType, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Deptt, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.ProductName, StringComparer.OrdinalIgnoreCase)
+            .Select((r, i) => new IntercompanyPurchaseProductRowDto
+            {
+                Rank = i + 1,
+                BuyerCompany = r.BuyerCompany,
+                SupplierCompany = r.SupplierCompany,
+                BuyerGroup = groupMap.CompanyGroup(r.BuyerCompany),
+                SupplierGroup = groupMap.LedgerGroup(r.BuyerCompany, r.SupplierCompany),
+                PurchaseType = r.PurchaseType,
+                Deptt = r.Deptt,
+                ProductName = r.ProductName,
+                Quantity = Math.Round(r.Quantity, 2),
+                Amount = Math.Round(r.Amount, 0),
+            })
+            .ToList();
+
+        return new IntercompanyPurchaseProductsDto
+        {
+            Items = rows,
+            TotalQuantity = Math.Round(rows.Sum(r => r.Quantity), 2),
+            TotalAmount = Math.Round(rows.Sum(r => r.Amount), 0),
+            Company = company,
+            DateFrom = from.ToString("yyyy-MM-dd"),
+            DateTo = to.ToString("yyyy-MM-dd"),
+            Source = loaded.Source,
+            Note =
+                "Intercompany suppliers only (CommonLedgerMaster.IsInterCompany=yes); excludes inter-unit via fn_Get_Ledger_InterUnit and Branch Transfer / Inter-unit voucher types. Import = import / IMP / high-seas / Fx voucher types or non-India supplier. Item Deptt RM/SF/FG from Item master (SM treated as SF).",
+        };
+    }
+
+    private async Task<List<IntercompanyPurchaseProductLeaf>> LoadIntercompanyPurchaseProductLeavesAsync(
+        DateTime dateFrom,
+        DateTime dateTo)
+    {
+        const string productExpr =
+            "LTRIM(RTRIM(ISNULL(NULLIF(LTRIM(RTRIM(pvi.ItemName)), N''), pvi.ItemCode)))";
+        const string deptExpr = """
+            CASE UPPER(LTRIM(RTRIM(ISNULL(itmDept.Deptt, N''))))
+                WHEN N'SM' THEN N'SF'
+                WHEN N'RM' THEN N'RM'
+                WHEN N'SF' THEN N'SF'
+                WHEN N'FG' THEN N'FG'
+                ELSE N''
+            END
+            """;
+        const string typeExpr = """
+            CASE
+                WHEN LOWER(ISNULL(pv.VoucherType, N'')) LIKE N'%import%'
+                  OR LOWER(ISNULL(pv.VoucherType, N'')) LIKE N'%imp-%'
+                  OR LOWER(ISNULL(pv.VoucherType, N'')) LIKE N'%-imp%'
+                  OR LOWER(ISNULL(pv.VoucherType, N'')) LIKE N'%high seas%'
+                  OR LOWER(ISNULL(pv.VoucherType, N'')) LIKE N'%(fx)%'
+                  OR (
+                        LTRIM(RTRIM(ISNULL(cm.Country, N''))) <> N''
+                        AND LOWER(LTRIM(RTRIM(cm.Country))) NOT IN (N'india', N'in', N'ind', N'bharat')
+                        AND LOWER(LTRIM(RTRIM(cm.Country))) NOT LIKE N'%india%'
+                     )
+                    THEN N'Import'
+                ELSE N'Domestic'
+            END
+            """;
+
+        var sql = $@"
+SELECT
+    LTRIM(RTRIM(ISNULL(pv.CompanyName, N''))) AS BuyerCompany,
+    LTRIM(RTRIM(ISNULL(pv.SupplierName, N''))) AS SupplierCompany,
+    {typeExpr} AS PurchaseType,
+    {deptExpr} AS Deptt,
+    {productExpr} AS ProductName,
+    SUM(CAST(ISNULL(pvi.ActualQty, 0) AS float)) AS Quantity,
+    SUM(CAST(ISNULL(pvi.Amount, 0) AS float)) AS Amount
+FROM dbo.PurchaseVoucher pv WITH (NOLOCK)
+INNER JOIN dbo.PurchaseVoucherItem pvi WITH (NOLOCK)
+    ON pvi.CompanyName = pv.CompanyName
+   AND pvi.StoreInwardNo = pv.StoreInwardNo
+OUTER APPLY (
+    SELECT TOP 1 c.Country, c.IsInterCompany
+    FROM dbo.CommonLedgerMaster c WITH (NOLOCK)
+    WHERE c.LedgerName = pv.SupplierName
+    ORDER BY CASE WHEN LOWER(LTRIM(RTRIM(CONVERT(nvarchar(20), ISNULL(c.IsInterCompany, N'no'))))) IN (N'yes', N'y', N'1', N'true') THEN 0 ELSE 1 END
+) cm
+LEFT JOIN (
+    SELECT CompanyName, ItemCode, MAX(LTRIM(RTRIM(ISNULL(Deptt, N'')))) AS Deptt
+    FROM dbo.Item WITH (NOLOCK)
+    GROUP BY CompanyName, ItemCode
+) itmDept
+    ON itmDept.CompanyName = pvi.CompanyName
+   AND itmDept.ItemCode = pvi.ItemCode
+WHERE CAST(pv.SysDate AS date) BETWEEN @DateFrom AND @DateTo
+  AND pv.SupplierName IS NOT NULL
+  AND pv.SupplierName <> N''
+  AND LOWER(LTRIM(RTRIM(CONVERT(nvarchar(20), ISNULL(cm.IsInterCompany, N'no'))))) IN (N'yes', N'y', N'1', N'true')
+  AND dbo.fn_Get_Ledger_InterUnit(pv.CompanyName, pv.SupplierName, CONVERT(date, pv.SysDate)) <> 1
+  AND LOWER(ISNULL(pv.VoucherType, N'')) NOT LIKE N'%branch transfer%'
+  AND LOWER(ISNULL(pv.VoucherType, N'')) NOT LIKE N'%interunit%'
+  AND LOWER(ISNULL(pv.VoucherType, N'')) NOT LIKE N'%inter unit%'
+  AND LOWER(ISNULL(pv.VoucherType, N'')) NOT LIKE N'%inter-unit%'
+  AND LOWER(ISNULL(pv.VoucherType, N'')) NOT LIKE N'%return%'
+  AND {productExpr} <> N''
+  AND {deptExpr} IN (N'RM', N'SF', N'FG')
+GROUP BY
+    LTRIM(RTRIM(ISNULL(pv.CompanyName, N''))),
+    LTRIM(RTRIM(ISNULL(pv.SupplierName, N''))),
+    {typeExpr},
+    {deptExpr},
+    {productExpr}";
+
+        using var connection = _database.CreateConnection();
+        if (connection.State != ConnectionState.Open)
+            connection.Open();
+        var rows = await connection.QueryAsync<IntercompanyPurchaseProductLeaf>(
+            sql,
+            new { DateFrom = dateFrom.Date, DateTo = dateTo.Date },
+            commandTimeout: PartyQueryTimeoutSeconds);
+        return rows.ToList();
+    }
+
+    private sealed class IntercompanyPurchaseProductLeaf
+    {
+        public string BuyerCompany { get; set; } = "";
+        public string SupplierCompany { get; set; } = "";
+        public string PurchaseType { get; set; } = "";
+        public string Deptt { get; set; } = "";
+        public string ProductName { get; set; } = "";
+        public double Quantity { get; set; }
+        public double Amount { get; set; }
+    }
+
+    private sealed class IntercompanyPurchaseProductCacheEntry
+    {
+        public List<IntercompanyPurchaseProductLeaf> Rows { get; set; } = new();
+        public string Source { get; set; } = "";
+    }
+
     private const string IcUnmappedGroup = "Unmapped";
 
     /// <summary>
@@ -2123,13 +2303,13 @@ GROUP BY
             }
         }
 
-        public string SellerGroup(string company)
+        public string CompanyGroup(string company)
         {
             var name = (company ?? "").Trim();
             return _companyGroup.TryGetValue(name, out var group) ? group : name;
         }
 
-        public string BuyerGroup(string bookUnit, string ledger)
+        public string LedgerGroup(string bookUnit, string ledger)
         {
             var name = (ledger ?? "").Trim();
             if (name.Length == 0) return IcUnmappedGroup;
@@ -4074,6 +4254,37 @@ public class IntercompanySalesProductRowDto
     /// <summary>FactoryInfo.GroupName of the buyer ledger via Ac_InterCompanyLedger; "Unmapped" when unresolved.</summary>
     public string ToGroup { get; set; } = "";
     public string SaleType { get; set; } = "";
+    public string Deptt { get; set; } = "";
+    public string ProductName { get; set; } = "";
+    public double Quantity { get; set; }
+    public double Amount { get; set; }
+}
+
+public class IntercompanyPurchaseProductsDto
+{
+    public List<IntercompanyPurchaseProductRowDto> Items { get; set; } = new();
+    public double TotalQuantity { get; set; }
+    public double TotalAmount { get; set; }
+    public string Company { get; set; } = "";
+    public string DateFrom { get; set; } = "";
+    public string DateTo { get; set; } = "";
+    public string Source { get; set; } = "";
+    public string Note { get; set; } = "";
+}
+
+public class IntercompanyPurchaseProductRowDto
+{
+    public int Rank { get; set; }
+    /// <summary>Company that booked the purchase (voucher company).</summary>
+    public string BuyerCompany { get; set; } = "";
+    /// <summary>Supplier ledger (the group company that sold).</summary>
+    public string SupplierCompany { get; set; } = "";
+    /// <summary>FactoryInfo.GroupName of the buying company (falls back to the company name, as elsewhere).</summary>
+    public string BuyerGroup { get; set; } = "";
+    /// <summary>FactoryInfo.GroupName of the supplier ledger via Ac_InterCompanyLedger; "Unmapped" when unresolved.</summary>
+    public string SupplierGroup { get; set; } = "";
+    /// <summary>Domestic or Import.</summary>
+    public string PurchaseType { get; set; } = "";
     public string Deptt { get; set; } = "";
     public string ProductName { get; set; } = "";
     public double Quantity { get; set; }

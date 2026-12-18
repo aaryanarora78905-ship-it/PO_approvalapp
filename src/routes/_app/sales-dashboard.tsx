@@ -23,6 +23,7 @@ import {
   getTopSuppliers,
   getFibcProductionMonthly,
   getIntercompanySalesProducts,
+  getIntercompanyPurchaseProducts,
 } from "@/lib/sales-dashboard-api";
 import type {
   SalesDashboardFilters,
@@ -110,7 +111,7 @@ function SalesDashboardPage() {
   const showExportQueries = showSalesContent && isExportAnalysis && !isPurchase;
   const showMomQueries = showSalesContent && isMonthOnMonth;
   const showTopSuppliersQueries = showSalesContent && isTopSuppliers;
-  const showIntercompanyQueries = showSalesContent && isIntercompanySales && !isPurchase;
+  const showIntercompanyQueries = showSalesContent && isIntercompanySales;
 
   const kpisQuery = useQuery({
     queryKey: [
@@ -382,9 +383,31 @@ function SalesDashboardPage() {
         dateTo: filters.dateTo,
         refresh: bypassCacheRef.current,
       }),
-    enabled: showIntercompanyQueries,
+    enabled: showIntercompanyQueries && !isPurchase,
     ...queryOptions,
   });
+
+  const intercompanyPurchasesQuery = useQuery({
+    queryKey: [
+      "purchase-intercompany-products",
+      companyFilter,
+      filters.dateFrom,
+      filters.dateTo,
+      refreshToken,
+    ],
+    queryFn: () =>
+      getIntercompanyPurchaseProducts({
+        company: companyFilter,
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+        refresh: bypassCacheRef.current,
+      }),
+    enabled: showIntercompanyQueries && isPurchase,
+    ...queryOptions,
+  });
+
+  const intercompanyQuery = isPurchase ? intercompanyPurchasesQuery : intercompanySalesQuery;
+  const intercompanyNoun = isPurchase ? "intercompany purchases" : "intercompany sales";
 
   useEffect(() => {
     const busy = isFibcSection
@@ -396,7 +419,7 @@ function SalesDashboardPage() {
           : isTopSuppliers
             ? top50SuppliersQuery.isFetching
             : isIntercompanySales
-              ? intercompanySalesQuery.isFetching
+              ? intercompanyQuery.isFetching
               : kpisQuery.isFetching ||
                 trendQuery.isFetching ||
                 tablesQuery.isFetching ||
@@ -420,7 +443,7 @@ function SalesDashboardPage() {
     domesticCustomersQuery.isFetching,
     suppliersQuery.isFetching,
     top50SuppliersQuery.isFetching,
-    intercompanySalesQuery.isFetching,
+    intercompanyQuery.isFetching,
     fibcProdQuery.isFetching,
     momQuery.isFetching,
   ]);
@@ -459,7 +482,7 @@ function SalesDashboardPage() {
         : isTopSuppliers
           ? top50SuppliersQuery.isFetching
           : isIntercompanySales
-            ? intercompanySalesQuery.isFetching
+            ? intercompanyQuery.isFetching
             : kpisQuery.isFetching ||
               trendQuery.isFetching ||
               tablesQuery.isFetching ||
@@ -492,7 +515,9 @@ function SalesDashboardPage() {
                 : isTopSuppliers
                   ? "Top 50 suppliers by purchase with name, contact and email. Use company filter (including All Companies) above."
                   : isIntercompanySales
-                    ? "Intercompany sales only: from company, to company, type, department (RM / SF / FG), product, quantity and amount. Same-company inter-unit transfers are excluded."
+                    ? isPurchase
+                      ? "Intercompany purchases only: buying company, supplier company, type, department (RM / SF / FG), product, quantity and amount. Same-company inter-unit transfers are excluded."
+                      : "Intercompany sales only: from company, to company, type, department (RM / SF / FG), product, quantity and amount. Same-company inter-unit transfers are excluded."
                     : includeIntercompany
                       ? "Live ERP figures including intercompany. Tick companies to combine units. Intercompany sales detail is on its own tab."
                       : "Live ERP figures. Switch to Incl. intercompany for the same KPIs with IC, and tick companies to combine units."}
@@ -561,7 +586,9 @@ function SalesDashboardPage() {
                       : "text-muted-foreground hover:bg-secondary hover:text-foreground",
                   )}
                 >
-                  {opt.label}
+                  {opt.id === "intercompany-sales" && isPurchase
+                    ? "Intercompany purchases"
+                    : opt.label}
                 </button>
               ))}
             </div>
@@ -697,46 +724,40 @@ function SalesDashboardPage() {
             </>
           ) : isIntercompanySales ? (
             <>
-              {isPurchase ? (
-                <p className="text-sm text-muted-foreground">
-                  Intercompany sales are available for Sales category. Switch Category to Sales above.
-                </p>
-              ) : (
-                <>
-                  {intercompanySalesQuery.isFetching && !intercompanySalesQuery.data && (
-                    <div
-                      className="flex items-center gap-2 text-xs text-muted-foreground"
-                      aria-live="polite"
-                    >
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                      Loading intercompany sales…
-                    </div>
-                  )}
-                  {isRefreshing && intercompanySalesQuery.data && (
-                    <div
-                      className="flex items-center gap-2 text-xs text-muted-foreground"
-                      aria-live="polite"
-                    >
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                      Updating intercompany sales…
-                    </div>
-                  )}
-                  <SalesIntercompanySales
-                    items={intercompanySalesQuery.data?.items ?? []}
-                    totalQuantity={intercompanySalesQuery.data?.totalQuantity ?? 0}
-                    totalAmount={intercompanySalesQuery.data?.totalAmount ?? 0}
-                    source={intercompanySalesQuery.data?.source}
-                    loading={intercompanySalesQuery.isFetching && !intercompanySalesQuery.data}
-                    error={
-                      intercompanySalesQuery.isError
-                        ? intercompanySalesQuery.error instanceof Error
-                          ? intercompanySalesQuery.error.message
-                          : "Failed to load intercompany sales"
-                        : null
-                    }
-                  />
-                </>
+              {intercompanyQuery.isFetching && !intercompanyQuery.data && (
+                <div
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  Loading {intercompanyNoun}…
+                </div>
               )}
+              {isRefreshing && intercompanyQuery.data && (
+                <div
+                  className="flex items-center gap-2 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  Updating {intercompanyNoun}…
+                </div>
+              )}
+              <SalesIntercompanySales
+                key={isPurchase ? "purchase" : "sales"}
+                mode={isPurchase ? "purchase" : "sales"}
+                items={intercompanyQuery.data?.items ?? []}
+                totalQuantity={intercompanyQuery.data?.totalQuantity ?? 0}
+                totalAmount={intercompanyQuery.data?.totalAmount ?? 0}
+                source={intercompanyQuery.data?.source}
+                loading={intercompanyQuery.isFetching && !intercompanyQuery.data}
+                error={
+                  intercompanyQuery.isError
+                    ? intercompanyQuery.error instanceof Error
+                      ? intercompanyQuery.error.message
+                      : `Failed to load ${intercompanyNoun}`
+                    : null
+                }
+              />
             </>
           ) : (
             <>

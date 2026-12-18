@@ -4,6 +4,11 @@ import type { IntercompanySalesProductItem } from "@/lib/sales-dashboard-types";
 import { formatSalesCurrency, formatSalesQuantity } from "@/lib/sales-dashboard-api";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { SalesIntercompanySummaryReport } from "@/components/sales/SalesIntercompanySummaryReport";
+import {
+  INTERCOMPANY_LABELS,
+  isForeignType,
+  type IntercompanyMode,
+} from "@/components/sales/intercompany-labels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 
 interface SalesIntercompanySalesProps {
+  mode?: IntercompanyMode;
   items: IntercompanySalesProductItem[];
   totalQuantity: number;
   totalAmount: number;
@@ -30,7 +36,7 @@ interface SalesIntercompanySalesProps {
 const PAGE_SIZE = 75;
 const DEPT_ORDER = ["RM", "SF", "FG"] as const;
 
-type SaleTypeFilter = "all" | "Domestic" | "Export";
+type SaleTypeFilter = "all" | "Domestic" | "Export" | "Import";
 type DeptFilter = "all" | "RM" | "SF" | "FG";
 type ViewMode = "summary" | "detail";
 
@@ -41,12 +47,11 @@ function uniqueSorted(values: string[]) {
 }
 
 function TypeBadge({ type }: { type: string }) {
-  const isExport = type.toLowerCase() === "export";
   return (
     <span
       className={cn(
         "inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-wide",
-        isExport
+        isForeignType(type)
           ? "bg-sky-500/15 text-sky-800 dark:bg-sky-400/15 dark:text-sky-200"
           : "bg-amber-500/15 text-amber-900 dark:bg-amber-400/15 dark:text-amber-100",
       )}
@@ -142,11 +147,13 @@ function TotalsCard({
 }
 
 export function SalesIntercompanySales({
+  mode = "sales",
   items,
   source,
   loading = false,
   error = null,
 }: SalesIntercompanySalesProps) {
+  const labels = INTERCOMPANY_LABELS[mode];
   const [fromGroup, setFromGroup] = useState("");
   const [toGroup, setToGroup] = useState("");
   const [fromCompany, setFromCompany] = useState("");
@@ -215,7 +222,7 @@ export function SalesIntercompanySales({
     for (const row of filtered) {
       quantity += row.quantity;
       amount += row.amount;
-      if (row.saleType.toLowerCase() === "export") {
+      if (isForeignType(row.saleType)) {
         exportAmt += row.amount;
         exportQty += row.quantity;
       } else {
@@ -295,7 +302,7 @@ export function SalesIntercompanySales({
           accent="bg-warning"
         />
         <TotalsCard
-          label="Export"
+          label={labels.foreignType}
           value={loading && items.length === 0 ? "…" : formatSalesCurrency(totals.exportAmt)}
           hint={formatSalesQuantity(totals.exportQty)}
           accent="bg-sky-500"
@@ -339,11 +346,10 @@ export function SalesIntercompanySales({
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-primary/25 bg-primary/15 text-primary">
                   <ArrowLeftRight className="h-4 w-4" aria-hidden />
                 </span>
-                <h2 className="text-sm font-semibold sm:text-base">Intercompany sales</h2>
+                <h2 className="text-sm font-semibold sm:text-base">{labels.title}</h2>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground sm:text-xs">
-                Group-company buyers only. Same-company inter-unit transfers are excluded. Lines use
-                Item master department RM / SF / FG
+                {labels.scopeNote}
                 {source ? ` · ${source}` : ""}.
               </p>
             </div>
@@ -363,50 +369,50 @@ export function SalesIntercompanySales({
 
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <div className="min-w-0 space-y-1.5">
-              <Label>From group</Label>
+              <Label>{labels.fromGroup}</Label>
               <SearchableSelect
                 options={fromGroupOptions}
                 value={fromGroup}
                 onChange={selectFromGroup}
-                placeholder="All selling groups"
-                emptyOptionLabel="All selling groups"
+                placeholder={labels.allFromGroups}
+                emptyOptionLabel={labels.allFromGroups}
                 searchPlaceholder="Search group…"
                 disabled={loading && items.length === 0}
               />
             </div>
             <div className="min-w-0 space-y-1.5">
-              <Label>To group</Label>
+              <Label>{labels.toGroup}</Label>
               <SearchableSelect
                 options={toGroupOptions}
                 value={toGroup}
                 onChange={selectToGroup}
-                placeholder="All buying groups"
-                emptyOptionLabel="All buying groups"
+                placeholder={labels.allToGroups}
+                emptyOptionLabel={labels.allToGroups}
                 searchPlaceholder="Search group…"
                 disabled={loading && items.length === 0}
               />
             </div>
             <div className="min-w-0 space-y-1.5">
-              <Label>From company</Label>
+              <Label>{labels.fromCompany}</Label>
               <SearchableSelect
                 options={fromOptions}
                 value={fromCompany}
                 onChange={patchPageReset(setFromCompany)}
-                placeholder="All from companies"
-                emptyOptionLabel="All from companies"
-                searchPlaceholder="Search from company…"
+                placeholder={labels.allFromCompanies}
+                emptyOptionLabel={labels.allFromCompanies}
+                searchPlaceholder="Search company…"
                 disabled={loading && items.length === 0}
               />
             </div>
             <div className="min-w-0 space-y-1.5">
-              <Label>To company</Label>
+              <Label>{labels.toCompany}</Label>
               <SearchableSelect
                 options={toOptions}
                 value={toCompany}
                 onChange={patchPageReset(setToCompany)}
-                placeholder="All to companies"
-                emptyOptionLabel="All to companies"
-                searchPlaceholder="Search to company…"
+                placeholder={labels.allToCompanies}
+                emptyOptionLabel={labels.allToCompanies}
+                searchPlaceholder="Search company…"
                 disabled={loading && items.length === 0}
               />
             </div>
@@ -417,7 +423,7 @@ export function SalesIntercompanySales({
               options={[
                 { id: "all", label: "All" },
                 { id: "Domestic", label: "Domestic" },
-                { id: "Export", label: "Export" },
+                { id: labels.foreignType, label: labels.foreignType },
               ]}
             />
             <SegmentedFilter
@@ -495,14 +501,14 @@ export function SalesIntercompanySales({
         ) : loading && items.length === 0 ? (
           <div className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            Loading intercompany sales…
+            Loading {labels.noun}…
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center gap-2 px-4 py-12 text-center">
             <Boxes className="h-8 w-8 text-muted-foreground/70" aria-hidden />
             <p className="text-sm text-muted-foreground">
               {items.length === 0
-                ? "No RM / SF / FG intercompany sales in this period for the selected companies."
+                ? labels.emptyText
                 : "No rows match the current intercompany filters."}
             </p>
             {filtersActive && items.length > 0 && (
@@ -513,6 +519,7 @@ export function SalesIntercompanySales({
           </div>
         ) : view === "summary" ? (
           <SalesIntercompanySummaryReport
+            mode={mode}
             rows={filtered}
             active={{ fromGroup, toGroup, fromCompany, toCompany }}
             onSelectGroupFlow={(from, to) => {
@@ -549,10 +556,10 @@ export function SalesIntercompanySales({
                     </div>
                   </div>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    <span className="text-foreground/80">From:</span> {row.fromCompany || "—"}
+                    <span className="text-foreground/80">{labels.fromShort}:</span> {row.fromCompany || "—"}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    <span className="text-foreground/80">To:</span> {row.toCompany || "—"}
+                    <span className="text-foreground/80">{labels.toShort}:</span> {row.toCompany || "—"}
                   </p>
                   <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
                     <div>
@@ -572,8 +579,8 @@ export function SalesIntercompanySales({
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="sticky top-0 bg-card">From company</TableHead>
-                    <TableHead className="sticky top-0 bg-card">To company</TableHead>
+                    <TableHead className="sticky top-0 bg-card">{labels.fromCompany}</TableHead>
+                    <TableHead className="sticky top-0 bg-card">{labels.toCompany}</TableHead>
                     <TableHead className="sticky top-0 w-24 bg-card">Type</TableHead>
                     <TableHead className="sticky top-0 w-16 bg-card">Dept</TableHead>
                     <TableHead className="sticky top-0 bg-card">Product</TableHead>

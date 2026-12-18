@@ -685,6 +685,57 @@ export async function getIntercompanySalesProducts(filters: {
   };
 }
 
+/**
+ * Intercompany purchases by product (excl. same-company inter-unit).
+ * Rows use the shared intercompany shape: from = buying (booking) company, to = supplier ledger,
+ * saleType = Domestic / Import.
+ */
+export async function getIntercompanyPurchaseProducts(filters: {
+  company: string;
+  dateFrom: string;
+  dateTo: string;
+  refresh?: boolean;
+}): Promise<IntercompanySalesProductsData> {
+  const params = new URLSearchParams({
+    company: filters.company,
+    dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo,
+    refresh: filters.refresh ? "true" : "false",
+  });
+  const response = await fetch(
+    getSalesApiUrl(`/api/SalesDashboard/intercompany-purchases?${params}`),
+  );
+  const payload = (await response.json()) as Record<string, unknown> & { message?: string };
+  if (!response.ok) {
+    throw new Error(payload.message || "Failed to load intercompany purchases");
+  }
+  const raw = (payload.items ?? payload.Items ?? []) as Array<Record<string, unknown>>;
+  const items: IntercompanySalesProductItem[] = raw.map((row, i) => {
+    const buyer = str(row.buyerCompany ?? row.BuyerCompany);
+    const supplier = str(row.supplierCompany ?? row.SupplierCompany);
+    return {
+      rank: num(row.rank ?? row.Rank) || i + 1,
+      companyName: buyer,
+      fromCompany: buyer,
+      toCompany: supplier,
+      fromGroup: str(row.buyerGroup ?? row.BuyerGroup) || buyer,
+      toGroup: str(row.supplierGroup ?? row.SupplierGroup) || "Unmapped",
+      saleType: str(row.purchaseType ?? row.PurchaseType) || "Domestic",
+      deptt: str(row.deptt ?? row.Deptt),
+      productName: str(row.productName ?? row.ProductName) || "—",
+      quantity: num(row.quantity ?? row.Quantity),
+      amount: num(row.amount ?? row.Amount),
+    };
+  });
+  return {
+    items,
+    totalQuantity: num(payload.totalQuantity ?? payload.TotalQuantity),
+    totalAmount: num(payload.totalAmount ?? payload.TotalAmount),
+    source: str(payload.source ?? payload.Source),
+    note: str(payload.note ?? payload.Note) || undefined,
+  };
+}
+
 /** Top suppliers from purchase EBIDTA. */
 export async function getTopSuppliers(filters: {
   company: string;
