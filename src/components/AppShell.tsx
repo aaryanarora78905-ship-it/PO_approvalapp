@@ -877,7 +877,7 @@ export function AppShell() {
 
         <main
             className={cn(
-              "app-main-mobile-pad w-full min-w-0 max-w-full overflow-x-hidden px-3 py-4 transition-[margin-left] duration-300 ease-in-out sm:px-4 md:px-6 md:py-8 lg:px-8",
+              "app-main-mobile-pad w-full min-w-0 max-w-full overflow-x-hidden px-3 pt-4 transition-[margin-left] duration-300 ease-in-out sm:px-4 md:px-6 md:py-8 lg:px-8",
               sidebarCollapsed ? "md:ml-[4.5rem]" : "md:ml-64",
               wideContent && "overflow-x-auto md:px-4 lg:px-5",
               fullScreenReport &&
