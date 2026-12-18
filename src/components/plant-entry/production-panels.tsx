@@ -1030,34 +1030,32 @@ export function LoomPanel({
             </div>
           </DialogContent>
         </Dialog>
-        <div className="pb-action md:pb-0 landscape:pb-0">
-          <Totals
-            stats={[
-              ["Roll net", money(rollNet)],
-              ["Bobbins consumed", money(bobbinQty)],
-              ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
-            ]}
-            saved={savedId}
-            saveDisabled={saving}
-            onSave={save}
-            onClear={clear}
-            hideActionsOnMobile
-            onDelete={
-              savedId
-                ? async () => {
-                    try {
-                      if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
-                      setRecent((rows) => rows.filter((row) => row.id !== savedId));
-                      clear();
-                      toast.success("Deleted.");
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Delete failed");
-                    }
+        <Totals
+          stats={[
+            ["Roll net", money(rollNet)],
+            ["Bobbins consumed", money(bobbinQty)],
+            ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
+          ]}
+          saved={savedId}
+          saveDisabled={saving}
+          onSave={save}
+          onClear={clear}
+          hideActionsOnMobile
+          onDelete={
+            savedId
+              ? async () => {
+                  try {
+                    if (company && /^\d+$/.test(savedId)) await deleteLoom({ company, userName, entryDate: date, id: Number(savedId) });
+                    setRecent((rows) => rows.filter((row) => row.id !== savedId));
+                    clear();
+                    toast.success("Deleted.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Delete failed");
                   }
-                : undefined
-            }
-          />
-        </div>
+                }
+              : undefined
+          }
+        />
       </section>
       <Recent
         date={date}
@@ -1069,6 +1067,7 @@ export function LoomPanel({
           onOpen: () => open(row),
         }))}
       />
+      <div className="pb-action plant-portrait-only" aria-hidden />
     </div>
   );
 }
