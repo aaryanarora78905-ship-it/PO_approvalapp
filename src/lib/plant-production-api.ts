@@ -46,7 +46,7 @@ export function getLoomSetup(company: string, date: string, username?: string | 
   const params: Record<string, string> = { company, date };
   if (username?.trim()) params.username = username.trim();
   return fetch(getApiUrl(`/api/plant-production/loom?${q(params)}`)).then((r) =>
-    read<{ allocations: LoomSetupAllocation[]; bobbins: BobbinStock[]; fgItems?: LoomFgItem[] }>(r),
+    read<{ allocations: LoomSetupAllocation[]; bobbins: BobbinStock[]; fgItems?: LoomFgItem[]; nextRollNo?: string }>(r),
   );
 }
 
