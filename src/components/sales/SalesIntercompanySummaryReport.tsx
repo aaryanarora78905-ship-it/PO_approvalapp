@@ -1,6 +1,7 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Building2,
   ChevronDown,
@@ -14,7 +15,14 @@ import {
 import type { IntercompanySalesProductItem } from "@/lib/sales-dashboard-types";
 import { formatSalesCurrency, formatSalesQuantity } from "@/lib/sales-dashboard-api";
 import { Button } from "@/components/ui/button";
+import {
+  INTERCOMPANY_LABELS,
+  isForeignType,
+  type IntercompanyMode,
+} from "@/components/sales/intercompany-labels";
 import { cn } from "@/lib/utils";
+
+const LabelsContext = createContext(INTERCOMPANY_LABELS.sales);
 
 const DEPTS = ["RM", "SF", "FG"] as const;
 type Dept = (typeof DEPTS)[number];
@@ -62,7 +70,7 @@ function addRow(bucket: Bucket, row: IntercompanySalesProductItem) {
   bucket.lines += 1;
   const code = (row.deptt || "").toUpperCase();
   if (code === "RM" || code === "SF" || code === "FG") bucket.dept[code] += row.amount;
-  if (row.saleType.toLowerCase() === "export") bucket.export += row.amount;
+  if (isForeignType(row.saleType)) bucket.export += row.amount;
   else bucket.domestic += row.amount;
 }
 
@@ -293,6 +301,8 @@ function RollupList({
 }
 
 function FlowName({ flow, sameGroup }: { flow: Flow; sameGroup?: boolean }) {
+  const labels = useContext(LabelsContext);
+  const Arrow = labels.direction === "in" ? ArrowLeft : ArrowRight;
   return (
     <>
       <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold">
@@ -301,8 +311,11 @@ function FlowName({ flow, sameGroup }: { flow: Flow; sameGroup?: boolean }) {
         </span>
         {sameGroup ? <SameGroupBadge /> : null}
       </p>
-      <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-        <ArrowRight className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+      <p
+        className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
+        title={`${labels.connector} ${flow.to}`}
+      >
+        <Arrow className="h-3 w-3 shrink-0 text-primary" aria-label={labels.connector} />
         <span
           className={cn(
             "truncate",
@@ -422,6 +435,7 @@ function FlowTable({
   onSelectPair: (from: string, to: string) => void;
   onViewDetails: () => void;
 }) {
+  const labels = useContext(LabelsContext);
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const visible = showAll ? flows : flows.slice(0, PAIR_PREVIEW);
@@ -529,14 +543,14 @@ function FlowTable({
         <table className="w-full min-w-[56rem] text-sm">
           <thead className="bg-muted/40">
             <tr>
-              <th className={TH}>{isGroup ? "From group → To group" : "From → To"}</th>
+              <th className={TH}>{isGroup ? labels.flowGroupColumn : labels.flowCompanyColumn}</th>
               {DEPTS.map((d) => (
                 <th key={d} className={cn(TH, "text-right")}>
                   {d}
                 </th>
               ))}
               <th className={cn(TH, "text-right")}>Domestic</th>
-              <th className={cn(TH, "text-right")}>Export</th>
+              <th className={cn(TH, "text-right")}>{labels.foreignType}</th>
               <th className={cn(TH, "text-right")}>Quantity</th>
               <th className={cn(TH, "text-right")}>Amount</th>
               <th className={cn(TH, "w-36")}>Share</th>
@@ -675,6 +689,7 @@ function GroupMatrix({
   grand: Bucket;
   onSelectFlow: (from: string, to: string) => void;
 }) {
+  const labels = useContext(LabelsContext);
   const cell = new Map(flows.map((f) => [`${f.from}\u0000${f.to}`, f.bucket.amt]));
   const max = flows.reduce((m, f) => Math.max(m, f.bucket.amt), 0);
   return (
@@ -682,13 +697,13 @@ function GroupMatrix({
       <ReportCard
         icon={<Table2 className="h-3.5 w-3.5" aria-hidden />}
         title="Group × group matrix"
-        subtitle="Selling groups (rows) to buying groups (columns) · same-group cells outlined · click a cell to filter"
+        subtitle={`${labels.matrixSubtitle} · same-group cells outlined · click a cell to filter`}
       >
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-muted/40">
               <tr>
-                <th className={cn(TH, "sticky left-0 z-10 bg-muted")}>Seller ↓ / Buyer →</th>
+                <th className={cn(TH, "sticky left-0 z-10 bg-muted")}>{labels.matrixCorner}</th>
                 {buyers.map(([b]) => (
                   <th
                     key={b}
@@ -702,7 +717,9 @@ function GroupMatrix({
                     {b}
                   </th>
                 ))}
-                <th className={cn(TH, "border-l border-border text-right")}>Total sold</th>
+                <th className={cn(TH, "border-l border-border text-right")}>
+                  {labels.matrixRowTotal}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -732,7 +749,7 @@ function GroupMatrix({
                             style={{
                               backgroundColor: `color-mix(in oklch, var(--primary) ${Math.round(6 + intensity * 34)}%, transparent)`,
                             }}
-                            title={`${s} → ${b}: ${formatSalesCurrency(amt)} (${formatPct(sharePct(amt, grand.amt))})`}
+                            title={`${s} ${labels.connector} ${b}: ${formatSalesCurrency(amt)} (${formatPct(sharePct(amt, grand.amt))})`}
                           >
                             {formatSalesCurrency(amt)}
                           </button>
@@ -758,7 +775,7 @@ function GroupMatrix({
             <tfoot>
               <tr className="border-t-2 border-primary/30 bg-primary/10 font-semibold">
                 <th scope="row" className="sticky left-0 z-10 bg-card px-3 py-2 text-left">
-                  Total bought
+                  {labels.matrixColumnTotal}
                 </th>
                 {buyers.map(([b, bb]) => (
                   <td key={b} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
@@ -785,6 +802,7 @@ export interface IntercompanySummarySelection {
 }
 
 export function SalesIntercompanySummaryReport({
+  mode = "sales",
   rows,
   active,
   onSelectGroupFlow,
@@ -795,6 +813,7 @@ export function SalesIntercompanySummaryReport({
   onSelectTo,
   onViewDetails,
 }: {
+  mode?: IntercompanyMode;
   rows: IntercompanySalesProductItem[];
   active: IntercompanySummarySelection;
   onSelectGroupFlow: (from: string, to: string) => void;
@@ -805,6 +824,7 @@ export function SalesIntercompanySummaryReport({
   onSelectTo: (company: string) => void;
   onViewDetails: () => void;
 }) {
+  const labels = INTERCOMPANY_LABELS[mode];
   const [level, setLevel] = useState<Level>("group");
 
   const report = useMemo(() => {
@@ -831,8 +851,7 @@ export function SalesIntercompanySummaryReport({
       const code = (row.deptt || "").toUpperCase();
       const deptKey: Dept | "Other" =
         code === "RM" || code === "SF" || code === "FG" ? code : "Other";
-      const cell =
-        row.saleType.toLowerCase() === "export" ? matrix[deptKey].exp : matrix[deptKey].dom;
+      const cell = isForeignType(row.saleType) ? matrix[deptKey].exp : matrix[deptKey].dom;
       cell.qty += row.quantity;
       cell.amt += row.amount;
     }
@@ -890,315 +909,323 @@ export function SalesIntercompanySummaryReport({
   ];
 
   return (
-    <div className="space-y-3 p-3 sm:space-y-4 sm:p-4">
-      <div className="rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/10 via-background to-background p-3 sm:p-4">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-              Overall summary
-            </p>
-            <p className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">
-              {formatSalesCurrency(grand.amt)}
-            </p>
-            <p className="text-xs text-muted-foreground tabular-nums">
-              {formatSalesQuantity(grand.qty)} across {grand.lines.toLocaleString("en-IN")} lines
-              {topFlow ? (
-                <>
-                  {isGroup ? " · Top group flow " : " · Top flow "}
-                  <span className="font-medium text-foreground">
-                    {topFlow.from} → {topFlow.to}
-                  </span>{" "}
-                  ({formatPct(sharePct(topFlow.bucket.amt, grand.amt))})
-                </>
-              ) : null}
-            </p>
+    <LabelsContext.Provider value={labels}>
+      <div className="space-y-3 p-3 sm:space-y-4 sm:p-4">
+        <div className="rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/10 via-background to-background p-3 sm:p-4">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+                Overall summary
+              </p>
+              <p className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">
+                {formatSalesCurrency(grand.amt)}
+              </p>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {formatSalesQuantity(grand.qty)} across {grand.lines.toLocaleString("en-IN")} lines
+                {topFlow ? (
+                  <>
+                    {isGroup ? " · Top group flow " : " · Top flow "}
+                    <span className="font-medium text-foreground">
+                      {topFlow.from} {labels.direction === "in" ? "←" : "→"} {topFlow.to}
+                    </span>{" "}
+                    ({formatPct(sharePct(topFlow.bucket.amt, grand.amt))})
+                  </>
+                ) : null}
+              </p>
+            </div>
+            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 xl:min-w-[40rem]">
+              {highlights.map((h) => (
+                <div
+                  key={h.label}
+                  className="rounded-xl border border-border bg-card/80 px-2.5 py-2"
+                >
+                  <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {h.label}
+                  </dt>
+                  <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums">{h.value}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 xl:min-w-[40rem]">
-            {highlights.map((h) => (
-              <div key={h.label} className="rounded-xl border border-border bg-card/80 px-2.5 py-2">
-                <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  {h.label}
-                </dt>
-                <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums">{h.value}</dd>
-              </div>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div
+            className="grid w-full grid-cols-2 rounded-xl border border-border bg-muted/40 p-1 sm:w-auto"
+            role="tablist"
+            aria-label="Summary level"
+          >
+            {(
+              [
+                { id: "group", label: "By group", icon: Layers },
+                { id: "company", label: "By company", icon: Building2 },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={level === id}
+                onClick={() => setLevel(id)}
+                className={cn(
+                  "inline-flex min-h-9 touch-manipulation items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors",
+                  level === id
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden />
+                {label}
+              </button>
             ))}
-          </dl>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {isGroup
+              ? `Groups from ERP company master (FactoryInfo group). Same-group flows are ${labels.noun} between different companies of one group; same-company inter-unit transfers stay excluded.`
+              : mode === "purchase"
+                ? "Individual buying companies and supplier ledgers."
+                : "Individual selling companies and buyer ledgers."}
+          </p>
         </div>
-      </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          className="grid w-full grid-cols-2 rounded-xl border border-border bg-muted/40 p-1 sm:w-auto"
-          role="tablist"
-          aria-label="Summary level"
+        {unmapped.length > 0 && (
+          <div
+            className="flex gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-100"
+            role="status"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <div className="min-w-0">
+              <p className="font-semibold">
+                {unmapped.length} {labels.counterpartyLedger}
+                {unmapped.length === 1 ? "" : "s"} not linked to a group (shown as “
+                {IC_UNMAPPED_GROUP}”)
+              </p>
+              <p className="mt-0.5 break-words opacity-90">
+                {unmapped.map(([name, amt]) => `${name} (${formatSalesCurrency(amt)})`).join(" · ")}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {isGroup ? (
+          <>
+            <FlowTable
+              key="group"
+              level="group"
+              flows={groupFlows}
+              grand={grand}
+              rows={rows}
+              activeFrom={active.fromGroup}
+              activeTo={active.toGroup}
+              activePairFrom={active.fromCompany}
+              activePairTo={active.toCompany}
+              onSelectFlow={onSelectGroupFlow}
+              onSelectPair={onSelectPair}
+              onViewDetails={onViewDetails}
+            />
+            <GroupMatrix
+              flows={groupFlows}
+              sellers={report.groupSellers}
+              buyers={report.groupBuyers}
+              grand={grand}
+              onSelectFlow={onSelectGroupFlow}
+            />
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2">
+              <RollupList
+                title={labels.fromGroupRollup}
+                icon={<Factory className="h-3.5 w-3.5" aria-hidden />}
+                noun={["group", "groups"]}
+                rows={report.groupSellers}
+                total={grand.amt}
+                active={active.fromGroup}
+                onSelect={onSelectFromGroup}
+              />
+              <RollupList
+                title={labels.toGroupRollup}
+                icon={<Building2 className="h-3.5 w-3.5" aria-hidden />}
+                noun={["group", "groups"]}
+                rows={report.groupBuyers}
+                total={grand.amt}
+                active={active.toGroup}
+                onSelect={onSelectToGroup}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <FlowTable
+              key="company"
+              level="company"
+              flows={companyFlows}
+              grand={grand}
+              rows={rows}
+              activeFrom={active.fromCompany}
+              activeTo={active.toCompany}
+              activePairFrom={active.fromCompany}
+              activePairTo={active.toCompany}
+              onSelectFlow={onSelectPair}
+              onSelectPair={onSelectPair}
+              onViewDetails={onViewDetails}
+            />
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2">
+              <RollupList
+                title={labels.fromCompanyRollup}
+                icon={<Factory className="h-3.5 w-3.5" aria-hidden />}
+                noun={["company", "companies"]}
+                rows={report.companySellers}
+                total={grand.amt}
+                active={active.fromCompany}
+                onSelect={onSelectFrom}
+              />
+              <RollupList
+                title={labels.toCompanyRollup}
+                icon={<Building2 className="h-3.5 w-3.5" aria-hidden />}
+                noun={["company", "companies"]}
+                rows={report.companyBuyers}
+                total={grand.amt}
+                active={active.toCompany}
+                onSelect={onSelectTo}
+              />
+            </div>
+          </>
+        )}
+
+        <ReportCard
+          icon={<Grid3x3 className="h-3.5 w-3.5" aria-hidden />}
+          title="Department × type matrix"
+          subtitle={`RM / SF / FG split by Domestic and ${labels.foreignType}`}
         >
-          {(
-            [
-              { id: "group", label: "By group", icon: Layers },
-              { id: "company", label: "By company", icon: Building2 },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={level === id}
-              onClick={() => setLevel(id)}
-              className={cn(
-                "inline-flex min-h-9 touch-manipulation items-center justify-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors",
-                level === id
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" aria-hidden />
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          {isGroup
-            ? "Groups from ERP company master (FactoryInfo group). Same-group flows are sales between different companies of one group; same-company inter-unit transfers stay excluded."
-            : "Individual selling companies and buyer ledgers."}
-        </p>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-sm">
+              <thead className="bg-muted/40">
+                <tr>
+                  <th rowSpan={2} className={cn(TH, "align-bottom")}>
+                    Department
+                  </th>
+                  <th colSpan={2} className={cn(TH, "border-l border-border text-center")}>
+                    Domestic
+                  </th>
+                  <th colSpan={2} className={cn(TH, "border-l border-border text-center")}>
+                    {labels.foreignType}
+                  </th>
+                  <th colSpan={3} className={cn(TH, "border-l border-border text-center")}>
+                    Total
+                  </th>
+                </tr>
+                <tr>
+                  <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
+                  <th className={cn(TH, "text-right")}>Amount</th>
+                  <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
+                  <th className={cn(TH, "text-right")}>Amount</th>
+                  <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
+                  <th className={cn(TH, "text-right")}>Amount</th>
+                  <th className={cn(TH, "text-right")}>Share</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {matrixRows.map((d) => {
+                  const m = matrix[d];
+                  const qty = m.dom.qty + m.exp.qty;
+                  const amt = m.dom.amt + m.exp.amt;
+                  return (
+                    <tr key={d}>
+                      <td className={TD}>
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          <span
+                            className={cn(
+                              "h-2.5 w-2.5 rounded-full",
+                              d === "Other" ? "bg-muted-foreground" : DEPT_BAR[d],
+                            )}
+                          />
+                          {d === "RM"
+                            ? "RM · Raw material"
+                            : d === "SF"
+                              ? "SF · Semi-finished"
+                              : d === "FG"
+                                ? "FG · Finished goods"
+                                : "Other"}
+                        </span>
+                      </td>
+                      <td
+                        className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
+                      >
+                        {m.dom.qty ? formatSalesQuantity(m.dom.qty) : "—"}
+                      </td>
+                      <td className={cn(TD, "text-right text-xs tabular-nums")}>
+                        {amountCell(m.dom.amt)}
+                      </td>
+                      <td
+                        className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
+                      >
+                        {m.exp.qty ? formatSalesQuantity(m.exp.qty) : "—"}
+                      </td>
+                      <td className={cn(TD, "text-right text-xs tabular-nums")}>
+                        {amountCell(m.exp.amt)}
+                      </td>
+                      <td
+                        className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
+                      >
+                        {qty ? formatSalesQuantity(qty) : "—"}
+                      </td>
+                      <td className={cn(TD, "text-right font-semibold tabular-nums")}>
+                        {amountCell(amt)}
+                      </td>
+                      <td
+                        className={cn(
+                          TD,
+                          "text-right text-xs font-semibold tabular-nums text-primary",
+                        )}
+                      >
+                        {formatPct(sharePct(amt, grand.amt))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-primary/30 bg-primary/10 font-semibold">
+                  <td className={TD}>Total</td>
+                  <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
+                    {formatSalesQuantity(domTotal.qty)}
+                  </td>
+                  <td className={cn(TD, "text-right text-xs tabular-nums")}>
+                    {formatSalesCurrency(domTotal.amt)}
+                  </td>
+                  <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
+                    {formatSalesQuantity(expTotal.qty)}
+                  </td>
+                  <td className={cn(TD, "text-right text-xs tabular-nums")}>
+                    {formatSalesCurrency(expTotal.amt)}
+                  </td>
+                  <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
+                    {formatSalesQuantity(grand.qty)}
+                  </td>
+                  <td className={cn(TD, "text-right tabular-nums")}>
+                    {formatSalesCurrency(grand.amt)}
+                  </td>
+                  <td className={cn(TD, "text-right text-xs tabular-nums text-primary")}>100%</td>
+                </tr>
+                <tr className="bg-muted/30 text-[11px] text-muted-foreground">
+                  <td className={TD}>Type share</td>
+                  <td
+                    colSpan={2}
+                    className={cn(TD, "border-l border-border text-right tabular-nums")}
+                  >
+                    {formatPct(sharePct(domTotal.amt, grand.amt))}
+                  </td>
+                  <td
+                    colSpan={2}
+                    className={cn(TD, "border-l border-border text-right tabular-nums")}
+                  >
+                    {formatPct(sharePct(expTotal.amt, grand.amt))}
+                  </td>
+                  <td colSpan={3} className={cn(TD, "border-l border-border")} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </ReportCard>
       </div>
-
-      {unmapped.length > 0 && (
-        <div
-          className="flex gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-100"
-          role="status"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <div className="min-w-0">
-            <p className="font-semibold">
-              {unmapped.length} buyer {unmapped.length === 1 ? "ledger" : "ledgers"} not linked to a
-              group (shown as “{IC_UNMAPPED_GROUP}”)
-            </p>
-            <p className="mt-0.5 break-words opacity-90">
-              {unmapped.map(([name, amt]) => `${name} (${formatSalesCurrency(amt)})`).join(" · ")}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {isGroup ? (
-        <>
-          <FlowTable
-            key="group"
-            level="group"
-            flows={groupFlows}
-            grand={grand}
-            rows={rows}
-            activeFrom={active.fromGroup}
-            activeTo={active.toGroup}
-            activePairFrom={active.fromCompany}
-            activePairTo={active.toCompany}
-            onSelectFlow={onSelectGroupFlow}
-            onSelectPair={onSelectPair}
-            onViewDetails={onViewDetails}
-          />
-          <GroupMatrix
-            flows={groupFlows}
-            sellers={report.groupSellers}
-            buyers={report.groupBuyers}
-            grand={grand}
-            onSelectFlow={onSelectGroupFlow}
-          />
-          <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2">
-            <RollupList
-              title="By selling group (From)"
-              icon={<Factory className="h-3.5 w-3.5" aria-hidden />}
-              noun={["group", "groups"]}
-              rows={report.groupSellers}
-              total={grand.amt}
-              active={active.fromGroup}
-              onSelect={onSelectFromGroup}
-            />
-            <RollupList
-              title="By buying group (To)"
-              icon={<Building2 className="h-3.5 w-3.5" aria-hidden />}
-              noun={["group", "groups"]}
-              rows={report.groupBuyers}
-              total={grand.amt}
-              active={active.toGroup}
-              onSelect={onSelectToGroup}
-            />
-          </div>
-        </>
-      ) : (
-        <>
-          <FlowTable
-            key="company"
-            level="company"
-            flows={companyFlows}
-            grand={grand}
-            rows={rows}
-            activeFrom={active.fromCompany}
-            activeTo={active.toCompany}
-            activePairFrom={active.fromCompany}
-            activePairTo={active.toCompany}
-            onSelectFlow={onSelectPair}
-            onSelectPair={onSelectPair}
-            onViewDetails={onViewDetails}
-          />
-          <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-2">
-            <RollupList
-              title="By selling company (From)"
-              icon={<Factory className="h-3.5 w-3.5" aria-hidden />}
-              noun={["company", "companies"]}
-              rows={report.companySellers}
-              total={grand.amt}
-              active={active.fromCompany}
-              onSelect={onSelectFrom}
-            />
-            <RollupList
-              title="By buying company (To)"
-              icon={<Building2 className="h-3.5 w-3.5" aria-hidden />}
-              noun={["company", "companies"]}
-              rows={report.companyBuyers}
-              total={grand.amt}
-              active={active.toCompany}
-              onSelect={onSelectTo}
-            />
-          </div>
-        </>
-      )}
-
-      <ReportCard
-        icon={<Grid3x3 className="h-3.5 w-3.5" aria-hidden />}
-        title="Department × type matrix"
-        subtitle="RM / SF / FG split by Domestic and Export"
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
-            <thead className="bg-muted/40">
-              <tr>
-                <th rowSpan={2} className={cn(TH, "align-bottom")}>
-                  Department
-                </th>
-                <th colSpan={2} className={cn(TH, "border-l border-border text-center")}>
-                  Domestic
-                </th>
-                <th colSpan={2} className={cn(TH, "border-l border-border text-center")}>
-                  Export
-                </th>
-                <th colSpan={3} className={cn(TH, "border-l border-border text-center")}>
-                  Total
-                </th>
-              </tr>
-              <tr>
-                <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
-                <th className={cn(TH, "text-right")}>Amount</th>
-                <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
-                <th className={cn(TH, "text-right")}>Amount</th>
-                <th className={cn(TH, "border-l border-border text-right")}>Qty</th>
-                <th className={cn(TH, "text-right")}>Amount</th>
-                <th className={cn(TH, "text-right")}>Share</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {matrixRows.map((d) => {
-                const m = matrix[d];
-                const qty = m.dom.qty + m.exp.qty;
-                const amt = m.dom.amt + m.exp.amt;
-                return (
-                  <tr key={d}>
-                    <td className={TD}>
-                      <span className="inline-flex items-center gap-2 font-medium">
-                        <span
-                          className={cn(
-                            "h-2.5 w-2.5 rounded-full",
-                            d === "Other" ? "bg-muted-foreground" : DEPT_BAR[d],
-                          )}
-                        />
-                        {d === "RM"
-                          ? "RM · Raw material"
-                          : d === "SF"
-                            ? "SF · Semi-finished"
-                            : d === "FG"
-                              ? "FG · Finished goods"
-                              : "Other"}
-                      </span>
-                    </td>
-                    <td
-                      className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
-                    >
-                      {m.dom.qty ? formatSalesQuantity(m.dom.qty) : "—"}
-                    </td>
-                    <td className={cn(TD, "text-right text-xs tabular-nums")}>
-                      {amountCell(m.dom.amt)}
-                    </td>
-                    <td
-                      className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
-                    >
-                      {m.exp.qty ? formatSalesQuantity(m.exp.qty) : "—"}
-                    </td>
-                    <td className={cn(TD, "text-right text-xs tabular-nums")}>
-                      {amountCell(m.exp.amt)}
-                    </td>
-                    <td
-                      className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}
-                    >
-                      {qty ? formatSalesQuantity(qty) : "—"}
-                    </td>
-                    <td className={cn(TD, "text-right font-semibold tabular-nums")}>
-                      {amountCell(amt)}
-                    </td>
-                    <td
-                      className={cn(
-                        TD,
-                        "text-right text-xs font-semibold tabular-nums text-primary",
-                      )}
-                    >
-                      {formatPct(sharePct(amt, grand.amt))}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-primary/30 bg-primary/10 font-semibold">
-                <td className={TD}>Total</td>
-                <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
-                  {formatSalesQuantity(domTotal.qty)}
-                </td>
-                <td className={cn(TD, "text-right text-xs tabular-nums")}>
-                  {formatSalesCurrency(domTotal.amt)}
-                </td>
-                <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
-                  {formatSalesQuantity(expTotal.qty)}
-                </td>
-                <td className={cn(TD, "text-right text-xs tabular-nums")}>
-                  {formatSalesCurrency(expTotal.amt)}
-                </td>
-                <td className={cn(TD, "border-l border-border text-right text-xs tabular-nums")}>
-                  {formatSalesQuantity(grand.qty)}
-                </td>
-                <td className={cn(TD, "text-right tabular-nums")}>
-                  {formatSalesCurrency(grand.amt)}
-                </td>
-                <td className={cn(TD, "text-right text-xs tabular-nums text-primary")}>100%</td>
-              </tr>
-              <tr className="bg-muted/30 text-[11px] text-muted-foreground">
-                <td className={TD}>Type share</td>
-                <td
-                  colSpan={2}
-                  className={cn(TD, "border-l border-border text-right tabular-nums")}
-                >
-                  {formatPct(sharePct(domTotal.amt, grand.amt))}
-                </td>
-                <td
-                  colSpan={2}
-                  className={cn(TD, "border-l border-border text-right tabular-nums")}
-                >
-                  {formatPct(sharePct(expTotal.amt, grand.amt))}
-                </td>
-                <td colSpan={3} className={cn(TD, "border-l border-border")} />
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </ReportCard>
-    </div>
+    </LabelsContext.Provider>
   );
 }
