@@ -10,6 +10,7 @@ import { canViewAllLoomReports } from "@/lib/feature-flags";
  * | Portal surface              | ERP form                         | Right + allocation              |
  * |-----------------------------|----------------------------------|---------------------------------|
  * | Loom Entry                  | FrmMISLOOMProductionEntryNew     | CrLoomEntry                     |
+ * | Loom Allocation             | Prod_LoomAlocationMaster         | Cr/Up/Del/DisLoomMaster         |
  * | Tape Plant Consumption      | frmProductionTapePlantConsumption| CrPlantConsumption + Tape Plant |
  * | View all units              | FrmMain.IsProductionadmin        | isproductionadmin (+ Prakash)   |
  */
@@ -25,6 +26,14 @@ export type PlantAccess = {
   canDisplayRoll: boolean;
   canAccessPlantConsumption: boolean;
   canCreatePlantConsumption: boolean;
+  /** Any LoomMaster right, CrLoomEntry (ERP menu gate) or production-admin. */
+  canAccessLoomAllocation: boolean;
+  /** CrLoomMaster or production-admin (Save). */
+  canCreateLoomAllocation: boolean;
+  /** UpLoomMaster or production-admin. */
+  canUpdateLoomAllocation: boolean;
+  /** DelLoomMaster or production-admin. */
+  canDeleteLoomAllocation: boolean;
   isProductionAdmin: boolean;
   canViewAllUnits: boolean;
   canAccessPlantReports: boolean;
@@ -47,6 +56,10 @@ const EMPTY: PlantAccess = {
   canDisplayRoll: false,
   canAccessPlantConsumption: false,
   canCreatePlantConsumption: false,
+  canAccessLoomAllocation: false,
+  canCreateLoomAllocation: false,
+  canUpdateLoomAllocation: false,
+  canDeleteLoomAllocation: false,
   isProductionAdmin: false,
   canViewAllUnits: false,
   canAccessPlantReports: false,
