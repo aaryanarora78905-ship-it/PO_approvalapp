@@ -339,14 +339,47 @@ public class SalesDashboardService
         DateTime dateFrom,
         DateTime dateTo,
         bool refresh = false,
-        bool includeIntercompany = false)
+        bool includeIntercompany = false,
+        bool includeCompanyExportSplit = false)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var leaves = await GetLeavesForModeAsync("Sales", dateFrom, dateTo, refresh, includeIntercompany);
         sw.Stop();
         var slice = await ResolveSliceCompaniesAsync(company);
         var companyGroups = await GetCompanyGroupLookupAsync();
-        return AggregateTotals(leaves, "Sales", slice, sw.Elapsed.TotalSeconds, includeIntercompany, companyGroups);
+        var totals = AggregateTotals(leaves, "Sales", slice, sw.Elapsed.TotalSeconds, includeIntercompany, companyGroups);
+        if (includeCompanyExportSplit)
+        {
+            var geo = await GetOrLoadGeoAsync(dateFrom, dateTo, refresh);
+            ApplyCompanyExportSplit(totals.ByCompany, FilterByCompany(geo.ExportCustomers, slice, r => r.CompanyName));
+        }
+        return totals;
+    }
+
+    /// <summary>
+    /// Per-company Domestic / Export using the same rule as <see cref="GetSalesExportSplitAsync"/>:
+    /// Export = export-customer bill amount (excl. IC) clamped to the company's sales; Domestic = remainder.
+    /// </summary>
+    private static void ApplyCompanyExportSplit(List<SalesCompanySplitDto> companies, IEnumerable<PartyLeaf> exportLeaves)
+    {
+        var exportByCompany = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var leaf in exportLeaves)
+        {
+            var name = (leaf.CompanyName ?? "").Trim();
+            var target = companies.FirstOrDefault(c => c.CompanyName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                         ?? companies.FirstOrDefault(c => CompanyKeysMatch(c.CompanyName, name));
+            if (target == null) continue;
+            exportByCompany.TryGetValue(target.CompanyName, out var sum);
+            exportByCompany[target.CompanyName] = sum + leaf.Amount;
+        }
+
+        foreach (var c in companies)
+        {
+            exportByCompany.TryGetValue(c.CompanyName, out var export);
+            export = Math.Min(Math.Max(0, export), Math.Max(0, c.Amount));
+            c.ExportAmount = export;
+            c.DomesticAmount = c.Amount - export;
+        }
     }
 
     /// <summary>
@@ -4347,6 +4380,10 @@ public class SalesCompanySplitDto
     /// <summary>FactoryInfo.GroupName (falls back to the company name).</summary>
     public string GroupName { get; set; } = "";
     public double Amount { get; set; }
+    /// <summary>Amount − ExportAmount (Sales only).</summary>
+    public double DomesticAmount { get; set; }
+    /// <summary>Export-customer sales attributed to this company (Sales only).</summary>
+    public double ExportAmount { get; set; }
     public double Quantity { get; set; }
     public double Percentage { get; set; }
 }

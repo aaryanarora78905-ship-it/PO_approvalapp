@@ -82,6 +82,10 @@ export interface SalesCompanySplitItem {
   /** FactoryInfo.GroupName (falls back to the company name). */
   groupName: string;
   amount: number;
+  /** Sales only: amount − exportAmount (same rule as the dashboard Domestic/Export split). */
+  domesticAmount?: number;
+  /** Sales only: export-customer sales of this company, clamped to amount. */
+  exportAmount?: number;
   quantity: number;
   percentage: number;
 }

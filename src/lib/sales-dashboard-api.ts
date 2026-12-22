@@ -147,10 +147,14 @@ function mapTotalsBreakdown(payload: Record<string, unknown>): {
   return {
     byCompany: byCompanyRaw.map((c) => {
       const companyName = str(c.companyName ?? c.CompanyName);
+      const domesticRaw = c.domesticAmount ?? c.DomesticAmount;
+      const exportRaw = c.exportAmount ?? c.ExportAmount;
       return {
         companyName,
         groupName: str(c.groupName ?? c.GroupName) || companyName,
         amount: num(c.amount ?? c.Amount),
+        domesticAmount: domesticRaw == null ? undefined : num(domesticRaw),
+        exportAmount: exportRaw == null ? undefined : num(exportRaw),
         quantity: num(c.quantity ?? c.Quantity),
         percentage: num(c.percentage ?? c.Percentage),
       };
