@@ -144,7 +144,8 @@ public class SalesDashboardController : ControllerBase
         try
         {
             var (from, to) = ResolveQueryDates(dateFrom, dateTo);
-            var totals = await _salesDashboard.GetSalesTotalsAsync(company, from, to, refresh, includeIntercompany);
+            var totals = await _salesDashboard.GetSalesTotalsAsync(
+                company, from, to, refresh, includeIntercompany, includeCompanyExportSplit: true);
 
             return Ok(new
             {

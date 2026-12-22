@@ -40,6 +40,8 @@ type SplitBy = "group" | "company";
 interface SplitRow {
   name: string;
   amount: number;
+  domestic: number;
+  export: number;
   quantity: number;
   share: number;
   color: string;
@@ -59,11 +61,16 @@ interface SalesCompanySplitDialogProps {
 }
 
 function buildRows(items: SalesCompanySplitItem[], splitBy: SplitBy, total: number): SplitRow[] {
-  const map = new Map<string, { amount: number; quantity: number; members: Set<string> }>();
+  const map = new Map<
+    string,
+    { amount: number; domestic: number; export: number; quantity: number; members: Set<string> }
+  >();
   for (const item of items) {
     const key = (splitBy === "group" ? item.groupName : item.companyName) || "Unassigned";
-    const entry = map.get(key) ?? { amount: 0, quantity: 0, members: new Set<string>() };
+    const entry = map.get(key) ?? { amount: 0, domestic: 0, export: 0, quantity: 0, members: new Set<string>() };
     entry.amount += item.amount;
+    entry.domestic += item.domesticAmount ?? 0;
+    entry.export += item.exportAmount ?? 0;
     entry.quantity += item.quantity;
     entry.members.add(item.companyName);
     map.set(key, entry);
@@ -72,6 +79,8 @@ function buildRows(items: SalesCompanySplitItem[], splitBy: SplitBy, total: numb
     .map(([name, v]) => ({
       name,
       amount: v.amount,
+      domestic: v.domestic,
+      export: v.export,
       quantity: v.quantity,
       share: total !== 0 ? (v.amount / total) * 100 : 0,
       members: v.members.size,
@@ -135,6 +144,9 @@ export function SalesCompanySplitDialog({
 
   const sumAmount = rows.reduce((s, r) => s + r.amount, 0);
   const sumQuantity = rows.reduce((s, r) => s + r.quantity, 0);
+  const sumDomestic = rows.reduce((s, r) => s + r.domestic, 0);
+  const sumExport = rows.reduce((s, r) => s + r.export, 0);
+  const showDx = !isPurchase && items.some((i) => i.exportAmount != null || i.domesticAmount != null);
   const maxShare = rows.reduce((m, r) => Math.max(m, r.share), 0) || 1;
   const noun = isPurchase ? "Purchase" : "Sales";
   const entityLabel = effectiveSplit === "group" ? "Group company" : "Company";
@@ -142,7 +154,7 @@ export function SalesCompanySplitDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[min(92dvh,48rem)] gap-3 p-4 sm:max-w-4xl sm:p-6">
+      <DialogContent className="max-h-[min(92dvh,48rem)] gap-3 p-4 sm:max-w-5xl sm:p-6">
         <DialogHeader className="pr-6 text-left">
           <DialogTitle className="text-base sm:text-lg">
             Total {noun} — Group Company Bifurcation
@@ -278,6 +290,12 @@ export function SalesCompanySplitDialog({
                       <th className="px-2 py-2 font-medium sm:px-3">#</th>
                       <th className="px-2 py-2 font-medium sm:px-3">{entityLabel}</th>
                       <th className="px-2 py-2 text-right font-medium sm:px-3">{noun} (₹)</th>
+                      {showDx && (
+                        <>
+                          <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Domestic (₹)</th>
+                          <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Export (₹)</th>
+                        </>
+                      )}
                       <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Qty (Kg)</th>
                       <th className="px-2 py-2 text-right font-medium sm:px-3">Share</th>
                     </tr>
@@ -313,7 +331,23 @@ export function SalesCompanySplitDialog({
                         </td>
                         <td className="whitespace-nowrap px-2 py-2 text-right align-top tabular-nums sm:px-3">
                           {formatSalesCurrency(row.amount)}
+                          {showDx && (
+                            <div className="mt-0.5 space-y-px text-[10px] font-normal text-muted-foreground sm:hidden">
+                              <div>Dom {formatSalesCurrency(row.domestic)}</div>
+                              <div>Exp {formatSalesCurrency(row.export)}</div>
+                            </div>
+                          )}
                         </td>
+                        {showDx && (
+                          <>
+                            <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top tabular-nums sm:table-cell">
+                              {formatSalesCurrency(row.domestic)}
+                            </td>
+                            <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top tabular-nums sm:table-cell">
+                              {formatSalesCurrency(row.export)}
+                            </td>
+                          </>
+                        )}
                         <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top tabular-nums text-muted-foreground sm:table-cell">
                           {formatSalesQuantity(row.quantity)}
                         </td>
@@ -343,7 +377,23 @@ export function SalesCompanySplitDialog({
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums sm:px-3">
                         {formatSalesCurrency(sumAmount)}
+                        {showDx && (
+                          <div className="mt-0.5 space-y-px text-[10px] font-normal text-muted-foreground sm:hidden">
+                            <div>Dom {formatSalesCurrency(sumDomestic)}</div>
+                            <div>Exp {formatSalesCurrency(sumExport)}</div>
+                          </div>
+                        )}
                       </td>
+                      {showDx && (
+                        <>
+                          <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums sm:table-cell">
+                            {formatSalesCurrency(sumDomestic)}
+                          </td>
+                          <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums sm:table-cell">
+                            {formatSalesCurrency(sumExport)}
+                          </td>
+                        </>
+                      )}
                       <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums sm:table-cell">
                         {formatSalesQuantity(sumQuantity || totalQuantity)}
                       </td>
