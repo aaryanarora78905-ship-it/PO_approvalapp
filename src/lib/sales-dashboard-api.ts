@@ -2,6 +2,7 @@ import { getApiBaseUrl, getApiUrl } from "@/lib/api-config";
 import type {
   SalesByGroupItem,
   SalesBySubGroupItem,
+  SalesCompanySplitItem,
   SalesDashboardFilters,
   SalesTrendItem,
   SalesByCountryItem,
@@ -138,10 +139,22 @@ export async function getSalesCompanies(): Promise<{
 function mapTotalsBreakdown(payload: Record<string, unknown>): {
   byGroup: SalesByGroupItem[];
   bySubGroup: SalesBySubGroupItem[];
+  byCompany: SalesCompanySplitItem[];
 } {
   const byGroupRaw = (payload.byGroup ?? payload.ByGroup ?? []) as Array<Record<string, unknown>>;
   const bySubGroupRaw = (payload.bySubGroup ?? payload.BySubGroup ?? []) as Array<Record<string, unknown>>;
+  const byCompanyRaw = (payload.byCompany ?? payload.ByCompany ?? []) as Array<Record<string, unknown>>;
   return {
+    byCompany: byCompanyRaw.map((c) => {
+      const companyName = str(c.companyName ?? c.CompanyName);
+      return {
+        companyName,
+        groupName: str(c.groupName ?? c.GroupName) || companyName,
+        amount: num(c.amount ?? c.Amount),
+        quantity: num(c.quantity ?? c.Quantity),
+        percentage: num(c.percentage ?? c.Percentage),
+      };
+    }),
     byGroup: byGroupRaw.map((g) => ({
       groupName: str(g.groupName ?? g.GroupName),
       amount: num(g.amount ?? g.Amount),
@@ -179,6 +192,7 @@ export async function getSalesKpis(filters: {
   averageRate: number;
   byGroup: SalesByGroupItem[];
   bySubGroup: SalesBySubGroupItem[];
+  byCompany: SalesCompanySplitItem[];
 }> {
   const params = new URLSearchParams({
     dateFrom: filters.dateFrom,
