@@ -71,6 +71,56 @@ public class CopyLedgerResultDto
     public List<CopyLedgerCompanyResultDto> Companies { get; set; } = new();
 }
 
+public class CopyLedgerGroupOptionDto
+{
+    public string GroupName { get; set; } = "";
+    public string Category { get; set; } = "";
+    public string MainCategory { get; set; } = "";
+    public int LedgerCount { get; set; }
+}
+
+public class CopyLedgerFieldLimitsDto
+{
+    public int LedgerName { get; set; }
+    public int GroupName { get; set; }
+    public int Category { get; set; }
+    public int MainCategory { get; set; }
+    public int Gstin { get; set; }
+    public int RepName { get; set; }
+}
+
+public class CopyLedgerAddLookupsDto
+{
+    public List<CopyLedgerGroupOptionDto> Groups { get; set; } = new();
+    public List<string> Categories { get; set; } = new();
+    public List<string> MainCategories { get; set; } = new();
+    public List<string> RepNames { get; set; } = new();
+    public CopyLedgerFieldLimitsDto MaxLengths { get; set; } = new();
+}
+
+public class CreateLedgerRequest
+{
+    public string Username { get; set; } = "";
+    public string LedgerName { get; set; } = "";
+    public string GroupName { get; set; } = "";
+    public string Category { get; set; } = "";
+    public string MainCategory { get; set; } = "";
+    public string? Gstin { get; set; }
+    public string? RepName { get; set; }
+    public List<string> CopyToCompanies { get; set; } = new();
+    public bool CopyToAll { get; set; }
+}
+
+public class CreateLedgerResultDto
+{
+    public int SrNo { get; set; }
+    public string LedgerName { get; set; } = "";
+    public int CopiedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public string Message { get; set; } = "";
+    public List<CopyLedgerCompanyResultDto> Companies { get; set; } = new();
+}
+
 public static class CopyLedgerConstants
 {
     public const string MasterCompany = "Master Company";
