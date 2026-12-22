@@ -67,4 +67,38 @@ public class CopyLedgerController : ControllerBase
             return BadRequest(new { message = ex.Message });
         }
     }
+
+    [HttpGet("add-lookups")]
+    public async Task<IActionResult> AddLookups([FromQuery] string? username, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _service.GetAddLookupsAsync(username, ct));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("create")]
+    public async Task<IActionResult> Create([FromBody] CreateLedgerRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _service.CreateAsync(request, ct));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 }

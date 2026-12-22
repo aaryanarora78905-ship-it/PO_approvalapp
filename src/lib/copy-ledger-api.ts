@@ -65,6 +65,51 @@ export type CopyLedgerResult = {
   companies: { companyName: string; copiedCount: number; skippedCount: number }[];
 };
 
+export type CopyLedgerGroupOption = {
+  groupName: string;
+  category: string;
+  mainCategory: string;
+  ledgerCount: number;
+};
+
+export type CopyLedgerFieldLimits = {
+  ledgerName: number;
+  groupName: number;
+  category: number;
+  mainCategory: number;
+  gstin: number;
+  repName: number;
+};
+
+export type CopyLedgerAddLookups = {
+  groups: CopyLedgerGroupOption[];
+  categories: string[];
+  mainCategories: string[];
+  repNames: string[];
+  maxLengths: CopyLedgerFieldLimits;
+};
+
+export type CreateLedgerRequest = {
+  username: string;
+  ledgerName: string;
+  groupName: string;
+  category: string;
+  mainCategory: string;
+  gstin?: string;
+  repName?: string;
+  copyToCompanies: string[];
+  copyToAll: boolean;
+};
+
+export type CreateLedgerResult = {
+  srNo: number;
+  ledgerName: string;
+  copiedCount: number;
+  skippedCount: number;
+  message: string;
+  companies: { companyName: string; copiedCount: number; skippedCount: number }[];
+};
+
 async function readOrThrow<T>(res: Response, fallback: string): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -109,4 +154,21 @@ export async function copyLedgers(request: CopyLedgerRequest): Promise<CopyLedge
     body: JSON.stringify(request),
   });
   return readOrThrow<CopyLedgerResult>(res, "Copy failed.");
+}
+
+export async function getCopyLedgerAddLookups(username: string, signal?: AbortSignal): Promise<CopyLedgerAddLookups> {
+  const res = await apiFetch(
+    getApiUrl(`/api/copy-ledger/add-lookups?username=${encodeURIComponent(username)}`),
+    { signal },
+  );
+  return readOrThrow<CopyLedgerAddLookups>(res, "Could not load ledger groups.");
+}
+
+export async function createLedger(request: CreateLedgerRequest): Promise<CreateLedgerResult> {
+  const res = await apiFetch(getApiUrl("/api/copy-ledger/create"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  return readOrThrow<CreateLedgerResult>(res, "Could not create ledger.");
 }

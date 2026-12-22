@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, CopyPlus, Loader2, Search, ShieldAlert } from "lucide-react";
+import { ChevronDown, CopyPlus, Loader2, Plus, Search, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -37,6 +37,7 @@ import {
   type CopyLedgerRow,
   type CopyLedgerSetup,
 } from "@/lib/copy-ledger-api";
+import { AddLedgerDialog, type AddLedgerCopyTarget } from "./AddLedgerDialog";
 
 const DESKTOP_PAGE = 300;
 const MOBILE_PAGE = 60;
@@ -63,6 +64,7 @@ export function CopyLedgerPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [copying, setCopying] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
     if (!username) return;
@@ -150,6 +152,14 @@ export function CopyLedgerPanel() {
   const canCopy = Boolean(setup?.canCreate) && hasTarget && selectedCount > 0 && !copying;
   const targetLabel = copyToAll ? `all ${targetCompanies.length} companies` : toCompany;
 
+  const addCopyTarget = useMemo<AddLedgerCopyTarget | null>(() => {
+    if (copyToAll) {
+      const count = companies.filter((c) => !c.isMaster).length;
+      return { label: `all ${count} companies`, companies: [], all: true };
+    }
+    return toCompany ? { label: toCompany, companies: [toCompany], all: false } : null;
+  }, [copyToAll, toCompany, companies]);
+
   const runCopy = async () => {
     if (!canCopy) return;
     setCopying(true);
@@ -196,10 +206,18 @@ export function CopyLedgerPanel() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground md:text-sm">
-        Bulk copy ledgers from Master Company (or any company) into other companies. Ledgers already present
-        in the target company are skipped.
-      </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs text-muted-foreground md:text-sm">
+          Bulk copy ledgers from Master Company (or any company) into other companies. Ledgers already present
+          in the target company are skipped.
+        </p>
+        {setup.canCreate && (
+          <Button type="button" className="h-11 w-full shrink-0 sm:h-10 sm:w-auto" onClick={() => setAddOpen(true)}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            Add Ledger
+          </Button>
+        )}
+      </div>
 
       {!setup.canCreate && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
@@ -498,6 +516,16 @@ export function CopyLedgerPanel() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {setup.canCreate && (
+        <AddLedgerDialog
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          username={username}
+          copyTarget={addCopyTarget}
+          onCreated={() => setReloadKey((k) => k + 1)}
+        />
+      )}
     </div>
   );
 }

@@ -12,7 +12,10 @@ namespace POApprovalAPI.Services;
 ///              any other company → dbo.LedgerMaster for that CompanyName.
 /// Target rows: dbo.LedgerMaster (CompanyName + companyId = FactoryInfo.SrNo), one dbo.RecordLog
 ///              row per created ledger (Flag RG), same as ERP ledger creation.
-/// Rights: loginentry LoginRights.LedgerMasterCreat / LedgerMasterDisplay (+ erp_security fallback).
+/// Add Ledger: new row in dbo.CommonLedgerMaster (RecordLog via dbo.sp_SaveRecordLog), optionally copied
+///             into LedgerMaster for the chosen companies in the same transaction.
+/// Rights: loginentry LoginRights.LedgerMasterCreat / LedgerMasterDisplay (+ erp_security fallback,
+///         where create needs is_create on LedgerMasterCreat).
 /// </summary>
 public class CopyLedgerService
 {
@@ -20,6 +23,8 @@ public class CopyLedgerService
     private const int MaxCopyRows = 500;
     private const int LedgerNameMax = 100;
     private const int GroupNameMax = 100;
+    private const string BlankGstin = "N.A.";
+    private const string BlankRepName = ".";
 
     private static readonly string[] CopyColumns =
     {
@@ -227,14 +232,7 @@ public class CopyLedgerService
         var oversized = sources.Where(s => s.LedgerName.Length > LedgerNameMax || s.Under.Length > GroupNameMax).ToList();
         var copyable = sources.Except(oversized).ToList();
 
-        var colList = string.Join(", ", CopyColumns);
-        var selectList = string.Join(", ", CopyColumns.Select(c => c == "LedgerName" ? "LTRIM(RTRIM(s.LedgerName))" : $"s.{c}"));
-        var insertSql = $"""
-            INSERT INTO dbo.LedgerMaster (CompanyName, companyId, Openingbalance, PendingBalance, RecordLogId, {colList})
-            SELECT @To, @ToId, 0, 0, @RecordLogId, {selectList}
-            FROM {sourceTable} s
-            WHERE s.srno = @SrNo
-            """;
+        var insertSql = BuildCopyInsertSql(sourceTable);
 
         var result = new CopyLedgerResultDto();
         await using var tx = (SqlTransaction)await con.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -305,6 +303,369 @@ public class CopyLedgerService
         return result;
     }
 
+    public async Task<CopyLedgerAddLookupsDto> GetAddLookupsAsync(string? username, CancellationToken ct = default)
+    {
+        var (_, canCreate) = await ResolveRightsAsync((username ?? "").Trim(), ct);
+        if (!canCreate)
+            throw new UnauthorizedAccessException("No ERP right to create ledgers (LedgerMasterCreat).");
+
+        await using var con = _db.CreateConnection();
+        var columns = await LoadLedgerColumnsAsync(con, null, ct);
+
+        var groups = (await con.QueryAsync<CopyLedgerGroupOptionDto>(new CommandDefinition("""
+            WITH src AS (
+                SELECT LTRIM(RTRIM(Under)) AS G, ISNULL(LTRIM(RTRIM(Category)), '') AS C,
+                       ISNULL(LTRIM(RTRIM(MainCategory)), '') AS M
+                FROM dbo.CommonLedgerMaster WITH (NOLOCK)
+                WHERE ISNULL(LSTATUS, 1) <> 0 AND ISNULL(LTRIM(RTRIM(Under)), '') <> ''
+                UNION ALL
+                SELECT LTRIM(RTRIM(Under)), ISNULL(LTRIM(RTRIM(Category)), ''), ISNULL(LTRIM(RTRIM(MainCategory)), '')
+                FROM dbo.LedgerMaster WITH (NOLOCK)
+                WHERE ISNULL(LTRIM(RTRIM(Under)), '') <> ''
+            ),
+            counted AS (
+                SELECT G, C, M, COUNT(*) AS N,
+                       ROW_NUMBER() OVER (PARTITION BY G ORDER BY CASE WHEN C <> '' AND M <> '' THEN 0 ELSE 1 END, COUNT(*) DESC) AS Rn,
+                       SUM(COUNT(*)) OVER (PARTITION BY G) AS Total
+                FROM src
+                GROUP BY G, C, M
+            )
+            SELECT G AS GroupName, C AS Category, M AS MainCategory, CAST(Total AS int) AS LedgerCount
+            FROM counted
+            WHERE Rn = 1
+            ORDER BY G
+            """, cancellationToken: ct))).ToList();
+
+        async Task<List<string>> DistinctAsync(string column, string excluded = "") =>
+            (await con.QueryAsync<string>(new CommandDefinition($"""
+                SELECT V FROM (
+                    SELECT LTRIM(RTRIM({column})) AS V FROM dbo.CommonLedgerMaster WITH (NOLOCK)
+                    UNION
+                    SELECT LTRIM(RTRIM({column})) FROM dbo.LedgerMaster WITH (NOLOCK)
+                ) x
+                WHERE ISNULL(V, '') NOT IN ('', @Excluded)
+                ORDER BY V
+                """, new { Excluded = excluded }, cancellationToken: ct))).ToList();
+
+        return new CopyLedgerAddLookupsDto
+        {
+            Groups = groups,
+            Categories = await DistinctAsync("Category"),
+            MainCategories = await DistinctAsync("MainCategory"),
+            RepNames = await DistinctAsync("RepresentiveName", BlankRepName),
+            MaxLengths = BuildLimits(columns),
+        };
+    }
+
+    public async Task<CreateLedgerResultDto> CreateAsync(CreateLedgerRequest request, CancellationToken ct = default)
+    {
+        var user = (request.Username ?? "").Trim();
+        if (user.Length == 0)
+            throw new UnauthorizedAccessException("Login required.");
+
+        var (_, canCreate) = await ResolveRightsAsync(user, ct);
+        if (!canCreate)
+            throw new UnauthorizedAccessException("No ERP right to create ledgers (LedgerMasterCreat).");
+
+        var ledgerName = CollapseSpaces(request.LedgerName);
+        var groupName = CollapseSpaces(request.GroupName);
+        var category = CollapseSpaces(request.Category);
+        var mainCategory = CollapseSpaces(request.MainCategory);
+        var repName = CollapseSpaces(request.RepName);
+        if (repName.Length == 0) repName = BlankRepName;
+        var gstin = NormalizeGstin(request.Gstin);
+
+        if (ledgerName.Length == 0) throw new ArgumentException("Ledger Name is required.");
+        if (groupName.Length == 0) throw new ArgumentException("Group Name is required.");
+        if (category.Length == 0) throw new ArgumentException("Category is required.");
+        if (mainCategory.Length == 0) throw new ArgumentException("Main Category is required.");
+
+        await using var con = _db.CreateConnection();
+        await con.OpenAsync(ct);
+
+        var columns = await LoadLedgerColumnsAsync(con, null, ct);
+        var limits = BuildLimits(columns);
+        CheckLength("Ledger Name", ledgerName, limits.LedgerName);
+        CheckLength("Group Name", groupName, limits.GroupName);
+        CheckLength("Category", category, limits.Category);
+        CheckLength("Main Category", mainCategory, limits.MainCategory);
+        CheckLength("GSTIN", gstin, limits.Gstin);
+        CheckLength("Rep. Name", repName, limits.RepName);
+
+        var targets = await ResolveCreateTargetsAsync(con, request, ct);
+        var commonCols = columns
+            .Where(c => string.Equals(c.TableName, "CommonLedgerMaster", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (commonCols.Count == 0)
+            throw new InvalidOperationException("dbo.CommonLedgerMaster was not found.");
+
+        var result = new CreateLedgerResultDto { LedgerName = ledgerName };
+        await using var tx = (SqlTransaction)await con.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        try
+        {
+            var duplicate = await con.ExecuteScalarAsync<int>(new CommandDefinition("""
+                SELECT COUNT(*) FROM dbo.CommonLedgerMaster WITH (UPDLOCK, HOLDLOCK)
+                WHERE LTRIM(RTRIM(LedgerName)) = @Name
+                """, new { Name = ledgerName }, tx, cancellationToken: ct));
+            if (duplicate > 0)
+                throw new ArgumentException($"Ledger '{ledgerName}' already exists in Master Company.");
+
+            var masterCompanyName = await con.ExecuteScalarAsync<string?>(new CommandDefinition("""
+                SELECT TOP 1 LTRIM(RTRIM(CompanyName)) FROM dbo.CommonLedgerMaster
+                WHERE ISNULL(LTRIM(RTRIM(CompanyName)), '') <> ''
+                ORDER BY srno DESC
+                """, transaction: tx, cancellationToken: ct));
+
+            var recordLogId = await SaveRecordLogAsync(con, tx, user, $"Ledger Master: {ledgerName}", ct);
+
+            var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CompanyName"] = string.IsNullOrWhiteSpace(masterCompanyName) ? CopyLedgerConstants.MasterCompany : masterCompanyName,
+                ["LedgerName"] = ledgerName,
+                ["Under"] = groupName,
+                ["Category"] = category,
+                ["MainCategory"] = mainCategory,
+                ["NewGSTNo"] = gstin,
+                ["GSTNo"] = gstin,
+                ["RepresentiveName"] = repName,
+                ["Openingbalance"] = 0d,
+                ["PendingBalance"] = 0d,
+                ["LSTATUS"] = 1,
+                ["RecordLogId"] = recordLogId,
+            };
+
+            var srNoCol = commonCols.FirstOrDefault(c => string.Equals(c.ColumnName, "srno", StringComparison.OrdinalIgnoreCase));
+            var srNoIsIdentity = srNoCol?.IsIdentity == 1;
+            if (srNoCol != null && !srNoIsIdentity)
+            {
+                values["srno"] = await con.ExecuteScalarAsync<int>(new CommandDefinition("""
+                    SELECT ISNULL(MAX(srno), 0) + 1 FROM dbo.CommonLedgerMaster WITH (UPDLOCK, HOLDLOCK)
+                    """, transaction: tx, cancellationToken: ct));
+            }
+
+            var insertCols = new List<string>();
+            var insertVals = new List<string>();
+            var args = new DynamicParameters();
+            foreach (var col in commonCols.Where(c => c.IsIdentity == 0 && c.IsComputed == 0))
+            {
+                if (values.TryGetValue(col.ColumnName, out var value))
+                {
+                    var p = $"p{insertCols.Count}";
+                    insertCols.Add(QuoteName(col.ColumnName));
+                    insertVals.Add("@" + p);
+                    args.Add(p, value);
+                }
+                else if (col.IsNullable == 0 && col.HasDefault == 0 && RequiredDefault(col.DataType) is { } fallback)
+                {
+                    insertCols.Add(QuoteName(col.ColumnName));
+                    insertVals.Add(fallback);
+                }
+            }
+
+            var insertSql = $"INSERT INTO dbo.CommonLedgerMaster ({string.Join(", ", insertCols)}) VALUES ({string.Join(", ", insertVals)});";
+            if (srNoIsIdentity)
+            {
+                result.SrNo = await con.ExecuteScalarAsync<int>(new CommandDefinition(
+                    insertSql + " SELECT CAST(SCOPE_IDENTITY() AS int);", args, tx, cancellationToken: ct));
+            }
+            else
+            {
+                await con.ExecuteAsync(new CommandDefinition(insertSql, args, tx, cancellationToken: ct));
+                result.SrNo = values.TryGetValue("srno", out var s) && s is int id ? id : 0;
+            }
+
+            if (result.SrNo <= 0)
+                throw new InvalidOperationException("Ledger was created but its Sr No could not be read; transaction rolled back.");
+
+            var copySql = BuildCopyInsertSql("dbo.CommonLedgerMaster");
+            foreach (var target in targets)
+            {
+                var exists = await con.ExecuteScalarAsync<int>(new CommandDefinition("""
+                    SELECT COUNT(*) FROM dbo.LedgerMaster WITH (UPDLOCK, HOLDLOCK)
+                    WHERE CompanyName = @To AND LTRIM(RTRIM(LedgerName)) = @Name
+                    """, new { To = target.Name, Name = ledgerName }, tx, cancellationToken: ct));
+
+                var companyResult = new CopyLedgerCompanyResultDto { CompanyName = target.Name };
+                if (exists > 0)
+                {
+                    companyResult.SkippedCount = 1;
+                }
+                else
+                {
+                    var copyLogId = await SaveRecordLogAsync(con, tx, user, $"Ledger Master: {ledgerName} {target.Name}", ct);
+                    await con.ExecuteAsync(new CommandDefinition(copySql, new
+                    {
+                        To = target.Name,
+                        ToId = target.SrNo,
+                        RecordLogId = copyLogId,
+                        SrNo = result.SrNo,
+                    }, tx, cancellationToken: ct));
+                    companyResult.CopiedCount = 1;
+                }
+
+                result.CopiedCount += companyResult.CopiedCount;
+                result.SkippedCount += companyResult.SkippedCount;
+                result.Companies.Add(companyResult);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+
+        result.Message = $"Created ledger '{ledgerName}' in Master Company";
+        if (targets.Count > 0)
+        {
+            var where = targets.Count == 1 ? targets[0].Name : $"{targets.Count} companies";
+            result.Message += result.CopiedCount > 0
+                ? $" and copied it to {(result.CopiedCount == targets.Count ? where : $"{result.CopiedCount} of {targets.Count} companies")}"
+                : "";
+            if (result.SkippedCount > 0)
+                result.Message += $"; skipped {result.SkippedCount} where it already existed";
+        }
+        result.Message += ".";
+        return result;
+    }
+
+    private static async Task<List<(string Name, int SrNo)>> ResolveCreateTargetsAsync(
+        SqlConnection con, CreateLedgerRequest request, CancellationToken ct)
+    {
+        var requested = (request.CopyToCompanies ?? new List<string>())
+            .Select(c => (c ?? "").Trim())
+            .Where(c => c.Length > 0 && !IsMaster(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (!request.CopyToAll && requested.Count == 0)
+            return new List<(string, int)>();
+
+        var allCompanies = (await con.QueryAsync<(string Name, int SrNo)>(new CommandDefinition("""
+            SELECT LTRIM(RTRIM(fi.Name)) AS Name, fi.SrNo
+            FROM dbo.FactoryInfo fi WITH (NOLOCK)
+            WHERE ISNULL(LTRIM(RTRIM(fi.Name)), '') <> ''
+            """, cancellationToken: ct))).ToList();
+
+        if (request.CopyToAll)
+            return allCompanies.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+        var targets = new List<(string Name, int SrNo)>();
+        foreach (var name in requested)
+        {
+            var match = allCompanies.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (match.Name == null)
+                throw new ArgumentException($"Unknown company '{name}'.");
+            targets.Add(match);
+        }
+        return targets;
+    }
+
+    private static string BuildCopyInsertSql(string sourceTable)
+    {
+        var colList = string.Join(", ", CopyColumns);
+        var selectList = string.Join(", ", CopyColumns.Select(c => c == "LedgerName" ? "LTRIM(RTRIM(s.LedgerName))" : $"s.{c}"));
+        return $"""
+            INSERT INTO dbo.LedgerMaster (CompanyName, companyId, Openingbalance, PendingBalance, RecordLogId, {colList})
+            SELECT @To, @ToId, 0, 0, @RecordLogId, {selectList}
+            FROM {sourceTable} s
+            WHERE s.srno = @SrNo
+            """;
+    }
+
+    private static async Task<int> SaveRecordLogAsync(SqlConnection con, SqlTransaction tx, string user, string remarks, CancellationToken ct)
+    {
+        var id = await con.ExecuteScalarAsync<object?>(new CommandDefinition(
+            "dbo.sp_SaveRecordLog",
+            new { RecordLogId = (int?)null, UserName = user, Flag = "RG", Remarks = remarks },
+            tx,
+            commandType: CommandType.StoredProcedure,
+            cancellationToken: ct));
+        var recordLogId = id == null || id is DBNull ? 0 : Convert.ToInt32(id);
+        if (recordLogId <= 0)
+            throw new InvalidOperationException("Could not create the RecordLog entry; nothing was saved.");
+        return recordLogId;
+    }
+
+    private sealed class LedgerColumn
+    {
+        public string TableName { get; set; } = "";
+        public string ColumnName { get; set; } = "";
+        public string DataType { get; set; } = "";
+        public int? MaxLength { get; set; }
+        public int IsNullable { get; set; }
+        public int HasDefault { get; set; }
+        public int IsIdentity { get; set; }
+        public int IsComputed { get; set; }
+    }
+
+    private static async Task<List<LedgerColumn>> LoadLedgerColumnsAsync(SqlConnection con, SqlTransaction? tx, CancellationToken ct) =>
+        (await con.QueryAsync<LedgerColumn>(new CommandDefinition("""
+            SELECT c.TABLE_NAME AS TableName, c.COLUMN_NAME AS ColumnName, c.DATA_TYPE AS DataType,
+                   c.CHARACTER_MAXIMUM_LENGTH AS MaxLength,
+                   CASE c.IS_NULLABLE WHEN 'YES' THEN 1 ELSE 0 END AS IsNullable,
+                   CASE WHEN c.COLUMN_DEFAULT IS NULL THEN 0 ELSE 1 END AS HasDefault,
+                   ISNULL(COLUMNPROPERTY(OBJECT_ID('dbo.' + c.TABLE_NAME), c.COLUMN_NAME, 'IsIdentity'), 0) AS IsIdentity,
+                   ISNULL(COLUMNPROPERTY(OBJECT_ID('dbo.' + c.TABLE_NAME), c.COLUMN_NAME, 'IsComputed'), 0) AS IsComputed
+            FROM INFORMATION_SCHEMA.COLUMNS c
+            WHERE c.TABLE_SCHEMA = 'dbo' AND c.TABLE_NAME IN ('CommonLedgerMaster', 'LedgerMaster')
+            ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION
+            """, transaction: tx, cancellationToken: ct))).ToList();
+
+    /// <summary>Smallest varchar length across CommonLedgerMaster and LedgerMaster, so a new ledger also fits when copied.</summary>
+    private static CopyLedgerFieldLimitsDto BuildLimits(IReadOnlyCollection<LedgerColumn> columns)
+    {
+        int Limit(string column, int fallback)
+        {
+            var lengths = columns
+                .Where(c => string.Equals(c.ColumnName, column, StringComparison.OrdinalIgnoreCase) && c.MaxLength > 0)
+                .Select(c => c.MaxLength!.Value)
+                .ToList();
+            return lengths.Count > 0 ? lengths.Min() : fallback;
+        }
+
+        return new CopyLedgerFieldLimitsDto
+        {
+            LedgerName = Math.Min(Limit("LedgerName", LedgerNameMax), LedgerNameMax),
+            GroupName = Math.Min(Limit("Under", GroupNameMax), GroupNameMax),
+            Category = Limit("Category", 50),
+            MainCategory = Limit("MainCategory", 20),
+            Gstin = Math.Min(Limit("NewGSTNo", 20), Limit("GSTNo", 20)),
+            RepName = Limit("RepresentiveName", 100),
+        };
+    }
+
+    private static string? RequiredDefault(string dataType) => dataType.ToLowerInvariant() switch
+    {
+        "char" or "varchar" or "nchar" or "nvarchar" or "text" or "ntext" => "''",
+        "int" or "bigint" or "smallint" or "tinyint" or "bit" or "float" or "real"
+            or "decimal" or "numeric" or "money" or "smallmoney" => "0",
+        "date" or "datetime" or "datetime2" or "smalldatetime" => "GETDATE()",
+        "uniqueidentifier" => "NEWID()",
+        _ => null,
+    };
+
+    private static string NormalizeGstin(string? value)
+    {
+        var g = (value ?? "").Trim().ToUpperInvariant().Replace(" ", "");
+        if (g.Length == 0 || g is "NA" or "N.A." or "N.A")
+            return BlankGstin;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(g, "^[0-9]{2}[A-Z0-9]{13}$"))
+            throw new ArgumentException("GSTIN must be 15 characters (e.g. 27ABCDE1234F1Z5) or left blank.");
+        return g;
+    }
+
+    private static void CheckLength(string label, string value, int max)
+    {
+        if (max > 0 && value.Length > max)
+            throw new ArgumentException($"{label} can be at most {max} characters.");
+    }
+
+    private static string CollapseSpaces(string? value) =>
+        System.Text.RegularExpressions.Regex.Replace((value ?? "").Trim(), @"\s+", " ");
+
+    private static string QuoteName(string name) => "[" + name.Replace("]", "]]") + "]";
+
     private async Task<(bool CanDisplay, bool CanCreate)> ResolveRightsAsync(string username, CancellationToken ct)
     {
         if (username.Length == 0) return (false, false);
@@ -344,7 +705,7 @@ public class CopyLedgerService
                 """, new { u = username }, cancellationToken: ct));
             foreach (var r in rows)
             {
-                if (string.Equals(r.Name, "LedgerMasterCreat", StringComparison.OrdinalIgnoreCase) && (r.Display || r.Create))
+                if (string.Equals(r.Name, "LedgerMasterCreat", StringComparison.OrdinalIgnoreCase) && r.Create)
                     create = true;
                 if (string.Equals(r.Name, "LedgerMasterDisplay", StringComparison.OrdinalIgnoreCase) && r.Display)
                     display = true;
