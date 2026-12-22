@@ -110,6 +110,7 @@ builder.Services.AddScoped<ExportBillOverdueService>();
 builder.Services.AddScoped<ExcelLedgerService>();
 builder.Services.AddScoped<BillWiseTransactionService>();
 builder.Services.AddScoped<LedgerSummaryService>();
+builder.Services.AddScoped<CopyLedgerService>();
 builder.Services.AddScoped<ItemStockService>();
 builder.Services.AddScoped<StockAnalysisService>();
 builder.Services.AddScoped<MrnService>();

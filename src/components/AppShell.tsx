@@ -38,6 +38,7 @@ import {
   TrendingUp,
   ScrollText,
   ShoppingBag,
+  CopyPlus,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
@@ -77,6 +78,7 @@ type AppPath =
   | "/cma"
   | "/intercompany"
   | "/ledgers"
+  | "/copy-ledger"
   | "/gst"
   | "/tds"
   | "/import-jv"
@@ -410,6 +412,12 @@ export function AppShell() {
         p.startsWith("/reconciliation") ||
         p.startsWith("/gst-bill-reco") ||
         p.startsWith("/pnl"),
+    },
+    {
+      to: "/copy-ledger",
+      icon: CopyPlus,
+      label: "Copy Ledger",
+      match: (p) => p.startsWith("/copy-ledger"),
     },
     {
       to: "/export-bill-overdue",

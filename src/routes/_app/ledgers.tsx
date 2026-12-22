@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftRight, BookOpen, ChevronRight, LineChart, Package } from "lucide-react";
+import { ArrowLeftRight, BookOpen, ChevronRight, CopyPlus, LineChart, Package } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { canAccessGstBillReco } from "@/lib/feature-flags";
 
@@ -44,6 +44,12 @@ function LedgersHubPage() {
           icon={BookOpen}
           title="Ledger Summary"
           description="Filter by company, ledger, and date range to view voucher-wise ledger balances from ERP."
+        />
+        <HubCard
+          to="/copy-ledger"
+          icon={CopyPlus}
+          title="Copy Ledger"
+          description="Bulk copy ledgers from Master Company into one or all companies, skipping ones that already exist."
         />
         <HubCard
           to="/reconciliation"

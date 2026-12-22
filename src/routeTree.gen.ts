@@ -40,6 +40,7 @@ import { Route as AppIndentsRouteImport } from './routes/_app/indents'
 import { Route as AppIndiamartSourcingRouteImport } from './routes/_app/indiamart-sourcing'
 import { Route as AppIntercompanyRouteImport } from './routes/_app/intercompany'
 import { Route as AppItemStockRouteImport } from './routes/_app/item-stock'
+import { Route as AppCopyLedgerRouteImport } from './routes/_app/copy-ledger'
 import { Route as AppLedgerSummaryRouteImport } from './routes/_app/ledger-summary'
 import { Route as AppLedgersRouteImport } from './routes/_app/ledgers'
 import { Route as AppLoomAllocationRouteImport } from './routes/_app/loom-allocation'
@@ -257,6 +258,11 @@ const AppIntercompanyRoute = AppIntercompanyRouteImport.update({
 const AppItemStockRoute = AppItemStockRouteImport.update({
   id: '/item-stock',
   path: '/item-stock',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCopyLedgerRoute = AppCopyLedgerRouteImport.update({
+  id: '/copy-ledger',
+  path: '/copy-ledger',
   getParentRoute: () => AppRoute,
 } as any)
 const AppLedgerSummaryRoute = AppLedgerSummaryRouteImport.update({
@@ -621,6 +627,7 @@ export interface FileRoutesByFullPath {
   '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
+  '/copy-ledger': typeof AppCopyLedgerRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
   '/ledgers': typeof AppLedgersRoute
   '/loom-allocation': typeof AppLoomAllocationRoute
@@ -716,6 +723,7 @@ export interface FileRoutesByTo {
   '/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/intercompany': typeof AppIntercompanyRouteWithChildren
   '/item-stock': typeof AppItemStockRoute
+  '/copy-ledger': typeof AppCopyLedgerRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
   '/ledgers': typeof AppLedgersRoute
   '/loom-allocation': typeof AppLoomAllocationRoute
@@ -814,6 +822,7 @@ export interface FileRoutesById {
   '/_app/indiamart-sourcing': typeof AppIndiamartSourcingRoute
   '/_app/intercompany': typeof AppIntercompanyRouteWithChildren
   '/_app/item-stock': typeof AppItemStockRoute
+  '/_app/copy-ledger': typeof AppCopyLedgerRoute
   '/_app/ledger-summary': typeof AppLedgerSummaryRoute
   '/_app/ledgers': typeof AppLedgersRoute
   '/_app/loom-allocation': typeof AppLoomAllocationRoute
@@ -912,6 +921,7 @@ export interface FileRouteTypes {
     | '/indiamart-sourcing'
     | '/intercompany'
     | '/item-stock'
+    | '/copy-ledger'
     | '/ledger-summary'
     | '/ledgers'
     | '/loom-allocation'
@@ -1007,6 +1017,7 @@ export interface FileRouteTypes {
     | '/indiamart-sourcing'
     | '/intercompany'
     | '/item-stock'
+    | '/copy-ledger'
     | '/ledger-summary'
     | '/ledgers'
     | '/loom-allocation'
@@ -1104,6 +1115,7 @@ export interface FileRouteTypes {
     | '/_app/indiamart-sourcing'
     | '/_app/intercompany'
     | '/_app/item-stock'
+    | '/_app/copy-ledger'
     | '/_app/ledger-summary'
     | '/_app/ledgers'
     | '/_app/loom-allocation'
@@ -1394,6 +1406,13 @@ declare module '@tanstack/react-router' {
       path: '/item-stock'
       fullPath: '/item-stock'
       preLoaderRoute: typeof AppItemStockRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/copy-ledger': {
+      id: '/_app/copy-ledger'
+      path: '/copy-ledger'
+      fullPath: '/copy-ledger'
+      preLoaderRoute: typeof AppCopyLedgerRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/ledger-summary': {
@@ -1945,6 +1964,7 @@ interface AppRouteChildren {
   AppIndiamartSourcingRoute: typeof AppIndiamartSourcingRoute
   AppIntercompanyRoute: typeof AppIntercompanyRouteWithChildren
   AppItemStockRoute: typeof AppItemStockRoute
+  AppCopyLedgerRoute: typeof AppCopyLedgerRoute
   AppLedgerSummaryRoute: typeof AppLedgerSummaryRoute
   AppLedgersRoute: typeof AppLedgersRoute
   AppLoomAllocationRoute: typeof AppLoomAllocationRoute
@@ -2024,6 +2044,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndiamartSourcingRoute: AppIndiamartSourcingRoute,
   AppIntercompanyRoute: AppIntercompanyRouteWithChildren,
   AppItemStockRoute: AppItemStockRoute,
+  AppCopyLedgerRoute: AppCopyLedgerRoute,
   AppLedgerSummaryRoute: AppLedgerSummaryRoute,
   AppLedgersRoute: AppLedgersRoute,
   AppLoomAllocationRoute: AppLoomAllocationRoute,
