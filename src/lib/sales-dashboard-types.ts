@@ -76,6 +76,16 @@ export interface SalesByCompanyItem {
   amount: number;
 }
 
+/** Per-company split of KPI totals (same filtered rows; sums to Total Sales / Purchase). */
+export interface SalesCompanySplitItem {
+  companyName: string;
+  /** FactoryInfo.GroupName (falls back to the company name). */
+  groupName: string;
+  amount: number;
+  quantity: number;
+  percentage: number;
+}
+
 export interface TopProduct {
   rank: number;
   productName: string;

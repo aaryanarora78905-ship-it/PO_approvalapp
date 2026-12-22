@@ -345,7 +345,8 @@ public class SalesDashboardService
         var leaves = await GetLeavesForModeAsync("Sales", dateFrom, dateTo, refresh, includeIntercompany);
         sw.Stop();
         var slice = await ResolveSliceCompaniesAsync(company);
-        return AggregateTotals(leaves, "Sales", slice, sw.Elapsed.TotalSeconds, includeIntercompany);
+        var companyGroups = await GetCompanyGroupLookupAsync();
+        return AggregateTotals(leaves, "Sales", slice, sw.Elapsed.TotalSeconds, includeIntercompany, companyGroups);
     }
 
     /// <summary>
@@ -705,7 +706,20 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.{Bracket(countryCol)}, N'')))";
         var leaves = await GetLeavesForModeAsync("Purchase", dateFrom, dateTo, refresh, includeIntercompany);
         sw.Stop();
         var slice = await ResolveSliceCompaniesAsync(company);
-        return AggregateTotals(leaves, "Purchase", slice, sw.Elapsed.TotalSeconds, includeIntercompany);
+        var companyGroups = await GetCompanyGroupLookupAsync();
+        return AggregateTotals(leaves, "Purchase", slice, sw.Elapsed.TotalSeconds, includeIntercompany, companyGroups);
+    }
+
+    private async Task<Dictionary<string, string>> GetCompanyGroupLookupAsync()
+    {
+        var lookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in await GetFactoryRowsAsync())
+        {
+            var name = (f.Name ?? "").Trim();
+            if (name.Length > 0 && !string.IsNullOrWhiteSpace(f.GroupName))
+                lookup.TryAdd(name, f.GroupName.Trim());
+        }
+        return lookup;
     }
 
     /// <summary>
@@ -2615,7 +2629,8 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), v.{partySql}";
         string category,
         HashSet<string>? companies,
         double elapsedSeconds,
-        bool includeIntercompany = false)
+        bool includeIntercompany = false,
+        IReadOnlyDictionary<string, string>? companyGroups = null)
     {
         var isPurchase = category.Equals("Purchase", StringComparison.OrdinalIgnoreCase);
         var filtered = FilterByCompany(leaves, companies, r => r.CompanyName);
@@ -2629,10 +2644,15 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), v.{partySql}";
 
         var groupMap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         var subMap = new Dictionary<string, (double Amount, double Qty)>(StringComparer.OrdinalIgnoreCase);
+        var companyMap = new Dictionary<string, (double Amount, double Qty)>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {
             var group = (row.Groupname ?? "").Trim();
             var sub = (row.SubGroupName ?? "").Trim();
+            var companyName = (row.CompanyName ?? "").Trim();
+            if (companyName.Length == 0) companyName = "Unassigned";
+            companyMap.TryGetValue(companyName, out var c);
+            companyMap[companyName] = (c.Amount + row.Amount, c.Qty + row.Netwt);
             if (group.Length > 0)
             {
                 groupMap.TryGetValue(group, out var gAmt);
@@ -2677,6 +2697,17 @@ GROUP BY LTRIM(RTRIM(ISNULL(v.CompanyName, N''))), v.{partySql}";
                     SubGroupName = kv.Key,
                     SalesAmount = kv.Value.Amount,
                     Quantity = kv.Value.Qty,
+                })
+                .ToList(),
+            ByCompany = companyMap
+                .OrderByDescending(kv => kv.Value.Amount)
+                .Select(kv => new SalesCompanySplitDto
+                {
+                    CompanyName = kv.Key,
+                    GroupName = companyGroups != null && companyGroups.TryGetValue(kv.Key, out var g) ? g : kv.Key,
+                    Amount = kv.Value.Amount,
+                    Quantity = kv.Value.Qty,
+                    Percentage = amount != 0 ? Math.Round(kv.Value.Amount / amount * 100, 2) : 0,
                 })
                 .ToList(),
         };
@@ -4306,6 +4337,18 @@ public class SalesTotalsDto
     public double ElapsedSeconds { get; set; }
     public List<SalesByGroupDto> ByGroup { get; set; } = new();
     public List<SalesBySubGroupDto> BySubGroup { get; set; } = new();
+    /// <summary>Per-company split of the same filtered rows; sums to TotalSales / TotalPurchase.</summary>
+    public List<SalesCompanySplitDto> ByCompany { get; set; } = new();
+}
+
+public class SalesCompanySplitDto
+{
+    public string CompanyName { get; set; } = "";
+    /// <summary>FactoryInfo.GroupName (falls back to the company name).</summary>
+    public string GroupName { get; set; } = "";
+    public double Amount { get; set; }
+    public double Quantity { get; set; }
+    public double Percentage { get; set; }
 }
 
 public class SalesDashboardResult
