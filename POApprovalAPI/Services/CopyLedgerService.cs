@@ -41,6 +41,100 @@ public class CopyLedgerService
         "IsTcsApp",
     };
 
+    private sealed record TextField(string Key, string Column, string Label, Func<CreateLedgerRequest, string?> Get, bool Upper = false);
+
+    /// <summary>Optional text columns of the Add Ledger form. Key = camelCase request property (also used for MaxLengths.Fields).</summary>
+    private static readonly TextField[] TextFields =
+    {
+        new("aliasCompanyName", "AliasCompanyName", "Alias Company Name", r => r.AliasCompanyName),
+        new("title", "Title", "Title", r => r.Title),
+        new("houseNo", "Houseno", "House No.", r => r.HouseNo),
+        new("landmark1", "Landmark1", "Landmark 1", r => r.Landmark1),
+        new("landmark2", "Landmark2", "Landmark 2", r => r.Landmark2),
+        new("address", "Address", "Address", r => r.Address),
+        new("city", "City", "City", r => r.City),
+        new("state", "State", "State", r => r.State),
+        new("country", "Country", "Country", r => r.Country),
+        new("pinCode", "PINCode", "PIN Code", r => r.PinCode),
+        new("contactName", "ContactName", "Contact Name", r => r.ContactName),
+        new("contactNo", "ContactNo", "Contact No.", r => r.ContactNo),
+        new("telNo2", "TelNo2", "Tel No. 2", r => r.TelNo2),
+        new("faxNo", "FaxNo", "Fax No.", r => r.FaxNo),
+        new("email", "email", "Email", r => r.Email),
+        new("emailCc", "EMAILCC", "Email CC", r => r.EmailCc),
+        new("website", "website", "Website", r => r.Website),
+        new("panNo", "PANNo", "PAN No.", r => r.PanNo, true),
+        new("tinNo", "TINNo", "TIN No.", r => r.TinNo, true),
+        new("cstNo", "CSTNo", "CST No.", r => r.CstNo, true),
+        new("eccNo", "ECCNo", "ECC No.", r => r.EccNo, true),
+        new("exciseNo", "ExciseNo", "Excise No.", r => r.ExciseNo, true),
+        new("iecCode", "IECCode", "IEC Code", r => r.IecCode, true),
+        new("msmeNumber", "MSMENumber", "MSME Number", r => r.MsmeNumber, true),
+        new("serviceTax", "servicetax", "Service Tax No.", r => r.ServiceTax, true),
+        new("vatClass", "vatclass", "MSME Class", r => r.VatClass),
+        new("taxType", "TaxType", "Tax Type", r => r.TaxType),
+        new("typeOfInvoice", "TypeOfInvoice", "Type of Invoice", r => r.TypeOfInvoice),
+        new("bankName", "BankName", "Bank Name", r => r.BankName),
+        new("bankAccNo", "BankAccNo", "Bank A/c No.", r => r.BankAccNo),
+        new("accType", "Acctype", "Account Type", r => r.AccType),
+        new("ifscCode", "IFSCCode", "IFSC Code", r => r.IfscCode, true),
+        new("micrCode", "MICRCode", "MICR Code", r => r.MicrCode),
+        new("branchName", "BranchName", "Branch Name", r => r.BranchName),
+        new("branchCode", "BranchCode", "Branch Code", r => r.BranchCode),
+        new("ibanCode", "IBANCode", "IBAN Code", r => r.IbanCode, true),
+        new("swiftCode", "swiftcode", "SWIFT Code", r => r.SwiftCode, true),
+        new("natureOfPayment", "IsNaturePayment", "Nature of Payment", r => r.NatureOfPayment),
+        new("tdsDeductee", "TDSDeductee", "TDS Deductee", r => r.TdsDeductee),
+        new("sectionCode", "SectionCode", "Section Code", r => r.SectionCode),
+        new("bsrCode", "BSRCode", "BSR Code", r => r.BsrCode),
+        new("methodOfCalculation", "MethodofCalculation", "Method of Calculation", r => r.MethodOfCalculation),
+        new("paymentTerms", "PaymentTerms", "Payment Terms", r => r.PaymentTerms),
+        new("vendorCode", "LVendorCode", "Vendor Code", r => r.VendorCode),
+        new("companyCode", "LCompanyCode", "Company Code", r => r.CompanyCode),
+        new("ledgerType", "Type", "Type (Dr/Cr)", r => r.LedgerType, true),
+        new("blockName", "BlockName", "Block Name", r => r.BlockName),
+        new("underSchedule6", "underschedule6", "Under Schedule VI", r => r.UnderSchedule6),
+    };
+
+    /// <summary>ERP flags stored as lowercase 'yes'/'no' (varchar, or padded char for IsInventory/IsCostCenter/IsAccClose/IsCashFlowAllow).</summary>
+    private static readonly (string Column, Func<CreateLedgerRequest, bool?> Get, bool Default)[] YesNoFlags =
+    {
+        ("VATIncluded", r => r.VatIncluded, false),
+        ("AccessbleValue", r => r.AssessableValue, false),
+        ("IsTDS", r => r.IsTds, false),
+        ("IsBillWise", r => r.IsBillWise, true),
+        ("IsInterCompany", r => r.IsInterCompany, false),
+        ("ISMRN", r => r.IsMrn, false),
+        ("ISInvoice", r => r.IsInvoice, false),
+        ("IsInventory", r => r.IsInventory, false),
+        ("IsCostCenter", r => r.IsCostCenter, false),
+        ("IsAccClose", r => r.IsAccClose, false),
+        ("IsCashFlowAllow", r => r.IsCashFlowAllow, false),
+        ("isAddDepreciation", r => r.IsAddDepreciation, false),
+    };
+
+    /// <summary>ERP flags stored as int 1/0.</summary>
+    private static readonly (string Column, Func<CreateLedgerRequest, bool?> Get)[] IntFlags =
+    {
+        ("IsHold", r => r.IsHold),
+        ("IsGovComp", r => r.IsGovComp),
+        ("IsTcsApp", r => r.IsTcsApp),
+        ("IsPNLAc", r => r.IsPnlAc),
+    };
+
+    /// <summary>Distinct CommonLedgerMaster values offered as Add Ledger suggestions (key → column).</summary>
+    private static readonly (string Key, string Column)[] LookupColumns =
+    {
+        ("Titles", "Title"), ("Cities", "City"), ("States", "State"), ("Countries", "Country"),
+        ("TaxTypes", "TaxType"), ("InvoiceTypes", "TypeOfInvoice"), ("AccountTypes", "Acctype"),
+        ("BankNames", "BankName"), ("PaymentTerms", "PaymentTerms"), ("TdsDeductees", "TDSDeductee"),
+        ("TdsSections", "SectionCode"), ("NatureOfPayments", "IsNaturePayment"),
+        ("MethodsOfCalculation", "MethodofCalculation"), ("LedgerTypes", "Type"), ("MsmeClasses", "vatclass"),
+        ("BlockNames", "BlockName"), ("Schedule6Heads", "underschedule6"),
+    };
+
+    private const int MaxLookupValues = 400;
+
     private readonly DatabaseService _db;
 
     public CopyLedgerService(DatabaseService db)
@@ -182,7 +276,6 @@ public class CopyLedgerService
         var sourceTable = isMaster ? "dbo.CommonLedgerMaster" : "dbo.LedgerMaster";
 
         await using var con = _db.CreateConnection();
-        await con.OpenAsync(ct);
 
         var allCompanies = (await con.QueryAsync<(string Name, int SrNo)>(new CommandDefinition("""
             SELECT LTRIM(RTRIM(fi.Name)) AS Name, fi.SrNo
@@ -347,12 +440,50 @@ public class CopyLedgerService
                 ORDER BY V
                 """, new { Excluded = excluded }, cancellationToken: ct))).ToList();
 
+        var applyValues = string.Join(",\n", LookupColumns.Select(l => $"('{l.Key}', l.{QuoteName(l.Column)})"));
+        var lookupRows = await con.QueryAsync<(string K, string V)>(new CommandDefinition($"""
+            WITH vals AS (
+                SELECT v.K, LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(varchar(500), v.V), CHAR(13), ' '), CHAR(10), ' '), CHAR(9), ' '), CHAR(160), ' '))) AS V
+                FROM dbo.CommonLedgerMaster l WITH (NOLOCK)
+                CROSS APPLY (VALUES {applyValues}) v(K, V)
+                WHERE ISNULL(l.LSTATUS, 1) <> 0
+            ),
+            ranked AS (
+                SELECT K, V, ROW_NUMBER() OVER (PARTITION BY K ORDER BY COUNT(*) DESC, V) AS Rn
+                FROM vals
+                WHERE ISNULL(V, '') NOT IN ('', 'N.A.', '.')
+                GROUP BY K, V
+            )
+            SELECT K, V FROM ranked WHERE Rn <= @Max ORDER BY K, V
+            """, new { Max = MaxLookupValues }, cancellationToken: ct));
+        var lookup = lookupRows
+            .GroupBy(r => r.K)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.V).ToList(), StringComparer.OrdinalIgnoreCase);
+        List<string> L(string key) => lookup.TryGetValue(key, out var list) ? list : new List<string>();
+
         return new CopyLedgerAddLookupsDto
         {
             Groups = groups,
             Categories = await DistinctAsync("Category"),
             MainCategories = await DistinctAsync("MainCategory"),
             RepNames = await DistinctAsync("RepresentiveName", BlankRepName),
+            Titles = L("Titles"),
+            Cities = L("Cities"),
+            States = L("States"),
+            Countries = L("Countries"),
+            TaxTypes = L("TaxTypes"),
+            InvoiceTypes = L("InvoiceTypes"),
+            AccountTypes = L("AccountTypes"),
+            BankNames = L("BankNames"),
+            PaymentTerms = L("PaymentTerms"),
+            TdsDeductees = L("TdsDeductees"),
+            TdsSections = L("TdsSections"),
+            NatureOfPayments = L("NatureOfPayments"),
+            MethodsOfCalculation = L("MethodsOfCalculation"),
+            LedgerTypes = L("LedgerTypes"),
+            MsmeClasses = L("MsmeClasses"),
+            BlockNames = L("BlockNames"),
+            Schedule6Heads = L("Schedule6Heads"),
             MaxLengths = BuildLimits(columns),
         };
     }
@@ -381,7 +512,6 @@ public class CopyLedgerService
         if (mainCategory.Length == 0) throw new ArgumentException("Main Category is required.");
 
         await using var con = _db.CreateConnection();
-        await con.OpenAsync(ct);
 
         var columns = await LoadLedgerColumnsAsync(con, null, ct);
         var limits = BuildLimits(columns);
@@ -391,6 +521,8 @@ public class CopyLedgerService
         CheckLength("Main Category", mainCategory, limits.MainCategory);
         CheckLength("GSTIN", gstin, limits.Gstin);
         CheckLength("Rep. Name", repName, limits.RepName);
+
+        var optionalValues = BuildOptionalValues(request, limits);
 
         var targets = await ResolveCreateTargetsAsync(con, request, ct);
         var commonCols = columns
@@ -433,6 +565,8 @@ public class CopyLedgerService
                 ["LSTATUS"] = 1,
                 ["RecordLogId"] = recordLogId,
             };
+            foreach (var (column, value) in optionalValues)
+                values[column] = value;
 
             var srNoCol = commonCols.FirstOrDefault(c => string.Equals(c.ColumnName, "srno", StringComparison.OrdinalIgnoreCase));
             var srNoIsIdentity = srNoCol?.IsIdentity == 1;
@@ -528,6 +662,64 @@ public class CopyLedgerService
         }
         result.Message += ".";
         return result;
+    }
+
+    /// <summary>
+    /// Optional CommonLedgerMaster columns in ERP form: blank text → '' (as ERP saves it), yes/no flags →
+    /// 'yes'/'no', int flags → 1/0, rates → 0 when blank, fromdate → current financial-year start when blank.
+    /// </summary>
+    private static Dictionary<string, object?> BuildOptionalValues(CreateLedgerRequest request, CopyLedgerFieldLimitsDto limits)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var f in TextFields)
+        {
+            var raw = f.Get(request) ?? "";
+            var v = f.Column == "Address"
+                ? string.Join("\n", raw.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+                : CollapseSpaces(raw);
+            if (f.Upper) v = v.ToUpperInvariant();
+            if (limits.Fields.TryGetValue(f.Key, out var max))
+                CheckLength(f.Label, v, max);
+            values[f.Column] = v;
+        }
+
+        var type = (string)values["Type"]!;
+        if (type.Length > 0 && type is not ("CR" or "DR"))
+            throw new ArgumentException("Type must be Dr or Cr (or left blank).");
+
+        foreach (var key in new[] { "email", "EMAILCC" })
+        {
+            var emails = ((string)values[key]!).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (emails.Any(e => !System.Text.RegularExpressions.Regex.IsMatch(e, @"^[^@\s]+@[^@\s]+\.[^@\s]+$")))
+                throw new ArgumentException($"{(key == "email" ? "Email" : "Email CC")} has an invalid address (separate several with commas).");
+        }
+
+        foreach (var (column, get, fallback) in YesNoFlags)
+            values[column] = (get(request) ?? fallback) ? "yes" : "no";
+        foreach (var (column, get) in IntFlags)
+            values[column] = get(request) == true ? 1 : 0;
+
+        values["tdsrate"] = CheckPercent("TDS Rate", request.TdsRate);
+        values["PercentageofCalculation"] = CheckPercent("Percentage of Calculation", request.PercentageOfCalculation);
+
+        var today = DateTime.Today;
+        var from = request.FromDate?.Date ?? new DateTime(today.Month >= 4 ? today.Year : today.Year - 1, 4, 1);
+        var to = request.ToDate?.Date;
+        if (to.HasValue && to.Value < from)
+            throw new ArgumentException("To Date cannot be before From Date.");
+        values["fromdate"] = from;
+        values["Todate"] = to;
+
+        return values;
+    }
+
+    private static double CheckPercent(string label, double? value)
+    {
+        var v = value ?? 0d;
+        if (double.IsNaN(v) || v < 0 || v > 100)
+            throw new ArgumentException($"{label} must be between 0 and 100.");
+        return v;
     }
 
     private static async Task<List<(string Name, int SrNo)>> ResolveCreateTargetsAsync(
@@ -632,6 +824,7 @@ public class CopyLedgerService
             MainCategory = Limit("MainCategory", 20),
             Gstin = Math.Min(Limit("NewGSTNo", 20), Limit("GSTNo", 20)),
             RepName = Limit("RepresentiveName", 100),
+            Fields = TextFields.ToDictionary(f => f.Key, f => Limit(f.Column, 50)),
         };
     }
 
