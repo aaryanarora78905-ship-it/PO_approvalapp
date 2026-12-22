@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, Download, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api-config";
+import { apiFetch, formatApiError, readApiJson } from "@/lib/api-fetch";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -66,9 +67,9 @@ function LedgerSummaryPage() {
     (async () => {
       setLoadingCompanies(true);
       try {
-        const res = await fetch(getApiUrl("/api/ledger-summary/companies"));
-        const data = await readJson(res);
-        if (!res.ok) throw new Error(data.message || "Failed to load companies");
+        const res = await apiFetch(getApiUrl("/api/ledger-summary/companies"));
+        const data = await readApiJson(res, "Failed to load companies");
+        if (!res.ok) throw new Error(data.message || formatApiError(res.status, null, "Failed to load companies"));
         if (!cancelled) setCompanies(normalizeCompanies(data));
       } catch (err: any) {
         if (!cancelled) toast.error(err.message || "Failed to load companies");
@@ -92,13 +93,13 @@ function LedgerSummaryPage() {
     (async () => {
       setLoadingLedgers(true);
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           getApiUrl(
             `/api/ledger-summary/ledgers?companies=${encodeURIComponent(debouncedCompanyValues.join(","))}`,
           ),
         );
-        const data = await readJson(res);
-        if (!res.ok) throw new Error(data.message || "Failed to load ledgers");
+        const data = await readApiJson(res, "Failed to load ledgers");
+        if (!res.ok) throw new Error(data.message || formatApiError(res.status, null, "Failed to load ledgers"));
         const next = normalizeLedgers(data);
         if (!cancelled) {
           setLedgers(next);
@@ -161,7 +162,7 @@ function LedgerSummaryPage() {
       const jobs = buildQueryJobs(selectedCompanies, ledgerNames);
       let completed = 0;
       const parts = await mapPool(jobs, 2, async (job) => {
-        const res = await fetch(getApiUrl("/api/ledger-summary/query-batch"), {
+        const res = await apiFetch(getApiUrl("/api/ledger-summary/query-batch"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -173,8 +174,8 @@ function LedgerSummaryPage() {
             interestCal: 0,
           }),
         });
-        const data = await readJson(res);
-        if (!res.ok) throw new Error(data.message || "Failed to load ledger summary");
+        const data = await readApiJson(res, "Failed to load ledger summary");
+        if (!res.ok) throw new Error(data.message || formatApiError(res.status, null, "Failed to load ledger summary"));
         completed += 1;
         toast.loading(`Loading ${completed} of ${jobs.length}…`, { id: toastId });
         return normalizeResult(data);
@@ -203,7 +204,7 @@ function LedgerSummaryPage() {
     }
     setExporting(true);
     try {
-      const res = await fetch(getApiUrl("/api/ledger-summary/export"), {
+      const res = await apiFetch(getApiUrl("/api/ledger-summary/export"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -215,8 +216,8 @@ function LedgerSummaryPage() {
         }),
       });
       if (!res.ok) {
-        const data = await readJson(res).catch(() => ({} as any));
-        throw new Error(data.message || "Export failed");
+        const text = await res.text().catch(() => "");
+        throw new Error(formatApiError(res.status, text, "Export failed"));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -902,17 +903,6 @@ async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => P
   const n = Math.max(1, Math.min(concurrency, items.length));
   await Promise.all(Array.from({ length: n }, () => worker()));
   return results;
-}
-
-async function readJson(res: Response): Promise<any> {
-  const text = await res.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    const snippet = text.replace(/\s+/g, " ").trim().slice(0, 240);
-    throw new Error(snippet || `Request failed (${res.status})`);
-  }
 }
 
 function mergeBatchResults(
