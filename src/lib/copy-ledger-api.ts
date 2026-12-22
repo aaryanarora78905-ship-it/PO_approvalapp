@@ -79,6 +79,8 @@ export type CopyLedgerFieldLimits = {
   mainCategory: number;
   gstin: number;
   repName: number;
+  /** Max length per optional text field, keyed by `CreateLedgerTextField`. */
+  fields: Partial<Record<CreateLedgerTextField, number>>;
 };
 
 export type CopyLedgerAddLookups = {
@@ -86,8 +88,95 @@ export type CopyLedgerAddLookups = {
   categories: string[];
   mainCategories: string[];
   repNames: string[];
+  titles: string[];
+  cities: string[];
+  states: string[];
+  countries: string[];
+  taxTypes: string[];
+  invoiceTypes: string[];
+  accountTypes: string[];
+  bankNames: string[];
+  paymentTerms: string[];
+  tdsDeductees: string[];
+  tdsSections: string[];
+  natureOfPayments: string[];
+  methodsOfCalculation: string[];
+  ledgerTypes: string[];
+  msmeClasses: string[];
+  blockNames: string[];
+  schedule6Heads: string[];
   maxLengths: CopyLedgerFieldLimits;
 };
+
+/** Optional text columns of CommonLedgerMaster (camelCase of the API property). */
+export type CreateLedgerTextField =
+  | "aliasCompanyName"
+  | "title"
+  | "houseNo"
+  | "landmark1"
+  | "landmark2"
+  | "address"
+  | "city"
+  | "state"
+  | "country"
+  | "pinCode"
+  | "contactName"
+  | "contactNo"
+  | "telNo2"
+  | "faxNo"
+  | "email"
+  | "emailCc"
+  | "website"
+  | "panNo"
+  | "tinNo"
+  | "cstNo"
+  | "eccNo"
+  | "exciseNo"
+  | "iecCode"
+  | "msmeNumber"
+  | "serviceTax"
+  | "vatClass"
+  | "taxType"
+  | "typeOfInvoice"
+  | "bankName"
+  | "bankAccNo"
+  | "accType"
+  | "ifscCode"
+  | "micrCode"
+  | "branchName"
+  | "branchCode"
+  | "ibanCode"
+  | "swiftCode"
+  | "natureOfPayment"
+  | "tdsDeductee"
+  | "sectionCode"
+  | "bsrCode"
+  | "methodOfCalculation"
+  | "paymentTerms"
+  | "vendorCode"
+  | "companyCode"
+  | "ledgerType"
+  | "blockName"
+  | "underSchedule6";
+
+/** Yes/No flags; the API stores them as ERP 'yes'/'no' or 1/0 per column. */
+export type CreateLedgerFlagField =
+  | "vatIncluded"
+  | "assessableValue"
+  | "isGovComp"
+  | "isTds"
+  | "isTcsApp"
+  | "isBillWise"
+  | "isHold"
+  | "isInterCompany"
+  | "isMrn"
+  | "isInvoice"
+  | "isInventory"
+  | "isCostCenter"
+  | "isAccClose"
+  | "isCashFlowAllow"
+  | "isPnlAc"
+  | "isAddDepreciation";
 
 export type CreateLedgerRequest = {
   username: string;
@@ -97,9 +186,16 @@ export type CreateLedgerRequest = {
   mainCategory: string;
   gstin?: string;
   repName?: string;
+  tdsRate?: number | null;
+  percentageOfCalculation?: number | null;
+  /** yyyy-MM-dd */
+  fromDate?: string | null;
+  /** yyyy-MM-dd */
+  toDate?: string | null;
   copyToCompanies: string[];
   copyToAll: boolean;
-};
+} & Partial<Record<CreateLedgerTextField, string>> &
+  Partial<Record<CreateLedgerFlagField, boolean>>;
 
 export type CreateLedgerResult = {
   srNo: number;

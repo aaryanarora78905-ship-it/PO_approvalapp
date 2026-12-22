@@ -87,6 +87,8 @@ public class CopyLedgerFieldLimitsDto
     public int MainCategory { get; set; }
     public int Gstin { get; set; }
     public int RepName { get; set; }
+    /// <summary>Max length per optional text field, keyed by the camelCase <see cref="CreateLedgerRequest"/> property name.</summary>
+    public Dictionary<string, int> Fields { get; set; } = new();
 }
 
 public class CopyLedgerAddLookupsDto
@@ -95,18 +97,120 @@ public class CopyLedgerAddLookupsDto
     public List<string> Categories { get; set; } = new();
     public List<string> MainCategories { get; set; } = new();
     public List<string> RepNames { get; set; } = new();
+    public List<string> Titles { get; set; } = new();
+    public List<string> Cities { get; set; } = new();
+    public List<string> States { get; set; } = new();
+    public List<string> Countries { get; set; } = new();
+    public List<string> TaxTypes { get; set; } = new();
+    public List<string> InvoiceTypes { get; set; } = new();
+    public List<string> AccountTypes { get; set; } = new();
+    public List<string> BankNames { get; set; } = new();
+    public List<string> PaymentTerms { get; set; } = new();
+    public List<string> TdsDeductees { get; set; } = new();
+    public List<string> TdsSections { get; set; } = new();
+    public List<string> NatureOfPayments { get; set; } = new();
+    public List<string> MethodsOfCalculation { get; set; } = new();
+    public List<string> LedgerTypes { get; set; } = new();
+    public List<string> MsmeClasses { get; set; } = new();
+    public List<string> BlockNames { get; set; } = new();
+    public List<string> Schedule6Heads { get; set; } = new();
     public CopyLedgerFieldLimitsDto MaxLengths { get; set; } = new();
 }
 
+/// <summary>
+/// New CommonLedgerMaster row. Yes/No flags are stored in ERP form: lowercase 'yes'/'no' for the
+/// varchar/char flags, 1/0 for the int flags (IsHold, IsGovComp, IsTcsApp, IsPNLAc).
+/// </summary>
 public class CreateLedgerRequest
 {
     public string Username { get; set; } = "";
+
+    // Basic
     public string LedgerName { get; set; } = "";
     public string GroupName { get; set; } = "";
     public string Category { get; set; } = "";
     public string MainCategory { get; set; } = "";
     public string? Gstin { get; set; }
     public string? RepName { get; set; }
+    public string? AliasCompanyName { get; set; }
+
+    // Address & contact
+    public string? Title { get; set; }
+    public string? HouseNo { get; set; }
+    public string? Landmark1 { get; set; }
+    public string? Landmark2 { get; set; }
+    public string? Address { get; set; }
+    public string? City { get; set; }
+    public string? State { get; set; }
+    public string? Country { get; set; }
+    public string? PinCode { get; set; }
+    public string? ContactName { get; set; }
+    public string? ContactNo { get; set; }
+    public string? TelNo2 { get; set; }
+    public string? FaxNo { get; set; }
+    public string? Email { get; set; }
+    public string? EmailCc { get; set; }
+    public string? Website { get; set; }
+
+    // Tax & statutory
+    public string? PanNo { get; set; }
+    public string? TinNo { get; set; }
+    public string? CstNo { get; set; }
+    public string? EccNo { get; set; }
+    public string? ExciseNo { get; set; }
+    public string? IecCode { get; set; }
+    public string? MsmeNumber { get; set; }
+    public string? ServiceTax { get; set; }
+    public string? VatClass { get; set; }
+    public bool? VatIncluded { get; set; }
+    public string? TaxType { get; set; }
+    public string? TypeOfInvoice { get; set; }
+    public bool? AssessableValue { get; set; }
+    public bool? IsGovComp { get; set; }
+
+    // Bank
+    public string? BankName { get; set; }
+    public string? BankAccNo { get; set; }
+    public string? AccType { get; set; }
+    public string? IfscCode { get; set; }
+    public string? MicrCode { get; set; }
+    public string? BranchName { get; set; }
+    public string? BranchCode { get; set; }
+    public string? IbanCode { get; set; }
+    public string? SwiftCode { get; set; }
+
+    // TDS / TCS
+    public bool? IsTds { get; set; }
+    public string? NatureOfPayment { get; set; }
+    public string? TdsDeductee { get; set; }
+    public string? SectionCode { get; set; }
+    public double? TdsRate { get; set; }
+    public string? BsrCode { get; set; }
+    public double? PercentageOfCalculation { get; set; }
+    public string? MethodOfCalculation { get; set; }
+    public bool? IsTcsApp { get; set; }
+
+    // Credit & accounting
+    public string? PaymentTerms { get; set; }
+    public bool? IsBillWise { get; set; }
+    public bool? IsHold { get; set; }
+    public string? VendorCode { get; set; }
+    public string? CompanyCode { get; set; }
+    public bool? IsInterCompany { get; set; }
+    public bool? IsMrn { get; set; }
+    public bool? IsInvoice { get; set; }
+    public string? LedgerType { get; set; }
+    public bool? IsInventory { get; set; }
+    public bool? IsCostCenter { get; set; }
+    public bool? IsAccClose { get; set; }
+    public bool? IsCashFlowAllow { get; set; }
+    public bool? IsPnlAc { get; set; }
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+    public string? BlockName { get; set; }
+    public bool? IsAddDepreciation { get; set; }
+    public string? UnderSchedule6 { get; set; }
+
     public List<string> CopyToCompanies { get; set; } = new();
     public bool CopyToAll { get; set; }
 }
