@@ -107,6 +107,7 @@ builder.Services.Configure<OrderBookSummaryOptions>(
     builder.Configuration.GetSection(OrderBookSummaryOptions.SectionName));
 builder.Services.AddScoped<OrderBookSummaryService>();
 builder.Services.AddScoped<ExportBillOverdueService>();
+builder.Services.AddScoped<OnAccountOutstandingService>();
 builder.Services.AddScoped<ExcelLedgerService>();
 builder.Services.AddScoped<BillWiseTransactionService>();
 builder.Services.AddScoped<LedgerSummaryService>();

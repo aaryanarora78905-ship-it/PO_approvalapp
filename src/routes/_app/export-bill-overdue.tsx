@@ -27,6 +27,7 @@ import {
   type ExportOverdueView,
 } from "@/lib/export-bill-overdue-api";
 import { ExportAgingReportView } from "@/components/export/ExportAgingReport";
+import { OnAccountOutstandingPanel } from "@/components/ledgers/OnAccountOutstandingPanel";
 import { MultiSelect } from "@/components/MultiSelect";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,9 @@ import {
 } from "@/components/ui/table";
 
 export const Route = createFileRoute("/_app/export-bill-overdue")({
+  validateSearch: (search: Record<string, unknown>): { view?: "aging" | "on-account" } => ({
+    view: search.view === "on-account" ? "on-account" : undefined,
+  }),
   head: () => ({ meta: [{ title: "Bill Overdue / Aging — PO Portal" }] }),
   component: ExportBillOverduePage,
 });
@@ -187,6 +191,16 @@ function PaginationBar({
 }
 
 function ExportBillOverduePage() {
+  const routeSearch = Route.useSearch();
+  const [sectionTab, setSectionTab] = useState<"aging" | "on-account">(() =>
+    routeSearch.view === "on-account" ? "on-account" : "aging",
+  );
+  useEffect(() => {
+    if (routeSearch.view === "on-account") {
+      setSectionTab("on-account");
+    }
+  }, [routeSearch.view]);
+
   const queryClient = useQueryClient();
   const [companyValues, setCompanyValues] = useState<string[]>([]);
   const [groupValues, setGroupValues] = useState<string[]>([DEFAULT_EXPORT_GROUP]);
@@ -599,6 +613,41 @@ function ExportBillOverduePage() {
 
   return (
     <div className="export-report-fit @container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden pb-0">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-3 py-2 shadow-soft">
+        <div
+          className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+          role="tablist"
+          aria-label="Bill Overdue Aging sections"
+        >
+          {(
+            [
+              { id: "aging", label: "Bill Overdue Aging" },
+              { id: "on-account", label: "On-Account Outstanding (FIFO)" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={sectionTab === tab.id}
+              onClick={() => setSectionTab(tab.id)}
+              className={cn(
+                "whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm",
+                sectionTab === tab.id
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {sectionTab === "on-account" ? (
+        <OnAccountOutstandingPanel />
+      ) : (
+        <>
       <div className="relative z-20 flex shrink-0 flex-col gap-2 rounded-2xl border border-border bg-card p-2.5 shadow-soft sm:p-3">
         <div className="flex flex-col gap-2 @[40rem]:flex-row @[40rem]:items-center @[40rem]:justify-between">
           <h1 className="text-[clamp(1.05rem,2.6cqi,1.4rem)] font-semibold tracking-tight">
@@ -906,6 +955,8 @@ function ExportBillOverduePage() {
         {pagination}
       </section>
         </div>
+      )}
+        </>
       )}
     </div>
   );
