@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronsUpDown, Loader2, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2, Lock, Plus, Save } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,10 +27,14 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   createLedger,
   getCopyLedgerAddLookups,
+  getLedgerDetail,
+  updateLedger,
   type CopyLedgerAddLookups,
   type CreateLedgerFlagField,
   type CreateLedgerResult,
   type CreateLedgerTextField,
+  type LedgerDetail,
+  type UpdateLedgerResult,
 } from "@/lib/copy-ledger-api";
 
 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{13}$/;
@@ -44,6 +48,13 @@ export type AddLedgerCopyTarget = {
   label: string;
   companies: string[];
   all: boolean;
+};
+
+export type EditLedgerTarget = {
+  /** 0 = Master Company (CommonLedgerMaster). */
+  companyId: number;
+  companyName: string;
+  srno: number;
 };
 
 type RequiredKey = "ledgerName" | "groupName" | "category" | "mainCategory";
@@ -230,6 +241,13 @@ const SECTION_OF: Partial<Record<TextKey, SectionId>> = Object.fromEntries(
   SECTIONS.flatMap((s) => s.fields.map((f) => [f.key, s.id] as const)),
 );
 
+const NON_TEXT_KEYS = new Set<TextKey>([
+  "tdsRate",
+  "percentageOfCalculation",
+  "fromDate",
+  "toDate",
+]);
+
 const UPPER_KEYS = new Set<TextKey>(
   SECTIONS.flatMap((s) => s.fields.filter((f) => f.upper).map((f) => f.key)),
 );
@@ -253,19 +271,61 @@ function parsePercent(v: string | undefined): number | null {
   return s ? Number(s) : null;
 }
 
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function detailToForm(d: LedgerDetail): FormState {
+  const text: FormState["text"] = {
+    ledgerName: d.ledgerName,
+    groupName: d.groupName,
+    category: d.category,
+    mainCategory: d.mainCategory,
+    gstin: d.gstin ?? "",
+    repName: d.repName ?? "",
+    tdsRate: d.tdsRate ? String(d.tdsRate) : "",
+    percentageOfCalculation: d.percentageOfCalculation ? String(d.percentageOfCalculation) : "",
+    fromDate: d.fromDate ? d.fromDate.slice(0, 10) : "",
+    toDate: d.toDate ? d.toDate.slice(0, 10) : "",
+  };
+  const flags: FormState["flags"] = {};
+  for (const s of SECTIONS) {
+    for (const f of s.fields) {
+      if (NON_TEXT_KEYS.has(f.key)) continue;
+      const v = d[f.key as CreateLedgerTextField];
+      if (typeof v === "string") text[f.key] = v;
+    }
+    for (const fl of s.flags ?? []) flags[fl.key] = Boolean(d[fl.key]);
+  }
+  text.aliasCompanyName = d.aliasCompanyName ?? "";
+  return { text, flags, alsoCopy: false };
+}
+
 export function AddLedgerDialog({
   open,
   onOpenChange,
   username,
-  copyTarget,
+  mode = "create",
+  editTarget,
+  canRename = true,
+  copyTarget = null,
   onCreated,
+  onUpdated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   username: string;
-  copyTarget: AddLedgerCopyTarget | null;
-  onCreated: (result: CreateLedgerResult) => void;
+  mode?: "create" | "edit";
+  /** Ledger to load and save when `mode` is "edit"; its company cannot be changed. */
+  editTarget?: EditLedgerTarget | null;
+  /** UpLedgerName right; without it the Ledger Name is read-only in edit mode. */
+  canRename?: boolean;
+  copyTarget?: AddLedgerCopyTarget | null;
+  onCreated?: (result: CreateLedgerResult) => void;
+  onUpdated?: (result: UpdateLedgerResult) => void;
 }) {
+  const isEdit = mode === "edit";
   const idPrefix = useId();
   const [lookups, setLookups] = useState<CopyLedgerAddLookups | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -274,8 +334,12 @@ export function AddLedgerDialog({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [section, setSection] = useState<SectionId>("basic");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<SectionId, HTMLButtonElement | null>>>({});
+  const nameLocked = isEdit && !canRename;
+  const editKey = isEdit && editTarget ? `${editTarget.companyId}:${editTarget.srno}` : "";
 
   useEffect(() => {
     if (!open || lookups || !username) return;
@@ -296,7 +360,25 @@ export function AddLedgerDialog({
     setErrors({});
     setSubmitted(false);
     setSection("basic");
-  }, [open]);
+    setDetailError(null);
+    if (!isEdit || !editTarget || !username) {
+      setDetailLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setDetailLoading(true);
+    getLedgerDetail(username, editTarget.companyId, editTarget.srno, ctrl.signal)
+      .then((d) => setForm(detailToForm(d)))
+      .catch((e: unknown) => {
+        if (!ctrl.signal.aborted)
+          setDetailError(e instanceof Error ? e.message : "Could not load ledger.");
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setDetailLoading(false);
+      });
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the dialog opens or the target ledger changes
+  }, [open, editKey, username]);
 
   const goTo = (id: SectionId) => {
     setSection(id);
@@ -378,8 +460,14 @@ export function AddLedgerDialog({
     apply({ ...form, text });
   };
 
-  const setFlag = (key: CreateLedgerFlagField, value: boolean) =>
-    apply({ ...form, flags: { ...form.flags, [key]: value } });
+  const setFlag = (key: CreateLedgerFlagField, value: boolean) => {
+    const text = { ...form.text };
+    if (key === "isAccClose") {
+      if (value && !(text.toDate ?? "").trim()) text.toDate = todayIso();
+      if (!value) text.toDate = "";
+    }
+    apply({ ...form, text, flags: { ...form.flags, [key]: value } });
+  };
 
   const pickGroup = (groupName: string) => {
     const match = lookups?.groups.find((g) => g.groupName === groupName);
@@ -413,47 +501,69 @@ export function AddLedgerDialog({
       return;
     }
 
-    const copy = form.alsoCopy && copyTarget ? copyTarget : null;
+    const copy = form.alsoCopy && copyTarget && !isEdit ? copyTarget : null;
     const text = Object.fromEntries(
       SECTIONS.flatMap((s) => s.fields)
-        .filter((f) => !["tdsRate", "percentageOfCalculation", "fromDate", "toDate"].includes(f.key))
+        .filter((f) => !NON_TEXT_KEYS.has(f.key))
         .map((f) => {
           const value = t(f.key).trim();
           return [f.key, UPPER_KEYS.has(f.key) ? value.toUpperCase() : value];
         }),
     ) as Partial<Record<CreateLedgerTextField, string>>;
 
+    const payload = {
+      ...text,
+      ...form.flags,
+      username,
+      ledgerName: t("ledgerName").trim(),
+      groupName: t("groupName").trim(),
+      category: t("category").trim(),
+      mainCategory: t("mainCategory").trim(),
+      gstin: t("gstin").trim().toUpperCase() || undefined,
+      repName: t("repName").trim() || undefined,
+      aliasCompanyName: t("aliasCompanyName").trim(),
+      tdsRate: parsePercent(form.text.tdsRate),
+      percentageOfCalculation: parsePercent(form.text.percentageOfCalculation),
+      fromDate: t("fromDate") || null,
+      toDate: t("toDate") || null,
+    };
+
     setSaving(true);
     try {
-      const res = await createLedger({
-        ...text,
-        ...form.flags,
-        username,
-        ledgerName: t("ledgerName").trim(),
-        groupName: t("groupName").trim(),
-        category: t("category").trim(),
-        mainCategory: t("mainCategory").trim(),
-        gstin: t("gstin").trim().toUpperCase() || undefined,
-        repName: t("repName").trim() || undefined,
-        aliasCompanyName: t("aliasCompanyName").trim(),
-        tdsRate: parsePercent(form.text.tdsRate),
-        percentageOfCalculation: parsePercent(form.text.percentageOfCalculation),
-        fromDate: t("fromDate") || null,
-        toDate: t("toDate") || null,
-        copyToCompanies: copy && !copy.all ? copy.companies : [],
-        copyToAll: Boolean(copy?.all),
-      });
-      toast.success(res.message);
-      onCreated(res);
+      if (isEdit) {
+        if (!editTarget) return;
+        const res = await updateLedger({
+          ...payload,
+          srno: editTarget.srno,
+          companyId: editTarget.companyId,
+        });
+        toast.success(res.message);
+        onUpdated?.(res);
+      } else {
+        const res = await createLedger({
+          ...payload,
+          copyToCompanies: copy && !copy.all ? copy.companies : [],
+          copyToAll: Boolean(copy?.all),
+        });
+        toast.success(res.message);
+        onCreated?.(res);
+      }
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create ledger.");
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isEdit
+            ? "Could not save ledger."
+            : "Could not create ledger.",
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const loadingLookups = open && !lookups && !lookupError;
+  const formBlocked = isEdit && (detailLoading || Boolean(detailError));
   const active = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
   const listId = (list: ListKey) => `${idPrefix}-${list}`;
   const usedLists = Array.from(
@@ -548,9 +658,19 @@ export function AddLedgerDialog({
     <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
       <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[min(92dvh,48rem)] sm:max-h-[min(92dvh,48rem)] sm:max-w-3xl sm:rounded-lg sm:p-0">
         <DialogHeader className="shrink-0 space-y-1 border-b border-border px-4 pb-3 pr-12 pt-4 text-left sm:px-6 sm:pt-5">
-          <DialogTitle>Add Ledger</DialogTitle>
+          <DialogTitle>{isEdit ? "Edit Ledger" : "Add Ledger"}</DialogTitle>
           <DialogDescription>
-            Creates a new ledger in Master Company (Common Ledger Master).
+            {isEdit ? (
+              <>
+                Company:{" "}
+                <b className="font-medium text-foreground">{editTarget?.companyName ?? "—"}</b>
+                {editTarget ? (
+                  <span className="ml-1.5 tabular-nums">· Sr No {editTarget.srno}</span>
+                ) : null}
+              </>
+            ) : (
+              "Creates a new ledger in Master Company (Common Ledger Master)."
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -628,25 +748,54 @@ export function AddLedgerDialog({
               </p>
             )}
 
-            {section === "basic" ? (
+            {isEdit && detailLoading ? (
+              <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-6 w-6 animate-spin" />
+                Loading ledger…
+              </div>
+            ) : isEdit && detailError ? (
+              <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+                {detailError}
+              </p>
+            ) : section === "basic" ? (
               <div className="space-y-4">
                 <Field
                   label="Ledger Name"
                   required
                   htmlFor={`${idPrefix}-ledgerName`}
                   error={errors.ledgerName}
+                  hint={
+                    nameLocked
+                      ? "Rename requires UpLedgerName right"
+                      : isEdit && editTarget?.companyId
+                        ? "Renaming also updates this ledger's vouchers and bills in this company."
+                        : undefined
+                  }
                 >
-                  <Input
-                    id={`${idPrefix}-ledgerName`}
-                    value={t("ledgerName")}
-                    onChange={(e) => setText("ledgerName", e.target.value)}
-                    maxLength={limits?.ledgerName}
-                    placeholder="e.g. ABC Traders Pvt Ltd"
-                    autoComplete="off"
-                    autoFocus
-                    className={cn("h-11 md:h-10", errors.ledgerName && "border-destructive")}
-                    aria-invalid={Boolean(errors.ledgerName)}
-                  />
+                  <div className="relative">
+                    <Input
+                      id={`${idPrefix}-ledgerName`}
+                      value={t("ledgerName")}
+                      onChange={(e) => setText("ledgerName", e.target.value)}
+                      maxLength={limits?.ledgerName}
+                      placeholder="e.g. ABC Traders Pvt Ltd"
+                      autoComplete="off"
+                      autoFocus={!isEdit}
+                      disabled={nameLocked}
+                      className={cn(
+                        "h-11 md:h-10",
+                        nameLocked && "pr-9",
+                        errors.ledgerName && "border-destructive",
+                      )}
+                      aria-invalid={Boolean(errors.ledgerName)}
+                    />
+                    {nameLocked && (
+                      <Lock
+                        aria-hidden
+                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                      />
+                    )}
+                  </div>
                 </Field>
 
                 <Field label="Group Name" required error={errors.groupName}>
@@ -741,7 +890,7 @@ export function AddLedgerDialog({
                   </div>
                 </div>
 
-                {copyTarget && (
+                {copyTarget && !isEdit && (
                   <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm">
                     <Checkbox
                       className="mt-0.5 h-5 w-5"
@@ -790,11 +939,15 @@ export function AddLedgerDialog({
                 submitted && Object.keys(errors).length > 0 ? "text-destructive" : "text-muted-foreground",
               )}
             >
-              {missingRequired.length > 0
-                ? `Required: ${missingRequired.map((r) => r.label).join(", ")}`
-                : submitted && Object.keys(errors).length > 0
-                  ? "Fix the highlighted fields."
-                  : "All required fields filled."}
+              {formBlocked
+                ? detailLoading
+                  ? "Loading ledger…"
+                  : "Ledger could not be loaded."
+                : missingRequired.length > 0
+                  ? `Required: ${missingRequired.map((r) => r.label).join(", ")}`
+                  : submitted && Object.keys(errors).length > 0
+                    ? "Fix the highlighted fields."
+                    : "All required fields filled."}
             </p>
             <div className="grid grid-cols-2 gap-2 sm:flex">
               <Button
@@ -806,13 +959,25 @@ export function AddLedgerDialog({
               >
                 Cancel
               </Button>
-              <Button type="submit" className="h-11 md:h-10" disabled={saving || loadingLookups}>
+              <Button
+                type="submit"
+                className="h-11 md:h-10"
+                disabled={saving || loadingLookups || formBlocked}
+              >
                 {saving ? (
                   <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                ) : isEdit ? (
+                  <Save className="mr-1.5 h-4 w-4" />
                 ) : (
                   <Plus className="mr-1.5 h-4 w-4" />
                 )}
-                {saving ? "Creating…" : "Create Ledger"}
+                {isEdit
+                  ? saving
+                    ? "Saving…"
+                    : "Save Changes"
+                  : saving
+                    ? "Creating…"
+                    : "Create Ledger"}
               </Button>
             </div>
           </div>

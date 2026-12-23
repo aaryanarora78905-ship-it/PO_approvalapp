@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, CopyPlus, Loader2, Plus, Search, ShieldAlert } from "lucide-react";
+import { ChevronDown, CopyPlus, Loader2, Pencil, Plus, Search, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-context";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -37,7 +37,11 @@ import {
   type CopyLedgerRow,
   type CopyLedgerSetup,
 } from "@/lib/copy-ledger-api";
-import { AddLedgerDialog, type AddLedgerCopyTarget } from "./AddLedgerDialog";
+import {
+  AddLedgerDialog,
+  type AddLedgerCopyTarget,
+  type EditLedgerTarget,
+} from "./AddLedgerDialog";
 
 const DESKTOP_PAGE = 300;
 const MOBILE_PAGE = 60;
@@ -65,6 +69,8 @@ export function CopyLedgerPanel() {
   const [copying, setCopying] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<EditLedgerTarget | null>(null);
 
   useEffect(() => {
     if (!username) return;
@@ -80,7 +86,8 @@ export function CopyLedgerPanel() {
     return () => ctrl.abort();
   }, [username]);
 
-  const canView = Boolean(setup?.canDisplay || setup?.canCreate);
+  const canView = Boolean(setup?.canDisplay || setup?.canCreate || setup?.canUpdate);
+  const canEdit = Boolean(setup?.canUpdate);
   const targetForList = copyToAll ? "" : toCompany;
 
   useEffect(() => {
@@ -110,7 +117,7 @@ export function CopyLedgerPanel() {
     setSelected(new Set());
   }, [fromCompany, targetForList, commonIncExp]);
 
-  const companies = setup?.companies ?? [];
+  const companies = useMemo(() => setup?.companies ?? [], [setup]);
   const targetCompanies = useMemo(
     () => companies.filter((c) => !c.isMaster && c.name !== fromCompany),
     [companies, fromCompany],
@@ -159,6 +166,20 @@ export function CopyLedgerPanel() {
     }
     return toCompany ? { label: toCompany, companies: [toCompany], all: false } : null;
   }, [copyToAll, toCompany, companies]);
+
+  const openEdit = useCallback(
+    (r: CopyLedgerRow) => {
+      if (!canEdit) return;
+      const company = companies.find((c) => c.name === fromCompany);
+      setEditTarget({
+        companyId: company && !company.isMaster ? company.companyId : 0,
+        companyName: fromCompany,
+        srno: r.srNo,
+      });
+      setEditOpen(true);
+    },
+    [canEdit, companies, fromCompany],
+  );
 
   const runCopy = async () => {
     if (!canCopy) return;
@@ -222,7 +243,9 @@ export function CopyLedgerPanel() {
       {!setup.canCreate && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          View only — copying needs the ERP right LedgerMasterCreat.
+          {canEdit
+            ? "Edit only — copying and adding ledgers need the ERP right LedgerMasterCreat."
+            : "View only — copying needs the ERP right LedgerMasterCreat."}
         </div>
       )}
 
@@ -333,8 +356,14 @@ export function CopyLedgerPanel() {
       {/* Desktop: FrmCopyLedger split view */}
       <div className="hidden gap-4 md:grid lg:grid-cols-[minmax(0,1fr)_380px]">
         <section className="min-w-0 rounded-xl border border-border bg-surface">
-          <div className="border-b border-border px-3 py-2 text-sm font-medium">
-            List of ledgers of selected company for copy
+          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-sm font-medium">
+            <span className="truncate">List of ledgers of selected company for copy</span>
+            {canEdit && (
+              <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+                <Pencil className="h-3 w-3" aria-hidden />
+                Double-click a ledger to edit
+              </span>
+            )}
           </div>
           <div className="max-h-[62vh] overflow-auto">
             <table className="w-full min-w-[960px] text-sm">
@@ -361,6 +390,11 @@ export function CopyLedgerPanel() {
                   <th className="px-2 py-2">Main Category</th>
                   <th className="px-2 py-2">Rep. Name</th>
                   <th className="px-2 py-2 text-right">Sr No</th>
+                  {canEdit && (
+                    <th className="w-12 px-2 py-2">
+                      <span className="sr-only">Edit</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -371,13 +405,21 @@ export function CopyLedgerPanel() {
                     <tr
                       key={r.srNo}
                       className={cn(
-                        "border-t border-border/60",
+                        "group border-t border-border/60",
                         disabled ? "opacity-55" : "cursor-pointer hover:bg-muted/50",
+                        disabled && canEdit && "hover:bg-muted/30",
                         isSel && "bg-primary/10",
                       )}
                       onClick={() => !disabled && toggle(r.srNo)}
+                      onMouseDown={canEdit ? (e) => e.detail > 1 && e.preventDefault() : undefined}
+                      onDoubleClick={canEdit ? () => openEdit(r) : undefined}
+                      title={canEdit ? "Double-click to edit" : undefined}
                     >
-                      <td className="px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
+                      <td
+                        className="px-3 py-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
                         <Checkbox
                           checked={isSel}
                           disabled={disabled}
@@ -402,12 +444,34 @@ export function CopyLedgerPanel() {
                       <td className="px-2 py-1.5">{r.mainCategory}</td>
                       <td className="px-2 py-1.5">{r.repName}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums">{r.srNo}</td>
+                      {canEdit && (
+                        <td
+                          className="px-2 py-1 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground opacity-60 transition-opacity hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                            onClick={() => openEdit(r)}
+                            aria-label={`Edit ${r.ledgerName}`}
+                            title="Edit ledger"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
                 {!loading && rows.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
+                    <td
+                      colSpan={canEdit ? 10 : 9}
+                      className="px-3 py-8 text-center text-muted-foreground"
+                    >
                       No ledgers found.
                     </td>
                   </tr>
@@ -464,6 +528,7 @@ export function CopyLedgerPanel() {
             disabled={!isSelectable(r)}
             showExists={!copyToAll && r.existsInTarget}
             onToggle={toggle}
+            onEdit={canEdit ? openEdit : undefined}
           />
         ))}
         {!loading && rows.length === 0 && (
@@ -526,6 +591,18 @@ export function CopyLedgerPanel() {
           onCreated={() => setReloadKey((k) => k + 1)}
         />
       )}
+
+      {canEdit && (
+        <AddLedgerDialog
+          mode="edit"
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          username={username}
+          editTarget={editTarget}
+          canRename={setup.canRename}
+          onUpdated={() => setReloadKey((k) => k + 1)}
+        />
+      )}
     </div>
   );
 }
@@ -536,48 +613,69 @@ function MobileLedgerCard({
   disabled,
   showExists,
   onToggle,
+  onEdit,
 }: {
   row: CopyLedgerRow;
   checked: boolean;
   disabled: boolean;
   showExists: boolean;
   onToggle: (srNo: number) => void;
+  onEdit?: (row: CopyLedgerRow) => void;
 }) {
   return (
-    <label
+    <div
       className={cn(
-        "flex gap-3 rounded-xl border border-border bg-surface p-3 active:bg-muted/60",
+        "rounded-xl border border-border bg-surface",
         checked && "border-primary/60 bg-primary/5",
-        disabled && "opacity-60",
       )}
     >
-      <Checkbox
-        className="mt-0.5 h-5 w-5"
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={() => onToggle(row.srNo)}
-        aria-label={`Select ${row.ledgerName}`}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <span className="text-sm font-medium leading-snug">{row.ledgerName}</span>
-          {showExists ? (
-            <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
-              Exists
-            </Badge>
-          ) : (
-            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">#{row.srNo}</span>
-          )}
+      <label
+        className={cn("flex gap-3 rounded-xl p-3 active:bg-muted/60", disabled && "opacity-60")}
+      >
+        <Checkbox
+          className="mt-0.5 h-5 w-5"
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={() => onToggle(row.srNo)}
+          aria-label={`Select ${row.ledgerName}`}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-sm font-medium leading-snug">{row.ledgerName}</span>
+            {showExists ? (
+              <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
+                Exists
+              </Badge>
+            ) : (
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                #{row.srNo}
+              </span>
+            )}
+          </div>
+          <div className="mt-1 text-xs text-muted-foreground">{row.groupName || "—"}</div>
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+            {row.category && <span>{row.category}</span>}
+            {row.mainCategory && <span>{row.mainCategory}</span>}
+            {row.gstin && row.gstin !== "N.A." && <span className="font-mono">{row.gstin}</span>}
+            {row.repName && row.repName !== "." && <span>Rep: {row.repName}</span>}
+          </div>
         </div>
-        <div className="mt-1 text-xs text-muted-foreground">{row.groupName || "—"}</div>
-        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-          {row.category && <span>{row.category}</span>}
-          {row.mainCategory && <span>{row.mainCategory}</span>}
-          {row.gstin && row.gstin !== "N.A." && <span className="font-mono">{row.gstin}</span>}
-          {row.repName && row.repName !== "." && <span>Rep: {row.repName}</span>}
+      </label>
+      {onEdit && (
+        <div className="flex justify-end border-t border-border/60 px-3 py-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 min-w-[6.5rem]"
+            onClick={() => onEdit(row)}
+            aria-label={`Edit ${row.ledgerName}`}
+          >
+            <Pencil className="mr-1.5 h-4 w-4" />
+            Edit
+          </Button>
         </div>
-      </div>
-    </label>
+      )}
+    </div>
   );
 }
 
