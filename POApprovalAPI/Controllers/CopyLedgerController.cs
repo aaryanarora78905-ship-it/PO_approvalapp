@@ -85,6 +85,52 @@ public class CopyLedgerController : ControllerBase
         }
     }
 
+    [HttpGet("detail")]
+    public async Task<IActionResult> Detail(
+        [FromQuery] string? username,
+        [FromQuery] int? companyId,
+        [FromQuery] int srno,
+        CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _service.GetDetailAsync(username, companyId, srno, ct));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPut("update")]
+    public async Task<IActionResult> Update([FromBody] UpdateLedgerRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _service.UpdateAsync(request, ct));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpPost("create")]
     public async Task<IActionResult> Create([FromBody] CreateLedgerRequest request, CancellationToken ct)
     {

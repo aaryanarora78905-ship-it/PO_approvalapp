@@ -14,6 +14,10 @@ public class CopyLedgerSetupDto
     public List<CopyLedgerCompanyDto> Companies { get; set; } = new();
     public bool CanDisplay { get; set; }
     public bool CanCreate { get; set; }
+    /// <summary>LoginRights.LedgerMasterUpdate (access_id 406).</summary>
+    public bool CanUpdate { get; set; }
+    /// <summary>LoginRights.UpLedgerName (access_id 410).</summary>
+    public bool CanRename { get; set; }
     public string SourceNotes { get; set; } = "";
 }
 
@@ -223,6 +227,36 @@ public class CreateLedgerResultDto
     public int SkippedCount { get; set; }
     public string Message { get; set; } = "";
     public List<CopyLedgerCompanyResultDto> Companies { get; set; } = new();
+}
+
+/// <summary>
+/// One ledger for the Edit Ledger form. CompanyId 0 = Master Company (CommonLedgerMaster),
+/// otherwise LedgerMaster for FactoryInfo.SrNo = CompanyId.
+/// </summary>
+public class CopyLedgerDetailDto : CreateLedgerRequest
+{
+    public int Srno { get; set; }
+    public int CompanyId { get; set; }
+    public string CompanyName { get; set; } = "";
+    public bool IsMasterCompany { get; set; }
+}
+
+/// <summary>Edit of an existing ledger. The company cannot change; CopyToCompanies/CopyToAll are ignored.</summary>
+public class UpdateLedgerRequest : CreateLedgerRequest
+{
+    public int Srno { get; set; }
+    public int? CompanyId { get; set; }
+}
+
+public class UpdateLedgerResultDto
+{
+    public int Srno { get; set; }
+    public int CompanyId { get; set; }
+    public string CompanyName { get; set; } = "";
+    public string LedgerName { get; set; } = "";
+    public string OldLedgerName { get; set; } = "";
+    public bool Renamed { get; set; }
+    public string Message { get; set; } = "";
 }
 
 public static class CopyLedgerConstants

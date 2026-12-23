@@ -4,7 +4,8 @@ import { apiFetch, formatApiError, readApiJson } from "@/lib/api-fetch";
 /**
  * ERP Account → Master → Ledger → Bulk Copy Ledger (ERP.FrmCopyLedger).
  * "Master Company" rows come from CommonLedgerMaster; other companies from LedgerMaster.
- * Rights: LoginRights.LedgerMasterDisplay (view) / LedgerMasterCreat (copy).
+ * Rights: LoginRights.LedgerMasterDisplay (view) / LedgerMasterCreat (copy) /
+ * LedgerMasterUpdate (edit) / UpLedgerName (rename).
  */
 export const MASTER_COMPANY = "Master Company";
 
@@ -20,6 +21,10 @@ export type CopyLedgerSetup = {
   companies: CopyLedgerCompany[];
   canDisplay: boolean;
   canCreate: boolean;
+  /** LoginRights.LedgerMasterUpdate (access_id 406). */
+  canUpdate: boolean;
+  /** LoginRights.UpLedgerName (access_id 410) — needed to change a ledger's name. */
+  canRename: boolean;
   sourceNotes?: string;
 };
 
@@ -206,6 +211,35 @@ export type CreateLedgerResult = {
   companies: { companyName: string; copiedCount: number; skippedCount: number }[];
 };
 
+/** One ledger as loaded into the Edit Ledger form. `companyId` 0 = Master Company (CommonLedgerMaster). */
+export type LedgerDetail = Omit<
+  CreateLedgerRequest,
+  "username" | "copyToCompanies" | "copyToAll"
+> & {
+  srno: number;
+  companyId: number;
+  companyName: string;
+  isMasterCompany: boolean;
+  /** ISO date-time, e.g. 2025-04-01T00:00:00 */
+  fromDate?: string | null;
+  toDate?: string | null;
+};
+
+export type UpdateLedgerRequest = Omit<CreateLedgerRequest, "copyToCompanies" | "copyToAll"> & {
+  srno: number;
+  companyId: number;
+};
+
+export type UpdateLedgerResult = {
+  srno: number;
+  companyId: number;
+  companyName: string;
+  ledgerName: string;
+  oldLedgerName: string;
+  renamed: boolean;
+  message: string;
+};
+
 async function readOrThrow<T>(res: Response, fallback: string): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -214,7 +248,10 @@ async function readOrThrow<T>(res: Response, fallback: string): Promise<T> {
   return readApiJson<T>(res, fallback);
 }
 
-export async function getCopyLedgerSetup(username: string, signal?: AbortSignal): Promise<CopyLedgerSetup> {
+export async function getCopyLedgerSetup(
+  username: string,
+  signal?: AbortSignal,
+): Promise<CopyLedgerSetup> {
   const res = await apiFetch(
     getApiUrl(`/api/copy-ledger/setup?username=${encodeURIComponent(username)}`),
     { signal },
@@ -252,7 +289,10 @@ export async function copyLedgers(request: CopyLedgerRequest): Promise<CopyLedge
   return readOrThrow<CopyLedgerResult>(res, "Copy failed.");
 }
 
-export async function getCopyLedgerAddLookups(username: string, signal?: AbortSignal): Promise<CopyLedgerAddLookups> {
+export async function getCopyLedgerAddLookups(
+  username: string,
+  signal?: AbortSignal,
+): Promise<CopyLedgerAddLookups> {
   const res = await apiFetch(
     getApiUrl(`/api/copy-ledger/add-lookups?username=${encodeURIComponent(username)}`),
     { signal },
@@ -267,4 +307,28 @@ export async function createLedger(request: CreateLedgerRequest): Promise<Create
     body: JSON.stringify(request),
   });
   return readOrThrow<CreateLedgerResult>(res, "Could not create ledger.");
+}
+
+export async function getLedgerDetail(
+  username: string,
+  companyId: number,
+  srno: number,
+  signal?: AbortSignal,
+): Promise<LedgerDetail> {
+  const qs = new URLSearchParams({
+    username,
+    companyId: String(companyId),
+    srno: String(srno),
+  });
+  const res = await apiFetch(getApiUrl(`/api/copy-ledger/detail?${qs.toString()}`), { signal });
+  return readOrThrow<LedgerDetail>(res, "Could not load ledger.");
+}
+
+export async function updateLedger(request: UpdateLedgerRequest): Promise<UpdateLedgerResult> {
+  const res = await apiFetch(getApiUrl("/api/copy-ledger/update"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  return readOrThrow<UpdateLedgerResult>(res, "Could not save ledger.");
 }
