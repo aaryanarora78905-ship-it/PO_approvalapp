@@ -90,6 +90,7 @@ type AppPath =
   | "/company-inventory"
   | "/pending-payment"
   | "/domestic-invoice"
+  | "/sales-invoices"
   | "/invoice/"
   | "/invoice/export"
   | "/invoice/export-order"
@@ -488,6 +489,13 @@ export function AppShell() {
       label: "Invoice home",
       exact: true,
       match: (p) => p === "/invoice" || p === "/invoice/",
+    },
+    {
+      to: "/sales-invoices",
+      icon: ReceiptText,
+      label: "Export / Domestic Invoices",
+      shortLabel: "Sales invoices",
+      match: (p) => p.startsWith("/sales-invoices"),
     },
     {
       to: "/domestic-invoice",

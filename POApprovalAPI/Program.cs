@@ -122,6 +122,7 @@ builder.Services.AddScoped<RmAutoMailReportService>();
 builder.Services.AddScoped<PendingPaymentService>();
 builder.Services.AddScoped<InvoiceRuleDespatchService>();
 builder.Services.AddScoped<DomesticInvoiceService>();
+builder.Services.AddScoped<SalesInvoiceViewerService>();
 builder.Services.AddScoped<PlantConsumptionService>();
 builder.Services.AddScoped<PlantProductionService>();
 builder.Services.AddScoped<PlantAccessService>();
@@ -207,7 +208,7 @@ builder.Services.AddCors(options =>
         policy.AllowAnyOrigin()
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .WithExposedHeaders("X-Row-Count", "X-Truncated", "X-Total-Count");
+              .WithExposedHeaders("X-Row-Count", "X-Truncated", "X-Total-Count", "Content-Disposition");
     });
 });
 
