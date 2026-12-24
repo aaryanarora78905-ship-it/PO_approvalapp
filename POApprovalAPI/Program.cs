@@ -231,6 +231,23 @@ var app = builder.Build();
 
 app.UseCors("AllowFrontend");
 
+// After UseCors so the CORS headers survive; the browser then sees { message } instead of an empty 500.
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    var error = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    if (error != null)
+        context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("UnhandledException")
+            .LogError(error, "Unhandled exception on {Method} {Path}", context.Request.Method, context.Request.Path);
+
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    context.Response.ContentType = "application/json";
+    var message = error is null
+        ? "Unexpected server error. Please retry."
+        : $"Unexpected server error: {(error.Message.Length > 300 ? error.Message[..300] + "…" : error.Message)}";
+    await context.Response.WriteAsJsonAsync(new { message });
+}));
+
 app.UseSwagger();
 app.UseSwaggerUI();
 

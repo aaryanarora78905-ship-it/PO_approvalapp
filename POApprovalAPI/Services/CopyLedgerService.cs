@@ -528,28 +528,32 @@ public class CopyLedgerService
         if (commonCols.Count == 0)
             throw new InvalidOperationException("dbo.CommonLedgerMaster was not found.");
 
+        var masterCompanyName = await con.ExecuteScalarAsync<string?>(new CommandDefinition("""
+            SELECT TOP 1 LTRIM(RTRIM(CompanyName)) FROM dbo.CommonLedgerMaster WITH (NOLOCK)
+            WHERE ISNULL(LTRIM(RTRIM(CompanyName)), '') <> ''
+            ORDER BY srno DESC
+            """, cancellationToken: ct));
+        if (string.IsNullOrWhiteSpace(masterCompanyName))
+            masterCompanyName = CopyLedgerConstants.MasterCompany;
+
+        // No range locks here: the whole table is shared with desktop ERP users, and the unique index
+        // IX_CommonLedgerMaster (CompanyName, LedgerName) rejects a concurrent duplicate on insert anyway.
+        var duplicate = await con.ExecuteScalarAsync<int?>(new CommandDefinition("""
+            SELECT TOP 1 1 FROM dbo.CommonLedgerMaster
+            WHERE CompanyName = @Company AND (LedgerName = @Name OR LTRIM(LedgerName) = @Name)
+            """, new { Company = masterCompanyName, Name = ledgerName }, cancellationToken: ct));
+        if (duplicate is not null)
+            throw new LedgerConflictException($"Ledger name already exists: '{ledgerName}' is already in Master Company.");
+
         var result = new CreateLedgerResultDto { LedgerName = ledgerName };
-        await using var tx = (SqlTransaction)await con.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await using var tx = (SqlTransaction)await con.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         try
         {
-            var duplicate = await con.ExecuteScalarAsync<int>(new CommandDefinition("""
-                SELECT COUNT(*) FROM dbo.CommonLedgerMaster WITH (UPDLOCK, HOLDLOCK)
-                WHERE LTRIM(RTRIM(LedgerName)) = @Name
-                """, new { Name = ledgerName }, tx, cancellationToken: ct));
-            if (duplicate > 0)
-                throw new ArgumentException($"Ledger '{ledgerName}' already exists in Master Company.");
-
-            var masterCompanyName = await con.ExecuteScalarAsync<string?>(new CommandDefinition("""
-                SELECT TOP 1 LTRIM(RTRIM(CompanyName)) FROM dbo.CommonLedgerMaster
-                WHERE ISNULL(LTRIM(RTRIM(CompanyName)), '') <> ''
-                ORDER BY srno DESC
-                """, transaction: tx, cancellationToken: ct));
-
             var recordLogId = await SaveRecordLogAsync(con, tx, user, $"Ledger Master: {ledgerName}", ct);
 
             var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["CompanyName"] = string.IsNullOrWhiteSpace(masterCompanyName) ? CopyLedgerConstants.MasterCompany : masterCompanyName,
+                ["CompanyName"] = masterCompanyName,
                 ["LedgerName"] = ledgerName,
                 ["Under"] = groupName,
                 ["Category"] = category,
@@ -615,8 +619,8 @@ public class CopyLedgerService
             foreach (var target in targets)
             {
                 var exists = await con.ExecuteScalarAsync<int>(new CommandDefinition("""
-                    SELECT COUNT(*) FROM dbo.LedgerMaster WITH (UPDLOCK, HOLDLOCK)
-                    WHERE CompanyName = @To AND LTRIM(RTRIM(LedgerName)) = @Name
+                    SELECT COUNT(*) FROM dbo.LedgerMaster
+                    WHERE CompanyName = @To AND (LedgerName = @Name OR LTRIM(LedgerName) = @Name)
                     """, new { To = target.Name, Name = ledgerName }, tx, cancellationToken: ct));
 
                 var companyResult = new CopyLedgerCompanyResultDto { CompanyName = target.Name };
@@ -644,9 +648,14 @@ public class CopyLedgerService
 
             await tx.CommitAsync(ct);
         }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            await RollbackQuietlyAsync(tx);
+            throw new LedgerConflictException($"Ledger name already exists: '{ledgerName}' was just created by another user.", ex);
+        }
         catch
         {
-            await tx.RollbackAsync(CancellationToken.None);
+            await RollbackQuietlyAsync(tx);
             throw;
         }
 
@@ -662,6 +671,18 @@ public class CopyLedgerService
         }
         result.Message += ".";
         return result;
+    }
+
+    private static async Task RollbackQuietlyAsync(SqlTransaction tx)
+    {
+        try
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or SqlException)
+        {
+            // SQL Server already rolled back (e.g. after a timeout or a dropped connection).
+        }
     }
 
     /// <summary>All Edit Ledger fields of one CommonLedgerMaster (companyId 0) or LedgerMaster row.</summary>
@@ -1281,4 +1302,10 @@ public class CopyLedgerService
 
     private static string EscapeLike(string value) =>
         value.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+}
+
+/// <summary>The ledger name is already taken (HTTP 409).</summary>
+public sealed class LedgerConflictException : Exception
+{
+    public LedgerConflictException(string message, Exception? inner = null) : base(message, inner) { }
 }
