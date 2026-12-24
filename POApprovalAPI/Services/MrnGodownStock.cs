@@ -111,12 +111,15 @@ FROM item WHERE itemcode = @ic AND companyname = @co";
         cmd.Transaction = tx;
         cmd.CommandText = @"
 UPDATE warehouse SET StkInHand = ISNULL(StkInHand, 0) + @d
-WHERE itemcode = @ic AND CompanyName = @co AND WareHouseName = @wh";
+WHERE itemcode = @ic AND CompanyName = @co AND WareHouseName = @wh
+  AND (@d >= 0 OR ISNULL(StkInHand, 0) + @d >= -0.0005)";
         cmd.Parameters.Add("@d", SqlDbType.Float).Value = delta;
         cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = godown;
-        await cmd.ExecuteNonQueryAsync(ct);
+        var updated = await cmd.ExecuteNonQueryAsync(ct);
+        if (updated != 1 && delta < 0)
+            throw new InvalidOperationException($"{itemCode} in {godown} does not have enough stock for this entry.");
     }
 
     internal static async Task EnsureMrnLineGodownTableAsync(SqlConnection connection, SqlTransaction tx, CancellationToken ct)

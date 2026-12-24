@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { SearchableSelect } from "@/components/SearchableSelect";
@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useWalkApply } from "@/lib/test-walk-bus";
+import { walkLoadDate } from "@/lib/test-walk";
+import { EMPTY_LAM_USAGE, LaminationUsage, lamTotalsStats, lamUsageBody, lamUsageTotals, type LamUsage } from "@/components/plant-entry/lamination-usage";
 import {
   deleteLoom,
   deleteNeedle,
@@ -15,6 +18,7 @@ import {
   getLoomRecent,
   getLoomSetup,
   getNeedleRecent,
+  getNeedleSetup,
   saveLamination,
   saveLoom,
   saveNeedle,
@@ -175,7 +179,6 @@ const NEEDLE_ORDERS: Record<string, string[]> = {
   "ABC Polymers": ["PO-4418", "PO-4422"],
   "Self Production": ["Self"],
 };
-const NEEDLE_FG = ["PP Webbing 40mm", "PP Webbing 50mm", "PP Tie 25mm"];
 
 const LAM_SEED: LamRoll[] = [
   seedLam("IN", "KP-L-I26J-01421", "1480", "186.40", "2.10", "184.30", "Circular 160 UL", "RP Production", "Self", "WIP00023", "WIP00025", "Natural"),
@@ -290,6 +293,8 @@ function calculateLoom(
   rolls: LoomRoll[],
   masters: LoomMaster[],
   stock: { item: string; stock: number; itemCode?: string }[],
+  wastage = 0,
+  wastageCode = "",
 ) {
   const next = rolls.map((row) => ({ ...row }));
   const consumed = new Map<string, number>();
@@ -320,9 +325,9 @@ function calculateLoom(
     const req = num(row.gsm);
     const ratio = req > 0 ? num(row.actualGsm) / req : 0;
     row.logicGsm = ratio < 1.05 && ratio > 0.95 ? "0" : "1";
-    consumed.set(row.warp, round2((consumed.get(row.warp) ?? 0) + warpQty));
-    consumed.set(row.weft, round2((consumed.get(row.weft) ?? 0) + weftQty));
+    consumed.set("Loom WIP", round2((consumed.get("Loom WIP") ?? 0) + net));
   }
+  if (wastage > 0) consumed.set("Loom WIP", round2((consumed.get("Loom WIP") ?? 0) + wastage));
   const summary: BobbinSummary[] = [...consumed.entries()].map(([item, qty]) => ({ item, stock: stockOf(item, stock), qty }));
   const over = summary.find((line) => line.qty > line.stock);
   return { rolls: next, summary, stockError: over ? `Consumption is above Loom Godown stock for ${over.item}.` : null };
@@ -358,6 +363,19 @@ function previewRollNos(rolls: LoomRoll[], next: string) {
   return map;
 }
 
+function walkLoomRolls(masters: LoomMaster[]): LoomRoll[] {
+  return Array.from({ length: 20 }, () => {
+    const row = loomRoll("1", masters);
+    row.loom = "1";
+    row.net = "250";
+    row.gross = "255";
+    row.tare = "5";
+    row.metre = "1000";
+    row.cover = "0";
+    return row;
+  });
+}
+
 function loomRoll(loom = "", masters: LoomMaster[] = []): LoomRoll {
   const row = allocation(loom || (masters[0]?.loom ?? ""), masters);
   return {
@@ -387,12 +405,12 @@ function needleRow(): NeedleRow {
     gpm: "",
     colour: "Natural",
     marking: "",
-    quality: "PP Webbing 40mm",
+    quality: "Webbing",
     net: "",
-    party: "RP Production",
+    party: "Self Production",
     order: "Self",
     remarks: "",
-    fg: "PP Webbing 40mm",
+    fg: "WIP00032",
   };
 }
 
@@ -418,6 +436,15 @@ export function LoomPanel({
   );
   const [loom, setLoom] = useState(() => (company ? "" : "12"));
   const [rolls, setRolls] = useState<LoomRoll[]>(() => [loomRoll(company ? "" : "12", company ? [] : ALLOCATIONS)]);
+  const [wastage, setWastage] = useState("");
+  const walkFill = useRef(false);
+  const loadLoomWalk = useCallback(() => {
+    walkFill.current = true;
+    setLoom("1");
+    setWastage("100");
+    setRolls(walkLoomRolls(masters));
+  }, [masters]);
+  useWalkApply([11, 114], loadLoomWalk);
   const [setupLoading, setSetupLoading] = useState(Boolean(company));
   /** Mobile roll cards stay collapsed until the user opens them deliberately. */
   const [expandedRollKeys, setExpandedRollKeys] = useState<Set<string>>(() => new Set());
@@ -472,8 +499,14 @@ export function LoomPanel({
         }
         setStock(data.bobbins.map((row) => ({ item: row.item, stock: row.stock, itemCode: row.itemCode })));
         const nextLoom = mapped[0].loom;
-        setLoom(nextLoom);
-        setRolls([loomRoll(nextLoom, mapped)]);
+        if (walkFill.current) {
+          setLoom("1");
+          setWastage("100");
+          setRolls(walkLoomRolls(mapped));
+        } else {
+          setLoom(nextLoom);
+          setRolls([loomRoll(nextLoom, mapped)]);
+        }
         setSavedId(null);
         setSummary(null);
       })
@@ -497,8 +530,6 @@ export function LoomPanel({
     };
   }, [company, date, userName]);
 
-  const headerLoom = rolls.find((row) => row.loom)?.loom || loom;
-  const active = allocation(headerLoom, masters);
   const fgOptions = (() => {
     const list = fgItems.map((row) => ({ value: row.code, label: row.name || row.code }));
     const seen = new Set(list.map((row) => row.value));
@@ -518,7 +549,10 @@ export function LoomPanel({
     return list;
   })();
   const rollNet = rolls.reduce((sum, row) => sum + num(row.net), 0);
-  const bobbinQty = rolls.reduce((sum, row) => sum + num(row.warpQty) + num(row.weftQty), 0);
+  const bobbinQty = rolls.reduce((sum, row) => {
+    const split = num(row.warpQty) + num(row.weftQty);
+    return sum + (split > 0 ? split : num(row.net));
+  }, 0);
   const previews = previewRollNos(rolls, nextRollNo);
 
   function bobbinName(code: string, fallbackCode: string, fallbackName: string) {
@@ -574,15 +608,15 @@ export function LoomPanel({
       toast.error("Select an FG code.");
       return null;
     }
-    if (company && weighed.some((row) => !row.warpCode.trim() || !row.weftCode.trim())) {
-      toast.error("Warp/weft bobbin codes missing from allocation — pick a loom from ERP list.");
+    if (num(wastage) < 0) {
+      toast.error("Wastage cannot be negative.");
       return null;
     }
-    const result = calculateLoom(rolls, masters, stock);
+    const result = calculateLoom(rolls, masters, stock, num(wastage));
     setRolls(result.rolls);
     if (show) setSummary(result.summary);
     if (result.stockError) toast.error(result.stockError);
-    const net = result.rolls.reduce((sum, row) => sum + num(row.net), 0);
+    const net = result.rolls.reduce((sum, row) => sum + num(row.net), 0) + num(wastage);
     const consumed = result.summary.reduce((sum, row) => sum + row.qty, 0);
     if (Math.round(net * 1000) !== Math.round(consumed * 1000)) {
       toast.error("Consumption does not match production.");
@@ -642,19 +676,23 @@ export function LoomPanel({
           remarks: row.remarks,
           party: row.party,
           order: row.order,
-          warpQty: num(row.warpQty),
-          weftQty: num(row.weftQty),
-          warpCode: row.warpCode,
-          weftCode: row.weftCode,
-          warpName: row.warp,
-          weftName: row.weft,
+          warpQty: num(row.net),
+          weftQty: 0,
+          warpCode: "",
+          weftCode: "",
+          warpName: "Loom WIP",
+          weftName: "Loom WIP",
           fgCode: row.fg,
           logic: Number(row.logicGsm) || 0,
         })),
+        wastageKg: num(wastage),
+        wastageBobbin: "",
       });
-      setSavedId(String(saved.recordLogId));
-      const numbers = [...saved.rollNos];
-      setRolls(result.rolls.map((row) => (num(row.net) > 0 ? { ...row, rollNo: numbers.shift() || row.rollNo } : row)));
+      walkFill.current = false;
+      setSavedId(null);
+      setWastage("");
+      setRolls([loomRoll(loom, masters)]);
+      setExpandedRollKeys(new Set());
       setNextRollNo((prev) => {
         const stem = rollStem(prev);
         const last = saved.rollNos
@@ -718,7 +756,9 @@ export function LoomPanel({
   }
 
   function clear() {
+    walkFill.current = false;
     setSavedId(null);
+    setWastage("");
     const blank = loomRoll(loom, masters);
     setRolls([blank]);
     setExpandedRollKeys(new Set());
@@ -740,17 +780,6 @@ export function LoomPanel({
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Loom</p>
           <h2 className="text-lg font-semibold tracking-tight">Rolls</h2>
         </div>
-        <dl className="grid grid-cols-2 gap-3 border-b border-border/70 bg-muted/30 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 md:px-5">
-          <Meta label="Quality" value={active.quality} wide />
-          <Meta label="Mesh" value={active.mesh} />
-          <Meta label="Size (cm)" value={active.size ? String(active.size) : "—"} />
-          <Meta label="Required GSM" value={active.gsm} />
-          <Meta label="Sector" value={active.sector} />
-          <Meta label="Party" value={active.party} wide />
-          <Meta label="Order" value={active.order} wide />
-          <Meta label="Fabric / FG" value={active.fgName || active.fg} wide />
-        </dl>
-
         {/* Portrait phone: collapsed roll cards (user expands deliberately) */}
         <div className="plant-portrait-cards space-y-3 px-3 py-3">
           {rolls.map((row, index) => {
@@ -869,19 +898,11 @@ export function LoomPanel({
                       <MobileField label="Marketing inv. no." className="col-span-2">
                         <Input value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
                       </MobileField>
-                      <MobileField label="Warp bobbin" className="col-span-2">
-                        <Input value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} />
-                        {row.warpCode ? <span className="block font-mono text-[10px] text-muted-foreground">{row.warpCode}</span> : null}
+                      <MobileField label="Consumed item" className="col-span-2">
+                        <Input value="Loom WIP" readOnly />
                       </MobileField>
-                      <MobileField label="Weft bobbin" className="col-span-2">
-                        <Input value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} />
-                        {row.weftCode ? <span className="block font-mono text-[10px] text-muted-foreground">{row.weftCode}</span> : null}
-                      </MobileField>
-                      <MobileField label="Warp qty">
-                        <ReadNum value={row.warpQty} full />
-                      </MobileField>
-                      <MobileField label="Weft qty">
-                        <ReadNum value={row.weftQty} full />
+                      <MobileField label="Consumed kg">
+                        <ReadNum value={row.net} full />
                       </MobileField>
                       <MobileField label="Remarks" className="col-span-2">
                         <Input value={row.remarks} onChange={(e) => patchRoll(row.key, { remarks: e.target.value })} />
@@ -916,12 +937,12 @@ export function LoomPanel({
                   <th className={groupTh()} colSpan={5}>Weight</th>
                   <th className={groupTh()} colSpan={3}>Actual</th>
                   <th className={groupTh()} colSpan={2}>Order</th>
-                  <th className={groupTh()} colSpan={6}>Bobbin on the roll</th>
+                  <th className={groupTh()} colSpan={3}>Consumed item</th>
                   <th className={groupTh()} />
                 </tr>
                 <tr>
-                  {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Warp qty", "Weft qty", "Warp bobbin", "Weft bobbin", "FG code", "Logic GSM", ""].map((label) => (
-                    <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM", "Warp qty", "Weft qty", "Logic GSM"].includes(label) ? "right" : "left")}>{label}</th>
+                  {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Consumed item", "FG code", "Logic GSM", ""].map((label) => (
+                    <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM", "Logic GSM"].includes(label) ? "right" : "left")}>{label}</th>
                   ))}
                 </tr>
               </thead>
@@ -953,11 +974,7 @@ export function LoomPanel({
                       <td className="min-w-[8rem] px-2 py-2">
                         <Input className="h-8 min-w-[8rem]" value={row.order} onChange={(e) => patchRoll(row.key, { order: e.target.value })} />
                       </td>
-                      <td className="px-2 py-2"><ReadNum value={row.warpQty} /></td>
-                      <td className="px-2 py-2"><ReadNum value={row.weftQty} /></td>
-                      {/* ERP: Warp/Weft bobbin editable (item codes); portal shows names filled from allocation */}
-                      <td className="min-w-[11rem] px-2 py-2"><Input className="h-8 min-w-[11rem]" value={row.warp} title={row.warpCode || undefined} onChange={(e) => patchRoll(row.key, { warp: e.target.value })} /></td>
-                      <td className="min-w-[11rem] px-2 py-2"><Input className="h-8 min-w-[11rem]" value={row.weft} title={row.weftCode || undefined} onChange={(e) => patchRoll(row.key, { weft: e.target.value })} /></td>
+                      <td className="min-w-[8rem] px-2 py-2">Loom WIP</td>
                       <td className="min-w-[12rem] px-2 py-2">
                         <LabeledPick
                           value={row.fg}
@@ -979,7 +996,7 @@ export function LoomPanel({
         </div>
 
         <div className="hidden flex-wrap items-center justify-between gap-3 border-t border-border/70 px-4 py-3 md:flex md:px-5 landscape:flex">
-          <p className="text-xs text-muted-foreground">Calculate fills warp and weft from the loom allocation, then shows Loom Godown consumption.</p>
+          <p className="text-xs text-muted-foreground">Calculate checks GSM from the loom allocation. Consumption is Loom WIP, equal to roll net plus wastage.</p>
           <div className="flex gap-2">
             <Button
               type="button"
@@ -1023,8 +1040,8 @@ export function LoomPanel({
         <Dialog open={summary !== null} onOpenChange={(open) => !open && setSummary(null)}>
           <DialogContent className="sm:max-w-lg">
             <DialogHeader>
-              <DialogTitle>Bobbin consumption summary</DialogTitle>
-              <DialogDescription>Loom Godown stock against the quantity this entry will consume.</DialogDescription>
+              <DialogTitle>Loom WIP consumption</DialogTitle>
+              <DialogDescription>Loom WIP in Loom Godown against the quantity this entry will consume.</DialogDescription>
             </DialogHeader>
             <div className="overflow-hidden rounded-xl border border-border/70">
               <div className="grid grid-cols-[1fr_6.5rem_6.5rem] bg-muted/80 px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -1042,10 +1059,20 @@ export function LoomPanel({
             </div>
           </DialogContent>
         </Dialog>
+        <div className="grid gap-3 border-t border-border/70 px-4 py-3 sm:grid-cols-3 md:px-5">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Wastage (kg)</p>
+            <Num value={wastage} onChange={setWastage} full />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2 sm:self-end">
+            Loom WIP consumed = roll net + wastage. Wastage goes to Wastage Godown. Rolls go straight to Roll Material Godown.
+          </p>
+        </div>
         <Totals
           stats={[
-            ["Roll net", money(rollNet)],
-            ["Bobbins consumed", money(bobbinQty)],
+            ["Total consumption", money(bobbinQty + num(wastage))],
+            ["Production", money(rollNet)],
+            ["Wastage", money(num(wastage))],
             ["Rolls", String(rolls.filter((row) => num(row.net) > 0).length)],
           ]}
           saved={savedId}
@@ -1110,8 +1137,16 @@ function seedLoomRecent(date: string, shift: string): LoomSaved[] {
   return [{ id: "L-earlier", date, shift, loom: "18", rolls: 1, net: 187.6, bobbin: 187.6, snapshot: [roll] }];
 }
 
-export function NeedlePanel({ date, shift, company, userName }: { date: string; shift: string; company: string; userName: string }) {
+export function NeedlePanel({ date, shift, company, userName, onWalkDate }: { date: string; shift: string; company: string; userName: string; onWalkDate?: (date: string) => void }) {
   const [rows, setRows] = useState<NeedleRow[]>([needleRow()]);
+  const [wastage, setWastage] = useState("");
+  const loadNeedleWalk = useCallback(() => {
+    onWalkDate?.(walkLoadDate());
+    setRows(["300", "200"].map((net) => ({ ...needleRow(), net, fg: "WIP00032" })));
+    setWastage("20");
+  }, [onWalkDate]);
+  useWalkApply([21, 119], loadNeedleWalk);
+  const [fgItems, setFgItems] = useState<LoomFgItem[]>([]);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [recent, setRecent] = useState<NeedleSaved[]>(company ? [] : [
     { id: "N-earlier", date, shift, rolls: 2, net: 86.4, snapshot: [{ ...needleRow(), key: "n1", size: "40", gpm: "42", net: "44.2" }, { ...needleRow(), key: "n2", loom: "6", size: "25", fg: "PP Tie 25mm", quality: "PP Tie 25mm", net: "42.2" }] },
@@ -1120,16 +1155,39 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
 
   useEffect(() => {
     if (!company) return;
+    let cancel = false;
+    getNeedleSetup(company, date, userName)
+      .then((data) => {
+        if (cancel) return;
+        const items = (data.fgItems ?? []).filter((row) => row.code);
+        setFgItems(items);
+        const preferred = items.find((row) => row.code === "WIP00032") ?? items[0];
+        if (!preferred) return;
+        setRows((current) => current.map((row) => (
+          items.some((item) => item.code === row.fg)
+            ? row
+            : { ...row, fg: preferred.code, quality: preferred.name || row.quality }
+        )));
+      })
+      .catch((err) => {
+        if (!cancel) toast.error(err instanceof Error ? err.message : "Could not load webbing items");
+      });
     getNeedleRecent(company, date, userName)
-      .then((list) => setRecent(list.map((row) => ({
-        id: String(row.id),
-        date,
-        shift: row.shift,
-        rolls: 1,
-        net: row.net,
-        snapshot: [{ ...needleRow(), key: String(row.id), loom: row.loom, rollNo: row.rollNo, net: String(row.net) }],
-      }))))
+      .then((list) => {
+        if (cancel) return;
+        setRecent(list.map((row) => ({
+          id: String(row.id),
+          date,
+          shift: row.shift,
+          rolls: 1,
+          net: row.net,
+          snapshot: [{ ...needleRow(), key: String(row.id), loom: row.loom, rollNo: row.rollNo, net: String(row.net) }],
+        })));
+      })
       .catch(() => undefined);
+    return () => {
+      cancel = true;
+    };
   }, [company, date, userName]);
 
   function patch(key: string, next: Partial<NeedleRow>) {
@@ -1171,16 +1229,15 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
           fgCode: row.fg,
           rollType: "PP Webbing & Tie",
         })),
+        wastageKg: num(wastage),
       });
-      setRows(rows.map((row) => {
-        const match = saved.rolls.find((item) => item.rollNo && row.rollNo === item.rollNo);
-        const created = saved.rolls[weighed.indexOf(row)];
-        return created ? { ...row, key: String(created.transId), rollNo: created.rollNo || row.rollNo } : match ? { ...row, key: String(match.transId), rollNo: match.rollNo } : row;
-      }));
-      setSavedId(String(saved.rolls[0]?.transId ?? ""));
+      const preferred = fgItems.find((row) => row.code === "WIP00032") ?? fgItems[0];
+      setRows([preferred ? { ...needleRow(), fg: preferred.code, quality: preferred.name || needleRow().quality } : needleRow()]);
+      setSavedId(null);
       const listed = await getNeedleRecent(company, date, userName);
       setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, net: row.net, snapshot: [{ ...needleRow(), key: String(row.id), loom: row.loom, rollNo: row.rollNo, net: String(row.net) }] })));
-      toast.success("Needle loom rolls saved. Match this net in Needle Loom consumption before the rolls are closed.");
+      toast.success(`Needle loom rolls saved. ${money(net + num(wastage))} kg of Loom WIP consumed, ${money(num(wastage))} kg to Wastage Godown.`);
+      setWastage("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Save failed");
     }
@@ -1234,7 +1291,17 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
                     <Pick value={row.order} options={NEEDLE_ORDERS[row.party] ?? []} placeholder="Invoice" onChange={(order) => patch(row.key, { order })} />
                   </td>
                   <td className="px-2 py-2"><Input className="h-8 min-w-[7rem]" value={row.remarks} onChange={(e) => patch(row.key, { remarks: e.target.value })} /></td>
-                  <td className="min-w-[10rem] px-2 py-2"><Pick value={row.fg} options={NEEDLE_FG} placeholder="FG code" onChange={(fg) => patch(row.key, { fg })} /></td>
+                  <td className="min-w-[12rem] px-2 py-2">
+                    <LabeledPick
+                      value={row.fg}
+                      options={fgItems.map((item) => ({ value: item.code, label: `${item.code} ${item.name}`.trim() }))}
+                      placeholder="FG code"
+                      onChange={(fg) => {
+                        const item = fgItems.find((row) => row.code === fg);
+                        patch(row.key, { fg, quality: item?.name || row.quality });
+                      }}
+                    />
+                  </td>
                   <td className="px-2 py-2">
                     <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" onClick={() => setRows((current) => current.filter((item) => item.key !== row.key))}>Remove</Button>
                   </td>
@@ -1246,13 +1313,23 @@ export function NeedlePanel({ date, shift, company, userName }: { date: string; 
         <div className="px-4 py-2 md:px-5">
           <Button type="button" variant="outline" size="sm" onClick={() => setRows((current) => [...current, needleRow()])}>Add roll</Button>
         </div>
+        <div className="grid gap-3 border-t border-border/70 px-4 py-3 sm:grid-cols-3 md:px-5">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Wastage (kg)</p>
+            <Num value={wastage} onChange={setWastage} full />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2 sm:self-end">
+            Loom WIP consumed from Loom Godown = roll net + wastage. Wastage goes to Wastage Godown as wastage production. No separate consumption entry is needed.
+          </p>
+        </div>
         <Totals
-          stats={[["Rolls", String(rows.filter((row) => num(row.net) > 0).length)], ["Net weight", money(net)], ["Type", "PP Webbing & Tie"]]}
+          stats={[["Total consumption", money(net + num(wastage))], ["Production", money(net)], ["Wastage", money(num(wastage))], ["Rolls", String(rows.filter((row) => num(row.net) > 0).length)]]}
           saved={savedId}
           onSave={save}
           onClear={() => {
             setSavedId(null);
             setRows([needleRow()]);
+            setWastage("");
           }}
           onDelete={
             savedId
@@ -1295,18 +1372,42 @@ export function LaminationPanel({
   shift,
   company,
   userName,
-  onContinue,
 }: {
   date: string;
   shift: string;
   company: string;
   userName: string;
-  onContinue: () => void;
 }) {
   const [category, setCategory] = useState<"All" | "IN" | "OUT">("All");
   const [rows, setRows] = useState<LamRoll[]>(LAM_SEED);
+  const loadLamWalk = useCallback(() => {
+    const pick = ["ZZT-L-I26L-00005", "ZZT-L-I26L-00006"];
+    setRows((current) => {
+      const found = current.filter((row) => pick.includes(row.rollNo));
+      if (found.length < 2) {
+        return [
+          seedLam("IN", pick[0], "1000", "255", "5", "250", "PP UL Fabric With UV", "ZZ Test Buyer", "ZZ-BO-1", "WIP00023", "WIP00025", "Natural"),
+          seedLam("IN", pick[1], "1000", "255", "5", "250", "PP UL Fabric With UV", "ZZ Test Buyer", "ZZ-BO-1", "WIP00023", "WIP00025", "Natural"),
+        ].map((row, index) => ({ ...row, key: `walk-lam-${index}`, checked: true, lamNet: index === 0 ? "313" : "312", lamGross: index === 0 ? "317" : "316", lamTare: "4" }));
+      }
+      return current.map((row) => {
+        const index = pick.indexOf(row.rollNo);
+        if (index < 0) return { ...row, checked: false };
+        const gross = index === 0 ? "317" : "316";
+        const net = index === 0 ? "313" : "312";
+        return { ...row, checked: true, lamNet: net, lamGross: gross, lamTare: "4" };
+      });
+    });
+  }, []);
+  const [usage, setUsage] = useState<LamUsage>(EMPTY_LAM_USAGE);
+  const loadLamWalkAll = useCallback(() => {
+    loadLamWalk();
+    setUsage({ ...EMPTY_LAM_USAGE, materials: [{ itemCode: "RAW06298", qty: "100" }, { itemCode: "RAW05270", qty: "50" }], wastage: "25" });
+  }, [loadLamWalk]);
+  useWalkApply([17, 117], loadLamWalkAll);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [recent, setRecent] = useState<{ id: string; date: string; shift: string; rolls: number; source: number; laminated: number; snapshot: LamRoll[] }[]>([]);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!company) return;
@@ -1322,13 +1423,15 @@ export function LaminationPanel({
     getLaminationRecent(company, date, userName)
       .then((list) => setRecent(list.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, source: row.source, laminated: row.laminated, snapshot: [] }))))
       .catch(() => undefined);
-  }, [company, date, userName]);
+  }, [company, date, userName, reload]);
 
   const visible = rows.filter((row) => category === "All" || row.category === category);
   const chosen = rows.filter((row) => row.checked);
   const sourceNet = chosen.reduce((sum, row) => sum + num(row.net), 0);
   const lamNet = chosen.reduce((sum, row) => sum + num(row.lamNet), 0);
   const blocked = chosen.some((row) => !row.lamCode || num(row.lamNet) <= 0);
+  const coating = chosen.reduce((sum, row) => sum + Math.max(0, num(row.lamGross) - num(row.lamTare) - num(row.net)), 0);
+  const usageTotals = lamUsageTotals(usage, coating);
 
   function patch(key: string, next: Partial<LamRoll>) {
     setRows((current) =>
@@ -1353,12 +1456,15 @@ export function LaminationPanel({
       toast.error("Each ticked roll needs a laminated item and a laminated net weight.");
       return;
     }
+    if (!usageTotals.balanced) {
+      toast.error(`Material entered is ${money(usageTotals.used)} kg. It must equal the coating ${money(coating)} kg plus wastage ${money(usageTotals.waste)} kg, which is ${money(usageTotals.required)} kg.`);
+      return;
+    }
     if (!company) {
       const id = savedId ?? `LAM-${recent.length + 1}`;
       setRecent((list) => [{ id, date, shift, rolls: chosen.length, source: sourceNet, laminated: lamNet, snapshot: rows }, ...list.filter((row) => row.id !== id)]);
       setSavedId(id);
-      toast.success("Lamination rolls kept on this screen. Opening Lamination consumption for this date and shift.");
-      onContinue();
+      toast.success("Lamination rolls kept on this screen.");
       return;
     }
     try {
@@ -1393,12 +1499,13 @@ export function LaminationPanel({
           ulCode: row.ulCode,
           lamCode: row.lamCode,
         })),
+        ...lamUsageBody(usage),
       });
-      setSavedId(String(saved.rolls[0]?.transId ?? ""));
-      const listed = await getLaminationRecent(company, date, userName);
-      setRecent(listed.map((row) => ({ id: String(row.id), date, shift: row.shift, rolls: 1, source: row.source, laminated: row.laminated, snapshot: [] })));
-      toast.success("Lamination rolls saved. Opening Lamination consumption for this date and shift.");
-      onContinue();
+      setSavedId(null);
+      toast.success(`Lamination saved. ${money(saved.material)} kg material consumed, ${money(saved.wastage)} kg to Wastage Godown.`);
+      setUsage(EMPTY_LAM_USAGE);
+      setRows((current) => current.filter((row) => !row.checked));
+      setReload((n) => n + 1);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Save failed");
     }
@@ -1486,17 +1593,25 @@ export function LaminationPanel({
           </table>
         </GridFrame>
         {visible.length === 0 && <p className="px-5 py-10 text-center text-sm text-muted-foreground">No rolls in this category.</p>}
+        <LaminationUsage
+          company={company}
+          userName={userName}
+          coating={coating}
+          fabric={sourceNet}
+          produced={lamNet}
+          rolls={chosen.length}
+          hideTotals
+          value={usage}
+          onChange={setUsage}
+        />
         <Totals
-          stats={[
-            ["Source net", money(sourceNet)],
-            ["Laminated net", money(lamNet)],
-            ["Difference", money(lamNet - sourceNet)],
-          ]}
+          stats={lamTotalsStats(sourceNet, lamNet, chosen.length, usageTotals.used, usageTotals.waste)}
           saved={savedId}
           saveDisabled={blocked && chosen.length > 0}
           onSave={save}
           onClear={() => {
             setSavedId(null);
+            setUsage(EMPTY_LAM_USAGE);
             setRows(LAM_SEED.map((row) => ({ ...row, checked: false, lamGross: "", lamNet: "", actualGsm: "", remarks: "" })));
           }}
         />
@@ -1537,7 +1652,7 @@ function Totals({
 }) {
   return (
     <div className="flex flex-col gap-4 border-t border-border/70 bg-muted/20 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5">
-      <div className="grid flex-1 grid-cols-3 gap-3">
+      <div className={cn("grid flex-1 gap-3", stats.length === 4 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3")}>
         {stats.map(([label, value]) => (
           <div key={label}>
             <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{label}</p>
@@ -1745,15 +1860,6 @@ function GridFrame({ children }: { children: ReactNode }) {
 
 function groupTh() {
   return "sticky top-0 z-30 h-8 border-b border-border/50 bg-muted px-2 py-0 text-left text-[10px] font-semibold uppercase leading-8 tracking-[0.16em] text-muted-foreground";
-}
-
-function Meta({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
-  return (
-    <div className={cn("min-w-0", wide && "col-span-2 lg:col-span-1")}>
-      <dt className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{label}</dt>
-      <dd className="break-words text-sm font-medium" title={value || undefined}>{value || "—"}</dd>
-    </div>
-  );
 }
 
 function RollNoText({ rollNo, preview }: { rollNo: string; preview?: string }) {

@@ -328,6 +328,12 @@ export function CuttingReportPage({ embedded = false }: { embedded?: boolean } =
       toast.success(`Saved ${result.saved} cutting line(s) to ERP`, {
         description: `${unit} · ${woNo} · ${totals.rolls} rolls · ${fmt(totals.netWt)} kg${stockNote}`,
       });
+      setSections(emptySections());
+      setExpandedRowKeys(new Set());
+      setPartyName("");
+      setWoNo("");
+      setOrderQty("");
+      setBagSize("");
       await queryClient.invalidateQueries({ queryKey: ["cutting-register"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Save failed");

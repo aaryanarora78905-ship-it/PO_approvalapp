@@ -54,10 +54,8 @@ ORDER BY warehousename";
             throw new ArgumentException("Company and from godown are required.");
         if (request.DateTo.Date < request.DateFrom.Date)
             throw new ArgumentException("Date to is before date from.");
-        var sqlRollType = rollType.Equals("Needleloom", StringComparison.OrdinalIgnoreCase) ||
-                          rollType.Equals("NeedleLoom", StringComparison.OrdinalIgnoreCase)
-            ? "NeedleLoom"
-            : "Loom";
+        var needle = rollType.Replace(" ", "").Equals("Needleloom", StringComparison.OrdinalIgnoreCase);
+        var sqlRollType = needle ? "NeedleLoom" : "Loom";
 
         var page = Math.Max(0, request.Page);
         var size = Math.Clamp(request.PageSize, 1, 100);
@@ -68,6 +66,33 @@ ORDER BY warehousename";
         await using var connection = _database.CreateConnection();
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = TimeoutSeconds;
+        if (needle)
+        {
+            // Desktop FrmWareHouseTransferNew calls this for every non-loom type.
+            // The loom view does not contain needle rolls, so that query returns nothing.
+            cmd.CommandText = "EXEC dbo.SP_Prod_BeforeRMD @co, @wh, @rtype, @status, @df, @dt";
+            cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+            cmd.Parameters.Add("@wh", SqlDbType.VarChar, 150).Value = from;
+            cmd.Parameters.Add("@rtype", SqlDbType.VarChar, 50).Value = sqlRollType;
+            cmd.Parameters.Add("@status", SqlDbType.VarChar, 50).Value = "Approved";
+            cmd.Parameters.Add("@df", SqlDbType.Date).Value = fromDt;
+            cmd.Parameters.Add("@dt", SqlDbType.Date).Value = request.DateTo.Date;
+            var needleRows = new List<WarehouseTransferRollRow>();
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                    needleRows.Add(ReadNeedleRoll(reader));
+            }
+            return new WarehouseTransferRollResponse
+            {
+                Rows = needleRows,
+                Page = 0,
+                PageSize = needleRows.Count,
+                HasMore = false,
+                Note = "Needle Loom list is SP_Prod_BeforeRMD, the same procedure the desktop uses. Fresh rolls sit in Roll Material Godown.",
+            };
+        }
+
         cmd.CommandText = @"
 SELECT RollNo, ItemName, Quality, NetWt, Metre, status, MarketingOrderno, FGItemCode,
        ReqGSM, RollType, Category, Mesh, Sector, GrossWt, TareWT, Marking, PartyName, Size, Color, ActualGPM, ActualGSM, Remarks
@@ -153,6 +178,45 @@ ORDER BY rn";
     /// <summary>
     /// When listing rolls from Despatch Godown, do not treat Despatch as a "gone" destination (rolls stay visible until invoiced).
     /// </summary>
+    static WarehouseTransferRollRow ReadNeedleRoll(SqlDataReader reader)
+    {
+        string Col(string name)
+        {
+            var i = reader.GetOrdinal(name);
+            return reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i))?.Trim() ?? "";
+        }
+        decimal Dec(string name)
+        {
+            var i = reader.GetOrdinal(name);
+            return reader.IsDBNull(i) ? 0 : Convert.ToDecimal(reader.GetValue(i));
+        }
+        return new WarehouseTransferRollRow
+        {
+            RollNo = Col("RollNo"),
+            ItemName = Col("ItemName"),
+            ItemCode = Col("FGItemcode"),
+            Quality = Col("Quality"),
+            NetWt = Dec("NetWt"),
+            Metre = Dec("Metre"),
+            Status = Col("status"),
+            MarketingOrderNo = Col("MarketingOrderno"),
+            ReqGsm = Dec("ReqGSM"),
+            RollType = Col("RollType"),
+            Category = Col("Category"),
+            Mesh = Col("Mesh"),
+            Sector = Col("Sector"),
+            GrossWt = Dec("GrossWt"),
+            TareWt = Dec("TareWT"),
+            Marking = Col("Marking"),
+            PartyName = Col("PartyName"),
+            Size = Col("Size"),
+            Color = Col("Color"),
+            ActualGpm = Dec("ActualGPM"),
+            ActualGsm = Dec("ActualGSM"),
+            Remarks = Col("Remarks"),
+        };
+    }
+
     static string Text(SqlDataReader reader, int i)
         => reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i))?.Trim() ?? "";
 

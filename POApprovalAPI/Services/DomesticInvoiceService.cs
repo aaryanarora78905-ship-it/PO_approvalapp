@@ -65,16 +65,34 @@ public class DomesticInvoiceService
             }, P("@c", company), P("@d", date));
 
             result.Items = await Rows(con, """
-                SELECT DISTINCT itemcode, Itemname, ISNULL(Deptt,'') Deptt, ISNULL(GroupName,'') GroupName
-                FROM MaterialProcessing.dbo.ItemCodes WITH (NOLOCK)
-                WHERE todate IS NULL ORDER BY ItemName
+                SELECT c.itemcode,
+                       COALESCE(NULLIF(LTRIM(RTRIM(c.ItemName)), ''), n.ItemName, c.itemcode) AS Itemname,
+                       COALESCE(NULLIF(LTRIM(RTRIM(c.Deptt)), ''), n.Deptt, '') AS Deptt,
+                       COALESCE(NULLIF(LTRIM(RTRIM(c.GroupName)), ''), n.GroupName, '') AS GroupName,
+                       ISNULL(n.SubGroupName, '') AS SubGroupName,
+                       ISNULL(n.Unit, '') AS Unit,
+                       ISNULL(CAST(n.hsncode AS varchar(50)), '') AS Hsn,
+                       ISNULL(n.Commodity, '') AS Commodity
+                FROM MaterialProcessing.dbo.ItemCodes c WITH (NOLOCK)
+                OUTER APPLY (
+                    SELECT TOP 1 ItemName, Deptt, GroupName, SubGroupName, Unit, hsncode, Commodity
+                    FROM MaterialProcessing.dbo.Item WITH (NOLOCK)
+                    WHERE ItemCode = c.ItemCode AND CompanyName = @c AND Todate IS NULL
+                    ORDER BY FromDate DESC
+                ) n
+                WHERE c.todate IS NULL
+                ORDER BY Itemname
                 """, ct, r => new DomesticItemOption
             {
                 Code = S(r, "itemcode"),
                 Name = S(r, "Itemname"),
                 Deptt = S(r, "Deptt"),
                 GroupName = S(r, "GroupName"),
-            });
+                SubGroupName = S(r, "SubGroupName"),
+                Unit = S(r, "Unit"),
+                Hsn = S(r, "Hsn"),
+                Commodity = S(r, "Commodity"),
+            }, P("@c", company));
 
             result.Groups = await Rows(con, """
                 SELECT DISTINCT Depttname, GroupName FROM MaterialProcessing.dbo.ItemGroup WITH (NOLOCK)
@@ -548,7 +566,7 @@ public class DomesticInvoiceService
                     """, ct, P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst));
             }
             if (!string.IsNullOrWhiteSpace(previous))
-                await _despatch.AdjustPackingListAsync(invoice.CompanyName, previous, removeFromDespatch: false, ct);
+                await _despatch.AdjustPackingListAsync(invoice.CompanyName, previous, removeFromDespatch: false, ct, ParseDate(invoice.InvDate));
             await using var map = _db.CreateConnection();
             await Exec(map, null, "DELETE FROM Despatch.dbo.MappPackingList WHERE CompanyName=@c AND Yr=@y AND InvNo=@gst", ct,
                 P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst));
@@ -558,7 +576,7 @@ public class DomesticInvoiceService
                     INSERT INTO Despatch.dbo.MappPackingList (CompanyName, InvNo, Yr, PackingListNo)
                     VALUES (@c, @gst, @y, @p)
                     """, ct, P("@c", invoice.CompanyName), P("@y", invoice.Suffix), P("@gst", gst), P("@p", invoice.PackingListNo));
-                await _despatch.AdjustPackingListAsync(invoice.CompanyName, invoice.PackingListNo, removeFromDespatch: true, ct);
+                await _despatch.AdjustPackingListAsync(invoice.CompanyName, invoice.PackingListNo, removeFromDespatch: true, ct, ParseDate(invoice.InvDate));
             }
             invoice.GstInvNo = gst;
         }

@@ -11,14 +11,157 @@ public class MrnController : ControllerBase
     private readonly MrnService _service;
     private readonly MrnRollMaterialService _rolls;
     private readonly MrnPostService _post;
+    private readonly MrnScreenService _screens;
     private readonly StockAnalysisService _companies;
 
-    public MrnController(MrnService service, MrnRollMaterialService rolls, MrnPostService post, StockAnalysisService companies)
+    public MrnController(MrnService service, MrnRollMaterialService rolls, MrnPostService post, MrnScreenService screens, StockAnalysisService companies)
     {
         _service = service;
         _rolls = rolls;
         _post = post;
+        _screens = screens;
         _companies = companies;
+    }
+
+    [HttpGet("years")]
+    public async Task<IActionResult> Years(CancellationToken ct)
+    {
+        try { return Ok(await _screens.YearsAsync(ct)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("cancel-screen")]
+    public async Task<IActionResult> CancelScreen(
+        [FromQuery] string companyName, [FromQuery] string? year, [FromQuery] string? reportType,
+        [FromQuery] string? category, [FromQuery] string? subCategory, CancellationToken ct)
+    {
+        try { return Ok(await _screens.CancelScreenAsync(companyName, year, reportType, category, subCategory, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("screen-detail")]
+    public async Task<IActionResult> ScreenDetail([FromQuery] string srNo, [FromQuery] string companyName, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _screens.DetailAsync(srNo, companyName, ct);
+            if (row == null) return NotFound(new { message = "MRN not found." });
+            return Ok(row);
+        }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("bill-date-list")]
+    public async Task<IActionResult> BillDateList([FromQuery] string companyName, [FromQuery] string? year, CancellationToken ct)
+    {
+        try { return Ok(await _screens.BillDateListAsync(companyName, year, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("cancellation-requests")]
+    public async Task<IActionResult> CancellationRequests([FromQuery] string companyName, CancellationToken ct)
+    {
+        try { return Ok(await _screens.CancellationRequestsAsync(companyName, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("cancellation-requests")]
+    public async Task<IActionResult> SaveCancellationRequest([FromBody] MrnRequestSave request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.SaveCancellationRequestAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("cancellation-requests")]
+    public async Task<IActionResult> UpdateCancellationRequest([FromBody] MrnRequestSave request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.UpdateCancellationRequestAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("cancellation-requests/{srNo:int}")]
+    public async Task<IActionResult> DeleteCancellationRequest(int srNo, [FromQuery] string companyName, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.DeleteCancellationRequestAsync(srNo, companyName, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("modification-requests")]
+    public async Task<IActionResult> ModificationRequests([FromQuery] string companyName, CancellationToken ct)
+    {
+        try { return Ok(await _screens.ModificationRequestsAsync(companyName, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("modification-requests")]
+    public async Task<IActionResult> SaveModificationRequest([FromBody] MrnRequestSave request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.SaveModificationRequestAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPut("modification-requests")]
+    public async Task<IActionResult> UpdateModificationRequest([FromBody] MrnRequestSave request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.UpdateModificationRequestAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("modification-requests/{srNo:int}")]
+    public async Task<IActionResult> DeleteModificationRequest(int srNo, [FromQuery] string companyName, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.DeleteModificationRequestAsync(srNo, companyName, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("send-to-ho")]
+    public async Task<IActionResult> SendToHo(
+        [FromQuery] string companyName, [FromQuery] string? reportType,
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
+    {
+        try { return Ok(await _screens.SendHoAsync(companyName, reportType, from, to, ct)); }
+        catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpPost("send-to-ho")]
+    public async Task<IActionResult> SaveSendToHo([FromBody] MrnSendHoSave request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _screens.SaveSendHoAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 
     [HttpGet("lookups")]
@@ -48,6 +191,22 @@ public class MrnController : ControllerBase
         try
         {
             var result = await _post.PostAsync(request, ct);
+            if (!result.Success)
+                return BadRequest(result);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{srNo}/uncancel")]
+    public async Task<IActionResult> Uncancel(string srNo, [FromBody] MrnCancelRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _post.UncancelAsync(srNo, request, ct);
             if (!result.Success)
                 return BadRequest(result);
             return Ok(result);

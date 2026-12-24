@@ -43,7 +43,46 @@ public class StockAnalysisDetailResponse
 {
     public List<StockAnalysisGodownLine> Godowns { get; set; } = new();
     public List<StockAnalysisRollLine> Rolls { get; set; } = new();
+    public List<StockAnalysisSection> Sections { get; set; } = new();
     public decimal TotalKg { get; set; }
+    public decimal AtJwKg { get; set; }
+}
+
+public class StockAnalysisSection
+{
+    public string Place { get; set; } = "";
+    public decimal Kg { get; set; }
+    public string Kind { get; set; } = "godown";
+}
+
+public class StockAnalysisCellRequest
+{
+    public string CompanyName { get; set; } = "";
+    public string ItemCode { get; set; } = "";
+    public string Column { get; set; } = "";
+    public DateTime DateFrom { get; set; }
+    public DateTime DateTo { get; set; }
+    public string? RowDate { get; set; }
+    public int ReportType { get; set; } = 1;
+}
+
+public class StockAnalysisCellLine
+{
+    public string ItemCode { get; set; } = "";
+    public string Date { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string Godown { get; set; } = "";
+    public decimal Kg { get; set; }
+}
+
+public class StockAnalysisCellResponse
+{
+    public string Title { get; set; } = "";
+    public string AsOf { get; set; } = "";
+    public decimal CellKg { get; set; }
+    public decimal LineKg { get; set; }
+    public List<StockAnalysisCellLine> Lines { get; set; } = new();
+    public StockAnalysisDetailResponse? Position { get; set; }
 }
 
 public class StockRollBookCompareRequest

@@ -1,11 +1,17 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { getMrnCompanies } from "@/lib/mrn-api";
-import { saveChallanDocument, saveExportDocument, saveFibcDocument, savePackingDocument, saveSmallBagDocument, saveSubsidiaryDocument } from "@/lib/invoice-rule-api";
+import { getConsignees, getLookups, type DomesticLookups } from "@/lib/domestic-invoice-api";
+import { getSubsidiaryLookups, saveChallanDocument, saveExportDocument, savePackingDocument, saveSubsidiaryDocument } from "@/lib/invoice-rule-api";
+import { WALK_COMPANY, walkLoadDate, walkLoadSourceDate } from "@/lib/test-walk";
+import { withResetOnSave, type SavedProps } from "@/lib/reset-on-save";
+import { useWalkApply } from "@/lib/test-walk-bus";
 
 const fieldClass =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -24,29 +30,106 @@ function CompanySelect({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
-function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
+function dateValue(value: string) {
+  return value ? value.slice(0, 10) : "";
+}
+
+function Field({ label, value, onChange, placeholder, type = "text" }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: "text" | "date" }) {
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <Input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className="bg-background" />
+      <Input type={type} value={type === "date" ? dateValue(value) : value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className="bg-background" />
     </div>
   );
 }
 
-function LineGrid({ columns, rows, onChange }: { columns: { key: string; label: string }[]; rows: Line[]; onChange: (rows: Line[]) => void }) {
+type ItemOption = DomesticLookups["items"][number];
+
+function itemFill(row: Line, item: ItemOption, columns: { key: string }[], commodities: DomesticLookups["commodities"]): Line {
+  const has = (key: string) => columns.some((c) => c.key === key);
+  const next: Line = { ...row, itemCode: item.code };
+  if (has("description") && !row.description) next.description = item.name;
+  if (has("deptt")) next.deptt = item.deptt || row.deptt || "";
+  if (has("unit") && item.unit) next.unit = item.unit.toUpperCase();
+  const commodity = item.commodity ? commodities.find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase()) : undefined;
+  if (has("commodity") && commodity && !row.commodity) next.commodity = commodity.name;
+  if (has("hsn") && !row.hsn) next.hsn = commodity?.tariffHeading || item.hsn || "";
+  return next;
+}
+
+function LineGrid({ columns, rows, onChange, lookups }: {
+  columns: { key: string; label: string }[];
+  rows: Line[];
+  onChange: (rows: Line[]) => void;
+  lookups?: DomesticLookups;
+}) {
+  const items = lookups?.items ?? [];
+  const listId = useRef(`items-${Math.random().toString(36).slice(2)}`).current;
   function setCell(index: number, key: string, value: string) {
-    onChange(rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
+    onChange(rows.map((row, i) => {
+      if (i !== index) return row;
+      let next: Line = { ...row, [key]: value };
+      if (key === "itemCode") {
+        const item = items.find((option) => option.code.toLowerCase() === value.trim().toLowerCase());
+        if (item) next = itemFill(next, item, columns, lookups?.commodities ?? []);
+      }
+      if (key === "commodity") {
+        const commodity = lookups?.commodities.find((c) => c.name.toLowerCase() === value.trim().toLowerCase());
+        if (commodity && columns.some((c) => c.key === "hsn")) next.hsn = commodity.tariffHeading || next.hsn;
+      }
+      if ((key === "qty" || key === "rate") && columns.some((c) => c.key === "amount")) {
+        const qty = Number(next.qty);
+        const rate = Number(next.rate);
+        if (qty > 0 && rate > 0) next.amount = String(Math.round(qty * rate * 100) / 100);
+      }
+      return next;
+    }));
   }
+  const template = { gridTemplateColumns: `repeat(${columns.length}, minmax(7rem, 1fr))` };
   return (
     <div className="space-y-2 overflow-x-auto">
+      <div className="grid gap-2 text-xs font-medium text-muted-foreground" style={template}>
+        {columns.map((column) => <span key={column.key}>{column.label}</span>)}
+      </div>
       {rows.map((row, index) => (
-        <div key={index} className="grid gap-2" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(7rem, 1fr))` }}>
+        <div key={index} className="grid gap-2" style={template}>
           {columns.map((column) => (
-            <Input key={column.key} placeholder={column.label} value={row[column.key] ?? ""} onChange={(e) => setCell(index, column.key, e.target.value)} className="bg-background" />
+            <Input
+              key={column.key}
+              list={column.key === "itemCode" && items.length > 0 ? listId : undefined}
+              aria-label={column.label}
+              value={row[column.key] ?? ""}
+              onChange={(e) => setCell(index, column.key, e.target.value)}
+              className="bg-background"
+            />
           ))}
         </div>
       ))}
+      {items.length > 0 && (
+        <datalist id={listId}>
+          {items.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
+        </datalist>
+      )}
       <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, Object.fromEntries(columns.map((c) => [c.key, ""]))])}>Add line</Button>
+    </div>
+  );
+}
+
+function useInvoiceLookups(company: string, asOn: string) {
+  return useQuery({
+    queryKey: ["invoice-rule-lookups", company, asOn],
+    queryFn: () => getLookups(company, asOn || new Date().toISOString().slice(0, 10)),
+    enabled: Boolean(company),
+    staleTime: 5 * 60_000,
+  });
+}
+
+function BuyerChoice({ label, value, onChange, lookups }: { label: string; value: string; onChange: (v: string) => void; lookups?: DomesticLookups }) {
+  const options = [...new Set([...(lookups?.buyers ?? []), ...(lookups?.vendors ?? [])])].sort();
+  return (
+    <div className="space-y-1.5">
+      <Label>{label}</Label>
+      <Choice value={value} options={options} placeholder={`Select ${label.toLowerCase()}`} onChange={onChange} />
     </div>
   );
 }
@@ -72,7 +155,9 @@ function blankLine(columns: { key: string }[]): Line {
   return Object.fromEntries(columns.map((c) => [c.key, ""]));
 }
 
-export function ExportInvoiceForm({ againstOrder }: { againstOrder: boolean }) {
+export const ExportInvoiceForm = withResetOnSave(ExportInvoiceFormBody);
+
+function ExportInvoiceFormBody({ againstOrder, onSaved }: { againstOrder: boolean } & SavedProps) {
   const [company, setCompany] = useState("");
   const [buyer, setBuyer] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
@@ -91,6 +176,7 @@ export function ExportInvoiceForm({ againstOrder }: { againstOrder: boolean }) {
   const [updating, setUpdating] = useState(false);
   const [lines, setLines] = useState<Line[]>([blankLine(goodsColumns)]);
   const [busy, setBusy] = useState(false);
+  const lookups = useInvoiceLookups(company, invoiceDate);
 
   async function save() {
     if (!company || !buyer || !invoiceNo.trim()) {
@@ -109,6 +195,7 @@ export function ExportInvoiceForm({ againstOrder }: { againstOrder: boolean }) {
         packingListNo: packingList, previousPackingList: previousList, againstOrder, updating, lines,
       });
       toast.success(result.message);
+      onSaved();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed");
     } finally {
@@ -128,9 +215,9 @@ export function ExportInvoiceForm({ againstOrder }: { againstOrder: boolean }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
-        <Field label="Buyer" value={buyer} onChange={setBuyer} />
+        <BuyerChoice label="Buyer" value={buyer} onChange={setBuyer} lookups={lookups.data} />
         <Field label="Invoice number" value={invoiceNo} onChange={setInvoiceNo} />
-        <Field label="Invoice date" value={invoiceDate} onChange={setInvoiceDate} />
+        <Field label="Invoice date" type="date" value={invoiceDate} onChange={setInvoiceDate} />
         <Field label="Year" value={year} onChange={setYear} />
         <Field label="Buyer order number" value={orderNo} onChange={setOrderNo} />
         <Field label="Terms of payment" value={terms} onChange={setTerms} />
@@ -149,13 +236,15 @@ export function ExportInvoiceForm({ againstOrder }: { againstOrder: boolean }) {
         </label>
       )}
       {updating && <Field label="Previous packing list" value={previousList} onChange={setPreviousList} />}
-      <LineGrid columns={goodsColumns} rows={lines} onChange={setLines} />
+      <LineGrid columns={goodsColumns} rows={lines} onChange={setLines} lookups={lookups.data} />
       <Button type="button" disabled={busy} onClick={() => void save()}>Save invoice</Button>
     </div>
   );
 }
 
-export function PackingListForm() {
+export const PackingListForm = withResetOnSave(PackingListFormBody);
+
+function PackingListFormBody({ onSaved }: SavedProps) {
   const [company, setCompany] = useState("");
   const [buyer, setBuyer] = useState("");
   const [invoiceNo, setInvoiceNo] = useState("");
@@ -201,6 +290,12 @@ export function PackingListForm() {
   const [mapList, setMapList] = useState(false);
   const [lines, setLines] = useState<Line[]>([blankLine(goodsColumns)]);
   const [busy, setBusy] = useState(false);
+  const lookups = useInvoiceLookups(company, invoiceDate);
+  const consignees = useQuery({
+    queryKey: ["packing-consignees", buyer],
+    queryFn: () => getConsignees(buyer),
+    enabled: Boolean(buyer),
+  });
 
   async function save() {
     if (!company || !buyer || !invoiceNo.trim()) {
@@ -219,6 +314,7 @@ export function PackingListForm() {
         contractNature: contract, remarks, packingListNo: listNo, mapPackingList: mapList, lines,
       });
       toast.success(result.message);
+      onSaved();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed");
     } finally {
@@ -236,13 +332,13 @@ export function PackingListForm() {
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
-        <Field label="Buyer" value={buyer} onChange={setBuyer} />
+        <BuyerChoice label="Buyer" value={buyer} onChange={(next) => { setBuyer(next); setConsignee(""); setCity(""); }} lookups={lookups.data} />
         <Field label="Invoice number" value={invoiceNo} onChange={setInvoiceNo} />
-        <Field label="Invoice date" value={invoiceDate} onChange={setInvoiceDate} />
+        <Field label="Invoice date" type="date" value={invoiceDate} onChange={setInvoiceDate} />
         <Field label="Year" value={year} onChange={setYear} />
         <Field label="I/E code" value={ieCode} onChange={setIeCode} />
         <Field label="Buyer order number" value={orderNo} onChange={setOrderNo} />
-        <Field label="Order date" value={orderDate} onChange={setOrderDate} />
+        <Field label="Order date" type="date" value={orderDate} onChange={setOrderDate} />
         <Field label="Country of origin" value={origin} onChange={setOrigin} />
         <Field label="Country of final destination" value={destination} onChange={setDestination} />
         <Field label="Terms of payment" value={terms} onChange={setTerms} />
@@ -260,7 +356,14 @@ export function PackingListForm() {
         <Field label="Pallet weight" value={pallet} onChange={setPallet} />
         <Field label="Net weight" value={net} onChange={setNet} />
         <Field label="Currency" value={currency} onChange={setCurrency} />
-        <Field label="Consignee" value={consignee} onChange={setConsignee} />
+        <div className="space-y-1.5">
+          <Label>Consignee</Label>
+          <Choice value={consignee} options={(consignees.data ?? []).map((row) => row.name)} placeholder="Select consignee" onChange={(name) => {
+            setConsignee(name);
+            const row = consignees.data?.find((c) => c.name === name);
+            if (row?.city) setCity(row.city);
+          }} />
+        </div>
         <Field label="Consignee city" value={city} onChange={setCity} />
         <Field label="Notifier" value={notifier} onChange={setNotifier} />
         <Field label="HTS code" value={hts} onChange={setHts} />
@@ -282,32 +385,20 @@ export function PackingListForm() {
         <input type="checkbox" checked={mapList} onChange={(e) => setMapList(e.target.checked)} />
         Map this packing list and take it off Despatch
       </label>
-      <LineGrid columns={goodsColumns} rows={lines} onChange={setLines} />
+      <LineGrid columns={goodsColumns} rows={lines} onChange={setLines} lookups={lookups.data} />
       <Button type="button" disabled={busy} onClick={() => void save()}>Save packing list</Button>
     </div>
   );
 }
 
-const challanColumns = [
-  { key: "itemCode", label: "Item code" },
-  { key: "description", label: "Description of goods" },
-  { key: "identification", label: "Identification" },
-  { key: "qty", label: "Qty" },
-  { key: "qtyDesc", label: "Qty description" },
-  { key: "unit", label: "Unit" },
-  { key: "rate", label: "Rate" },
-  { key: "value", label: "Value" },
-  { key: "hsn", label: "Tariff / HSN" },
-  { key: "subCode", label: "Sub code" },
-  { key: "cgstRate", label: "CGST %" },
-  { key: "cgstAmt", label: "CGST" },
-  { key: "sgstRate", label: "SGST %" },
-  { key: "sgstAmt", label: "SGST" },
-  { key: "igstRate", label: "IGST %" },
-  { key: "igstAmt", label: "IGST" },
-];
+const emptyChallanLine = (): Line => ({
+  mainGroup: "", itemCode: "", description: "", identification: "", qty: "", qtyDesc: "", unit: "KGS",
+  rate: "", value: "", hsn: "", subCode: "", cgstRate: "", cgstAmt: "", sgstRate: "", sgstAmt: "", igstRate: "", igstAmt: "",
+});
 
-export function Challan5AForm() {
+export const Challan5AForm = withResetOnSave(Challan5AFormBody);
+
+function Challan5AFormBody({ onSaved }: SavedProps) {
   const [company, setCompany] = useState("");
   const [challanNo, setChallanNo] = useState("");
   const [challanDate, setChallanDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -326,8 +417,44 @@ export function Challan5AForm() {
   const [unit, setUnit] = useState("KGS");
   const [value, setValue] = useState("");
   const [remarks, setRemarks] = useState("");
-  const [lines, setLines] = useState<Line[]>([blankLine(challanColumns)]);
+  const [lines, setLines] = useState<Line[]>([emptyChallanLine(), emptyChallanLine()]);
   const [busy, setBusy] = useState(false);
+  useWalkApply([5, 107], useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setChallanNo("ZZT-JW-1");
+    setChallanDate(walkLoadDate());
+    setYear("26-27");
+    setWorker("ZZ Test Supplier");
+    setGodown("Raw Material Godown");
+    setNature("Job work");
+    setUnit("KGS");
+    setLines([
+      { ...emptyChallanLine(), itemCode: "RAW06298", qty: "1000", unit: "KGS", subCode: "1" },
+      { ...emptyChallanLine(), itemCode: "RAW06198", qty: "200", unit: "KGS", subCode: "2" },
+    ]);
+  }, []));
+  const lists = useQuery({
+    queryKey: ["challan-lists", company, challanDate],
+    queryFn: () => getLookups(company, challanDate),
+    enabled: Boolean(company),
+  });
+  const extra = useQuery({
+    queryKey: ["challan-godowns", company],
+    queryFn: () => getSubsidiaryLookups(company),
+    enabled: Boolean(company),
+  });
+  const consignees = useQuery({
+    queryKey: ["challan-consignees", worker],
+    queryFn: () => getConsignees(worker),
+    enabled: Boolean(worker),
+  });
+  const L = lists.data;
+  const parties = [...new Set([...(L?.vendors ?? []), ...(L?.buyers ?? [])])].sort();
+  const itemName = (code: string) => L?.items.find((item) => item.code === code)?.name ?? code;
+
+  function patchLine(index: number, patch: Line) {
+    setLines((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
 
   async function save() {
     if (!company || !challanNo.trim() || !worker.trim() || !nature.trim() || !godown.trim()) {
@@ -341,6 +468,7 @@ export function Challan5AForm() {
         transporter, lrNo, consignee, eway, description, qty, unit, value, remarks, lines,
       });
       toast.success(result.message);
+      onSaved();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed");
     } finally {
@@ -359,42 +487,134 @@ export function Challan5AForm() {
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
         <Field label="Challan number" value={challanNo} onChange={setChallanNo} />
-        <Field label="Challan date" value={challanDate} onChange={setChallanDate} />
-        <Field label="Year" value={year} onChange={setYear} />
-        <Field label="Job worker" value={worker} onChange={setWorker} />
-        <Field label="Godown the material leaves" value={godown} onChange={setGodown} />
+        <Field label="Challan date" type="date" value={challanDate} onChange={setChallanDate} />
+        <div className="space-y-1.5"><Label>Year</Label><Choice value={year} options={L?.years ?? []} placeholder="Select year" onChange={setYear} /></div>
+        <div className="space-y-1.5"><Label>Job worker</Label><Choice value={worker} options={parties} placeholder="Select job worker" onChange={setWorker} /></div>
+        <div className="space-y-1.5"><Label>Godown the material leaves</Label><Choice value={godown} options={extra.data?.godowns ?? []} placeholder="Select godown" onChange={setGodown} /></div>
         <Field label="Nature of processing" value={nature} onChange={setNature} />
         <Field label="Expected days" value={days} onChange={setDays} />
         <Field label="Vehicle number" value={vehicle} onChange={setVehicle} />
-        <Field label="Transporter" value={transporter} onChange={setTransporter} />
+        <div className="space-y-1.5"><Label>Transporter</Label><Choice value={transporter} options={L?.transporters ?? []} placeholder="Select transporter" onChange={setTransporter} /></div>
         <Field label="LR number" value={lrNo} onChange={setLrNo} />
-        <Field label="Consignee" value={consignee} onChange={setConsignee} />
+        <div className="space-y-1.5"><Label>Consignee</Label><Choice value={consignee} options={(consignees.data ?? []).map((row) => row.name)} placeholder="Select consignee" onChange={setConsignee} /></div>
         <Field label="E-way number" value={eway} onChange={setEway} />
-        <Field label="Description of goods" value={description} onChange={setDescription} />
+        <div className="space-y-1.5"><Label>Description of goods</Label><Choice value={description} options={(L?.commodities ?? []).map((c) => c.name)} placeholder="Select commodity" onChange={setDescription} /></div>
         <Field label="Quantity" value={qty} onChange={setQty} />
-        <Field label="Unit" value={unit} onChange={setUnit} />
+        <div className="space-y-1.5"><Label>Unit</Label><Choice value={unit} options={L?.units ?? []} placeholder="Select unit" onChange={setUnit} /></div>
         <Field label="Value" value={value} onChange={setValue} />
         <Field label="Remarks" value={remarks} onChange={setRemarks} />
       </div>
-      <LineGrid columns={challanColumns} rows={lines} onChange={setLines} />
+      <div className="space-y-2 overflow-x-auto">
+        <div className="grid min-w-[92rem] grid-cols-[10rem_14rem_12rem_8rem_6rem_7rem_6rem_5rem_6rem_7rem_5rem] gap-2 text-xs text-muted-foreground">
+          <span>Main group</span><span>Item</span><span>Description of goods</span><span>Identification</span><span>Qty</span><span>No of pkg</span><span>Unit</span><span>Rate</span><span>Value</span><span>Tariff</span><span>Sub code</span>
+        </div>
+        {lines.map((line, index) => (
+          <div key={index} className="grid min-w-[92rem] grid-cols-[10rem_14rem_12rem_8rem_6rem_7rem_6rem_5rem_6rem_7rem_5rem] gap-2">
+            <Choice value={line.mainGroup} options={L?.departments ?? []} placeholder="Group" onChange={(mainGroup) => patchLine(index, { mainGroup })} />
+            <Choice value={itemName(line.itemCode)} options={(L?.items ?? []).filter((item) => !line.mainGroup || item.deptt === line.mainGroup).map((item) => item.name)} placeholder="Item" onChange={(name) => {
+              const item = L?.items.find((row) => row.name === name);
+              const commodity = item?.commodity ? L?.commodities.find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase()) : undefined;
+              patchLine(index, {
+                itemCode: item?.code ?? "",
+                mainGroup: item?.deptt || line.mainGroup,
+                unit: item?.unit ? item.unit.toUpperCase() : line.unit,
+                description: line.description || commodity?.name || "",
+                hsn: line.hsn || commodity?.tariffHeading || item?.hsn || "",
+              });
+            }} />
+            <Choice value={line.description} options={(L?.commodities ?? []).map((c) => c.name)} placeholder="Commodity" onChange={(name) => {
+              const tax = L?.commodities.find((c) => c.name === name);
+              patchLine(index, { description: name, hsn: tax?.tariffHeading || line.hsn });
+            }} />
+            <Input placeholder="Marks" value={line.identification} onChange={(e) => patchLine(index, { identification: e.target.value })} className="bg-background" />
+            <Input placeholder="Qty" value={line.qty} onChange={(e) => patchLine(index, { qty: e.target.value })} className="bg-background" />
+            <Input placeholder="Packages" value={line.qtyDesc} onChange={(e) => patchLine(index, { qtyDesc: e.target.value })} className="bg-background" />
+            <Choice value={line.unit} options={L?.units ?? []} placeholder="Unit" onChange={(next) => patchLine(index, { unit: next })} />
+            <Input placeholder="Rate" value={line.rate} onChange={(e) => patchLine(index, { rate: e.target.value })} className="bg-background" />
+            <Input placeholder="Value" value={line.value} onChange={(e) => patchLine(index, { value: e.target.value })} className="bg-background" />
+            <Input placeholder="Tariff" value={line.hsn} onChange={(e) => patchLine(index, { hsn: e.target.value })} className="bg-background" />
+            <Input placeholder="Sub" value={line.subCode} onChange={(e) => patchLine(index, { subCode: e.target.value })} className="bg-background" />
+          </div>
+        ))}
+        <Button type="button" variant="outline" size="sm" onClick={() => setLines([...lines, emptyChallanLine()])}>Add line</Button>
+      </div>
       <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
     </div>
   );
 }
 
-const subsidiaryColumns = [
-  { key: "mainChallanNo", label: "Main challan" },
-  { key: "challanDate", label: "Challan date" },
-  { key: "commodity", label: "Commodity" },
-  { key: "hsn", label: "Heading" },
-  { key: "packages", label: "Packages" },
-  { key: "qty", label: "Qty" },
-  { key: "unit", label: "Unit" },
-  { key: "balanceQty", label: "Balance qty" },
-  { key: "itemCode", label: "Item code" },
-];
+function Choice({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ top: 0, left: 0, width: 160, maxHeight: 240 });
+  const choices = value && !options.includes(value) ? [value, ...options] : options;
 
-export function SubsidiaryChallanForm() {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const gap = 4;
+      const measured = menuRef.current?.offsetHeight ?? 0;
+      const below = window.innerHeight - rect.bottom - gap;
+      const above = rect.top - gap;
+      const openUp = measured > below && above > below;
+      const maxHeight = Math.max(80, Math.min(240, openUp ? above : below));
+      const height = Math.min(measured || maxHeight, maxHeight);
+      const width = Math.max(rect.width, 180);
+      let left = rect.left;
+      if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - 8 - width);
+      setBox({ top: openUp ? Math.max(8, rect.top - height - gap) : rect.bottom + gap, left, width, maxHeight });
+    };
+    const close = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    place();
+    document.addEventListener("mousedown", close);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, choices.length]);
+
+  return (
+    <>
+      <button ref={buttonRef} type="button" onClick={() => setOpen((current) => !current)} className={`${fieldClass} flex items-center justify-between gap-2 text-left`}>
+        <span className={`truncate ${value ? "" : "text-muted-foreground"}`}>{value || placeholder}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+      </button>
+      {open && createPortal(
+        <div ref={menuRef} className="fixed z-50 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg" style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}>
+          {choices.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nothing to choose</p>}
+          {choices.map((option) => (
+            <button key={option} type="button" className={`block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-accent ${option === value ? "bg-accent/70" : ""}`} onClick={() => { onChange(option); setOpen(false); }}>
+              {option}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+const transactionNatures = ["Inter State Sale", "Transfer of documents of title", "Depot Transfer", "Consignment to Branch/Agent", "For Job Work/Works Contract", "For Export", "Any Other"];
+
+const emptySubsidiaryLine = (): Line => ({
+  year: "", mainGroup: "", itemCode: "", mainChallanNo: "", challanDate: "", commodity: "", hsn: "", packages: "", qty: "", unit: "", balanceQty: "",
+});
+
+const subsidiaryColumns = "grid min-w-[96rem] grid-cols-[5rem_9rem_16rem_9rem_8rem_14rem_7rem_6rem_7rem_6rem_7rem] gap-2";
+
+export const SubsidiaryChallanForm = withResetOnSave(SubsidiaryChallanFormBody);
+
+function SubsidiaryChallanFormBody({ onSaved }: SavedProps) {
   const [company, setCompany] = useState("");
   const [buyer, setBuyer] = useState("");
   const [processor, setProcessor] = useState("");
@@ -421,13 +641,77 @@ export function SubsidiaryChallanForm() {
   const [licenceState, setLicenceState] = useState("");
   const [transaction, setTransaction] = useState("");
   const [origin, setOrigin] = useState("");
-  const [lines, setLines] = useState<Line[]>([blankLine(subsidiaryColumns)]);
+  const [lines, setLines] = useState<Line[]>([emptySubsidiaryLine()]);
   const [busy, setBusy] = useState(false);
+  useWalkApply([38, 134], useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setProcessor(WALK_COMPANY);
+    setBuyer("ZZ Test Supplier");
+    setGodown("Roll Material Godown");
+    setYear("26-27");
+    setIssueDate(walkLoadDate());
+    setNature("Job work");
+    setLines([{ ...emptySubsidiaryLine(), mainChallanNo: "J1", challanDate: walkLoadSourceDate(), commodity: "Laminated fabric", hsn: "392690", qty: "1000", unit: "KGS", itemCode: "WIP00023" }]);
+  }, []));
+  const lists = useQuery({
+    queryKey: ["subsidiary-lists", processor || company, issueDate],
+    queryFn: () => getLookups(processor || company, issueDate),
+    enabled: Boolean(processor || company),
+  });
+  const extra = useQuery({
+    queryKey: ["subsidiary-extra", processor || company, buyer, year],
+    queryFn: () => getSubsidiaryLookups(processor || company, buyer, year),
+    enabled: Boolean(processor || company),
+  });
+  const L = lists.data;
+  const parties = [...new Set([...(L?.vendors ?? []), ...(L?.buyers ?? [])])].sort();
+  const itemName = (code: string) => L?.items.find((item) => item.code === code)?.name ?? code;
+  const challans = extra.data?.challans ?? [];
+  const totalQty = lines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+
+  function patchLine(index: number, patch: Line) {
+    setLines((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
+
+  function pickChallan(index: number, no: string) {
+    const found = challans.find((c) => c.no === no);
+    const patch: Line = { mainChallanNo: no, challanDate: found?.date ?? "" };
+    if (found?.commodity) {
+      patch.commodity = found.commodity;
+      patch.hsn = found.heading;
+      patch.unit = found.unit.toUpperCase();
+      patch.balanceQty = String(found.balance);
+      if (found.itemCode) {
+        patch.itemCode = found.itemCode;
+        patch.mainGroup = L?.items.find((item) => item.code === found.itemCode)?.deptt ?? "";
+      }
+    }
+    patchLine(index, patch);
+  }
 
   async function save() {
     if (!company || !buyer.trim() || !processor.trim()) {
       toast.error("Company, subsidiary buyer, and processor are required.");
       return;
+    }
+    const used = lines.filter((line) => line.mainChallanNo || Number(line.qty) > 0);
+    if (used.length === 0) {
+      toast.error("Enter at least one row with a main challan and a dispatch quantity.");
+      return;
+    }
+    for (const line of used) {
+      if (!line.mainChallanNo) {
+        toast.error("Choose the main challan on every row.");
+        return;
+      }
+      if (!(Number(line.qty) > 0)) {
+        toast.error("Dispatch quantity must be positive.");
+        return;
+      }
+      if (line.balanceQty && Number(line.qty) > Number(line.balanceQty)) {
+        toast.error("Dispatch quantity must be less than balance quantity.");
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -435,9 +719,10 @@ export function SubsidiaryChallanForm() {
         companyName: company, buyer, processor, godown, year, issueDate, lrNo, lrDate, qtyDesc, remarks, vatType,
         vatPercent, vatAmount, total, nature, vehicle, transporter, place, placeDate, driverName: driver,
         driverAddress, destination, licenceNo: licence, licenceState, transactionNature: transaction,
-        placeOfOrigin: origin, lines,
+        placeOfOrigin: origin, lines: used.map((line) => ({ ...line, year })),
       });
       toast.success(result.message);
+      onSaved();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed");
     } finally {
@@ -455,126 +740,70 @@ export function SubsidiaryChallanForm() {
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
-        <Field label="Subsidiary buyer" value={buyer} onChange={setBuyer} />
-        <Field label="Processor" value={processor} onChange={setProcessor} />
-        <Field label="Godown the return lands in" value={godown} onChange={setGodown} />
-        <Field label="Year" value={year} onChange={setYear} />
-        <Field label="Date of issue" value={issueDate} onChange={setIssueDate} />
+        <div className="space-y-1.5"><Label>Processor</Label><Choice value={processor} options={L?.companies ?? []} placeholder="Select processor" onChange={setProcessor} /></div>
+        <div className="space-y-1.5"><Label>Subsidiary buyer</Label><Choice value={buyer} options={parties} placeholder="Select buyer" onChange={setBuyer} /></div>
+        <div className="space-y-1.5"><Label>Godown the return lands in</Label><Choice value={godown} options={extra.data?.godowns ?? []} placeholder="Select godown" onChange={setGodown} /></div>
+        <div className="space-y-1.5"><Label>Year</Label><Choice value={year} options={L?.years ?? []} placeholder="Select year" onChange={setYear} /></div>
+        <Field label="Date of issue" type="date" value={issueDate} onChange={setIssueDate} />
         <Field label="LR number" value={lrNo} onChange={setLrNo} />
-        <Field label="LR date" value={lrDate} onChange={setLrDate} />
+        <Field label="LR date" type="date" value={lrDate} onChange={setLrDate} />
         <Field label="Quantity description" value={qtyDesc} onChange={setQtyDesc} />
         <Field label="Remarks" value={remarks} onChange={setRemarks} />
-        <Field label="VAT / CST type" value={vatType} onChange={setVatType} />
+        <div className="space-y-1.5"><Label>VAT / CST type</Label><Choice value={vatType} options={["VAT", "CST"]} placeholder="Select type" onChange={setVatType} /></div>
         <Field label="VAT %" value={vatPercent} onChange={setVatPercent} />
         <Field label="VAT amount" value={vatAmount} onChange={setVatAmount} />
         <Field label="Total amount" value={total} onChange={setTotal} />
         <Field label="Nature of processing" value={nature} onChange={setNature} />
         <Field label="Vehicle number" value={vehicle} onChange={setVehicle} />
-        <Field label="Transporter" value={transporter} onChange={setTransporter} />
+        <div className="space-y-1.5"><Label>Transporter</Label><Choice value={transporter} options={L?.transporters ?? []} placeholder="Select transporter" onChange={setTransporter} /></div>
         <Field label="Place" value={place} onChange={setPlace} />
-        <Field label="Place date" value={placeDate} onChange={setPlaceDate} />
+        <Field label="Place date" type="date" value={placeDate} onChange={setPlaceDate} />
         <Field label="Driver name" value={driver} onChange={setDriver} />
         <Field label="Driver address" value={driverAddress} onChange={setDriverAddress} />
-        <Field label="Destination" value={destination} onChange={setDestination} />
+        <div className="space-y-1.5"><Label>Destination</Label><Choice value={destination} options={L?.destinations ?? []} placeholder="Select destination" onChange={setDestination} /></div>
         <Field label="Driver licence" value={licence} onChange={setLicence} />
-        <Field label="Licence issuing state" value={licenceState} onChange={setLicenceState} />
-        <Field label="Nature of transaction" value={transaction} onChange={setTransaction} />
-        <Field label="Place of origin" value={origin} onChange={setOrigin} />
+        <div className="space-y-1.5"><Label>Licence issuing state</Label><Choice value={licenceState} options={L?.states ?? []} placeholder="Select state" onChange={setLicenceState} /></div>
+        <div className="space-y-1.5"><Label>Nature of transaction</Label><Choice value={transaction} options={transactionNatures} placeholder="Select nature" onChange={setTransaction} /></div>
+        <div className="space-y-1.5"><Label>Place of origin</Label><Choice value={origin} options={L?.states ?? []} placeholder="Select place" onChange={setOrigin} /></div>
       </div>
-      <LineGrid columns={subsidiaryColumns} rows={lines} onChange={setLines} />
+      <div className="space-y-2 overflow-x-auto">
+        <div className={`${subsidiaryColumns} text-xs font-medium text-muted-foreground`}>
+          <span>Year</span><span>Main group</span><span>Item name</span><span>Main challan no.</span><span>Main challan date</span><span>Commodity name</span><span>T-heading</span><span>No. of pkgs</span><span>Dispatch qty</span><span>Qty unit</span><span>Balanced qty</span>
+        </div>
+        {lines.map((line, index) => (
+          <div key={index} className={subsidiaryColumns}>
+            <Input value={year} readOnly className="bg-muted/40" />
+            <Choice value={line.mainGroup} options={L?.departments ?? []} placeholder="Group" onChange={(mainGroup) => patchLine(index, { mainGroup })} />
+            <Choice value={line.itemCode ? itemName(line.itemCode) : ""} options={(L?.items ?? []).filter((item) => !line.mainGroup || item.deptt === line.mainGroup).map((item) => item.name)} placeholder="Item" onChange={(name) => {
+              const item = L?.items.find((row) => row.name === name);
+              const commodity = item?.commodity ? L?.commodities.find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase()) : undefined;
+              patchLine(index, {
+                itemCode: item?.code ?? "",
+                mainGroup: item?.deptt || line.mainGroup,
+                unit: line.unit || (item?.unit ? item.unit.toUpperCase() : ""),
+                commodity: line.commodity || commodity?.name || "",
+                hsn: line.hsn || commodity?.tariffHeading || item?.hsn || "",
+              });
+            }} />
+            <Choice value={line.mainChallanNo} options={[...new Set(challans.map((c) => c.no))]} placeholder={buyer ? "Main challan" : "Buyer first"} onChange={(no) => pickChallan(index, no)} />
+            <Input type="date" value={dateValue(line.challanDate)} readOnly className="bg-muted/40" />
+            <Choice value={line.commodity} options={(L?.commodities ?? []).map((c) => c.name)} placeholder="Commodity" onChange={(name) => {
+              const tax = L?.commodities.find((c) => c.name === name);
+              patchLine(index, { commodity: name, hsn: tax?.tariffHeading || line.hsn });
+            }} />
+            <Input value={line.hsn} readOnly className="bg-muted/40" />
+            <Input inputMode="numeric" value={line.packages} onChange={(e) => patchLine(index, { packages: e.target.value.replace(/\D/g, "") })} className="bg-background text-right" />
+            <Input inputMode="decimal" value={line.qty} onChange={(e) => patchLine(index, { qty: e.target.value.replace(/[^\d.]/g, "") })} className="bg-background text-right" />
+            <Choice value={line.unit} options={L?.units ?? []} placeholder="Unit" onChange={(unit) => patchLine(index, { unit })} />
+            <Input value={line.balanceQty} readOnly className="bg-muted/40 text-right" />
+          </div>
+        ))}
+        <div className="flex items-center gap-3">
+          <Button type="button" variant="outline" size="sm" onClick={() => setLines([...lines, emptySubsidiaryLine()])}>Add line</Button>
+          <span className="ml-auto text-sm">Total dispatch qty <strong className="tabular-nums">{totalQty.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</strong></span>
+        </div>
+      </div>
       <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
     </div>
-  );
-}
-
-const bailColumns = [
-  { key: "entryDate", label: "Date" },
-  { key: "marketingOrder", label: "Marketing order" },
-  { key: "buyerOrder", label: "Buyer order" },
-  { key: "bailNo", label: "Bail no" },
-  { key: "pieces", label: "Pieces" },
-  { key: "weight", label: "Weight" },
-  { key: "palletWt", label: "Pallet wt" },
-  { key: "coverWt", label: "Cover wt" },
-  { key: "colour", label: "Colour" },
-  { key: "itemCode", label: "Bag item" },
-  { key: "containerNo", label: "Container" },
-  { key: "deptt", label: "Department" },
-  { key: "remarks", label: "Remarks" },
-];
-
-function BagForm({ title, note, save }: { title: string; note: string; save: (body: unknown) => Promise<{ message: string }> }) {
-  const [company, setCompany] = useState("");
-  const [party, setParty] = useState("");
-  const [invoiceNo, setInvoiceNo] = useState("");
-  const [vehicle, setVehicle] = useState("");
-  const [packingList, setPackingList] = useState("");
-  const [remarks, setRemarks] = useState("");
-  const [receiving, setReceiving] = useState("");
-  const [internalMove, setInternalMove] = useState(false);
-  const [lines, setLines] = useState<Line[]>([blankLine(bailColumns)]);
-  const [busy, setBusy] = useState(false);
-
-  async function onSave() {
-    if (!company || !party.trim() || !invoiceNo.trim()) {
-      toast.error("Company, party, and invoice number are required.");
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = await save({
-        companyName: company, party, invoiceNo, vehicle, packingListNo: packingList, remarks,
-        receivingCompany: receiving, internalMove, lines,
-      });
-      toast.success(result.message);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{note}</p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="space-y-1.5"><Label>Company</Label><CompanySelect value={company} onChange={setCompany} /></div>
-        <Field label="Party" value={party} onChange={setParty} />
-        <Field label="Invoice number" value={invoiceNo} onChange={setInvoiceNo} />
-        <Field label="Vehicle number" value={vehicle} onChange={setVehicle} />
-        <Field label="Packing list number" value={packingList} onChange={setPackingList} />
-        <Field label="Remarks" value={remarks} onChange={setRemarks} />
-        <Field label="Receiving company" value={receiving} onChange={setReceiving} />
-      </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={internalMove} onChange={(e) => setInternalMove(e.target.checked)} />
-        Internal despatch
-      </label>
-      <LineGrid columns={bailColumns} rows={lines} onChange={setLines} />
-      <Button type="button" disabled={busy} onClick={() => void onSave()}>Save despatch</Button>
-    </div>
-  );
-}
-
-export function FibcDespatchForm() {
-  return (
-    <BagForm
-      title="FIBC despatch"
-      note="FrmFIBCDespatchEntry. Each bail is stored, then its weight leaves FIBC Bag Godown and the same kilograms land on Despatch."
-      save={saveFibcDocument}
-    />
-  );
-}
-
-export function SmallBagDespatchForm() {
-  return (
-    <BagForm
-      title="Small bag despatch"
-      note="FrmSmallBagBailForDespatch_New. Party, invoice, and the bail rows are stored. The weight leaves Small Bag Godown and sits on Despatch."
-      save={saveSmallBagDocument}
-    />
   );
 }

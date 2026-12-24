@@ -127,7 +127,12 @@ ORDER BY Name";
             for (var i = 0; i < colCount; i++)
             {
                 var name = response.Columns[i];
-                row[name] = reader.IsDBNull(i) ? "" : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "";
+                if (reader.IsDBNull(i))
+                    row[name] = "";
+                else if (reader.GetValue(i) is DateTime dt)
+                    row[name] = dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                else
+                    row[name] = Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "";
             }
             response.Rows.Add(row);
         } while (await reader.ReadAsync(ct));
@@ -288,11 +293,7 @@ DECLARE @wh decimal(18,3) = (
             INNER JOIN Despatch.dbo.MappPackingList mp WITH (NOLOCK)
                 ON mp.CompanyName = r.Companyname COLLATE DATABASE_DEFAULT
                AND mp.PackingListNo = r.PACKINGLISTNO COLLATE DATABASE_DEFAULT
-            INNER JOIN Despatch.dbo.Packinglist pk WITH (NOLOCK)
-                ON pk.CompanyName = mp.CompanyName COLLATE DATABASE_DEFAULT
-               AND pk.Invoice_no = mp.InvNo COLLATE DATABASE_DEFAULT
             WHERE r.Companyname = a.vCompanyName AND r.RollNO = a.vItemCode
-              AND pk.Invoice_dt IS NOT NULL
       )
 )
 SELECT
@@ -340,6 +341,8 @@ SELECT @wh AS DespatchWarehouseKg;
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
+            if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                continue;
             var place = reader.GetString(0).Trim();
             var kg = reader.GetDecimal(1);
             var note = reader.FieldCount > 2 && !reader.IsDBNull(2) ? reader.GetString(2).Trim() : null;
@@ -357,14 +360,272 @@ SELECT @wh AS DespatchWarehouseKg;
             {
                 result.Rolls.Add(new StockAnalysisRollLine
                 {
-                    Place = reader.GetString(0).Trim(),
-                    RollNo = reader.GetString(1).Trim(),
-                    Kg = reader.GetDecimal(2),
+                    Place = reader.IsDBNull(0) ? "" : reader.GetString(0).Trim(),
+                    RollNo = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim(),
+                    Kg = reader.IsDBNull(2) ? 0 : reader.GetDecimal(2),
                 });
             }
         }
 
+        await ApplyJwSectionsAsync(result, company, item, request.AsOf.Date, ct);
         return result;
+    }
+
+    public async Task<StockAnalysisCellResponse> QueryCellAsync(StockAnalysisCellRequest request, CancellationToken ct = default)
+    {
+        var company = (request.CompanyName ?? "").Trim();
+        var column = (request.Column ?? "").Trim();
+        var item = (request.ItemCode ?? "").Trim();
+        if (company.Length == 0)
+            throw new ArgumentException("Company is required.");
+        if (column.Length == 0)
+            throw new ArgumentException("Column is required.");
+        if (request.DateTo.Date < request.DateFrom.Date)
+            throw new ArgumentException("Date to is before date from.");
+
+        var day = ParseRowDate(request.RowDate);
+        var from = day ?? request.DateFrom.Date;
+        var to = day ?? request.DateTo.Date;
+        var response = new StockAnalysisCellResponse { Title = column };
+
+        if (IsOpeningColumn(column) || IsClosingColumn(column))
+        {
+            var asOf = IsOpeningColumn(column) ? from.AddDays(-1) : to;
+            response.AsOf = asOf.ToString("yyyy-MM-dd");
+            if (item.Length == 0)
+            {
+                var report = await QueryReportAsync(new StockAnalysisQueryRequest
+                {
+                    CompanyNames = new List<string> { company },
+                    DateFrom = from,
+                    DateTo = to,
+                    ReportType = 1,
+                }, ct);
+                foreach (var row in report.Rows)
+                {
+                    var code = RowText(row, "ItemCode");
+                    if (code.Length == 0 || RowText(row, "CompanyName").Contains("Total", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var kg = RowKg(row, column);
+                    if (Math.Abs(kg) < 0.0005m)
+                        continue;
+                    response.Lines.Add(new StockAnalysisCellLine
+                    {
+                        ItemCode = code,
+                        Date = asOf.ToString("yyyy-MM-dd"),
+                        Label = RowText(row, "ItemName"),
+                        Kg = kg,
+                    });
+                }
+                response.LineKg = response.Lines.Sum(l => l.Kg);
+                response.CellKg = response.LineKg;
+                return response;
+            }
+
+            var position = await QueryDetailAsync(new StockAnalysisDetailRequest
+            {
+                CompanyName = company,
+                ItemCode = item,
+                AsOf = asOf,
+            }, ct);
+            response.Position = FilterPosition(position, column);
+            response.CellKg = PositionKg(position, column);
+            response.LineKg = response.CellKg;
+            return response;
+        }
+
+        await using var connection = _database.CreateConnection();
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "dbo.SP_STOCKANALYSIS_RPT_ALL_BOOK";
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.CommandTimeout = ReportTimeoutSeconds;
+        var tvp = BuildStringArrayTvp(new[] { company });
+        var pCo = cmd.Parameters.Add("@companyname", SqlDbType.Structured);
+        pCo.Value = tvp;
+        pCo.TypeName = "dbo.StringArray";
+        cmd.Parameters.Add("@DATEFROM", SqlDbType.Date).Value = from;
+        cmd.Parameters.Add("@DATEto", SqlDbType.Date).Value = to;
+        cmd.Parameters.Add("@RptType", SqlDbType.Int).Value = 1;
+        cmd.Parameters.Add("@intOp", SqlDbType.Int).Value = 0;
+        cmd.Parameters.Add("@SkipReady", SqlDbType.Bit).Value = true;
+        cmd.Parameters.Add("@CellItem", SqlDbType.VarChar, 50).Value = item.Length == 0 ? DBNull.Value : item;
+        cmd.Parameters.Add("@CellColumn", SqlDbType.VarChar, 40).Value = column;
+        response.AsOf = from == to ? from.ToString("yyyy-MM-dd") : from.ToString("yyyy-MM-dd") + " to " + to.ToString("yyyy-MM-dd");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var kg = reader.IsDBNull(3) ? 0 : Convert.ToDecimal(reader.GetValue(3));
+            response.Lines.Add(new StockAnalysisCellLine
+            {
+                ItemCode = reader.IsDBNull(0) ? "" : reader.GetString(0).Trim(),
+                Date = reader.IsDBNull(1) ? "" : Convert.ToDateTime(reader.GetValue(1)).ToString("yyyy-MM-dd"),
+                Label = reader.IsDBNull(2) ? "" : reader.GetString(2).Trim(),
+                Godown = reader.FieldCount > 4 && !reader.IsDBNull(4) ? Convert.ToString(reader.GetValue(4))?.Trim() ?? "" : "",
+                Kg = kg,
+            });
+        }
+        response.LineKg = response.Lines.Sum(l => l.Kg);
+        response.CellKg = response.LineKg;
+        return response;
+    }
+
+    private async Task ApplyJwSectionsAsync(StockAnalysisDetailResponse result, string company, string item, DateTime asOf, CancellationToken ct)
+    {
+        var report = await QueryReportAsync(new StockAnalysisQueryRequest
+        {
+            CompanyNames = new List<string> { company },
+            DateFrom = asOf,
+            DateTo = asOf,
+            ReportType = 1,
+        }, ct);
+        var row = report.Rows.FirstOrDefault(r => RowText(r, "ItemCode").Equals(item, StringComparison.OrdinalIgnoreCase));
+        var jwOthers = row == null ? 0 : RowKg(row, "Cl.Factory JW (Others)");
+        var atJw = row == null ? 0 : RowKg(row, "Cl.At JW (Own)");
+        if (jwOthers < 0) jwOthers = 0;
+        if (atJw < 0) atJw = 0;
+
+        decimal returnQty = 0;
+        decimal jobInSelfQty = 0;
+        await using (var connection = _database.CreateConnection())
+        {
+            returnQty = await ScalarKg(connection, """
+                SELECT CAST(ISNULL(SUM(f.Qty), 0) AS decimal(18,3))
+                FROM Despatch.dbo.vw_SubChallanListMulti f WITH (NOLOCK)
+                WHERE f.ProcessorName = @co AND f.ItemCode = @ic
+                  AND CAST(f.Date AS date) <= @asof
+                  AND (ISNULL(f.iscancel, 'no') = 'no' OR ISNULL(f.iscancel, '') = '')
+                """, ct, company, item, asOf);
+            jobInSelfQty = await ScalarKg(connection, """
+                SELECT CAST(ISNULL(SUM(CASE WHEN s.unit <> 'KGS' THEN ISNULL(s.netwt, 0) ELSE ISNULL(s.AcceptedQty, 0) END), 0) AS decimal(18,3))
+                FROM storeinwards s WITH (NOLOCK)
+                INNER JOIN storeinwardspayment p WITH (NOLOCK)
+                    ON p.CompanyName = s.companyname AND p.SrNo = s.SrNo
+                WHERE s.companyname = @co AND s.ItemCode = @ic
+                  AND p.Categoryseries = 'JBIN-SE'
+                  AND ISNULL(p.Cancel, '') <> 'Cancelled'
+                  AND CAST(s.SysDate AS date) <= @asof
+                """, ct, company, item, asOf);
+        }
+
+        var returnJw = Math.Min(Math.Max(returnQty, 0), jwOthers);
+        var jobInOthers = jwOthers - returnJw;
+        var cardKg = result.Rolls.Sum(r => r.Kg);
+        var owned = result.TotalKg - jwOthers;
+        var uncardedOwned = owned - cardKg;
+        var jobInSelf = uncardedOwned > 0.05m && jobInSelfQty > 0.05m
+            ? Math.Min(uncardedOwned, jobInSelfQty)
+            : 0;
+
+        TakeFromGodowns(result.Godowns, returnJw + jobInOthers + jobInSelf);
+
+        result.Sections.Clear();
+        foreach (var godown in result.Godowns.Where(g => Math.Abs(g.Kg) > 0.001m || result.Rolls.Any(r => r.Place.Equals(g.Place, StringComparison.OrdinalIgnoreCase))))
+        {
+            godown.Note = null;
+            result.Sections.Add(new StockAnalysisSection { Place = godown.Place, Kg = godown.Kg, Kind = "godown" });
+        }
+        if (returnJw > 0.05m)
+            result.Sections.Add(new StockAnalysisSection { Place = "Return JW", Kg = returnJw, Kind = "jw" });
+        if (jobInOthers > 0.05m)
+            result.Sections.Add(new StockAnalysisSection { Place = "Job In Others", Kg = jobInOthers, Kind = "jw" });
+        if (jobInSelf > 0.05m)
+            result.Sections.Add(new StockAnalysisSection { Place = "Job In Self", Kg = jobInSelf, Kind = "jw" });
+        result.AtJwKg = atJw;
+        if (atJw > 0.05m)
+            result.Sections.Add(new StockAnalysisSection { Place = "At JW (Own)", Kg = atJw, Kind = "atjw" });
+    }
+
+    private static void TakeFromGodowns(List<StockAnalysisGodownLine> godowns, decimal amount)
+    {
+        var left = amount;
+        foreach (var godown in godowns.OrderByDescending(g => g.Kg))
+        {
+            if (left <= 0.0005m)
+                break;
+            if (godown.Kg <= 0)
+                continue;
+            var take = Math.Min(godown.Kg, left);
+            godown.Kg -= take;
+            left -= take;
+        }
+    }
+
+    private static StockAnalysisDetailResponse FilterPosition(StockAnalysisDetailResponse position, string column)
+    {
+        var filtered = new StockAnalysisDetailResponse
+        {
+            Rolls = position.Rolls,
+            TotalKg = position.TotalKg,
+            AtJwKg = position.AtJwKg,
+        };
+        var owned = column.Contains("Owned", StringComparison.OrdinalIgnoreCase);
+        var jw = column.Contains("JW (Others)", StringComparison.OrdinalIgnoreCase);
+        var atJw = column.Contains("At JW", StringComparison.OrdinalIgnoreCase);
+        foreach (var section in position.Sections)
+        {
+            if (atJw && section.Kind == "atjw")
+                filtered.Sections.Add(section);
+            else if (jw && section.Kind == "jw" && section.Place != "Job In Self")
+                filtered.Sections.Add(section);
+            else if (owned && (section.Kind == "godown" || section.Place == "Job In Self"))
+                filtered.Sections.Add(section);
+        }
+        if (owned)
+            filtered.Godowns = position.Godowns;
+        if (owned)
+            filtered.Rolls = position.Rolls;
+        else
+            filtered.Rolls = new List<StockAnalysisRollLine>();
+        return filtered;
+    }
+
+    private static decimal PositionKg(StockAnalysisDetailResponse position, string column)
+    {
+        if (column.Contains("At JW", StringComparison.OrdinalIgnoreCase))
+            return position.AtJwKg;
+        if (column.Contains("JW (Others)", StringComparison.OrdinalIgnoreCase))
+            return position.Sections.Where(s => s.Kind == "jw" && s.Place != "Job In Self").Sum(s => s.Kg);
+        return position.Sections.Where(s => s.Kind == "godown" || s.Place == "Job In Self").Sum(s => s.Kg);
+    }
+
+    private static DateTime? ParseRowDate(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0)
+            return null;
+        if (DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var iso))
+            return iso.Date;
+        if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return parsed.Date;
+        if (DateTime.TryParse(text, CultureInfo.GetCultureInfo("en-GB"), DateTimeStyles.None, out var local))
+            return local.Date;
+        throw new ArgumentException("Row date is not a date.");
+    }
+
+    private static bool IsOpeningColumn(string column) =>
+        column.StartsWith("Op.", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsClosingColumn(string column) =>
+        column.StartsWith("Cl.", StringComparison.OrdinalIgnoreCase);
+
+    private static string RowText(Dictionary<string, string> row, string key) =>
+        row.TryGetValue(key, out var value) ? value.Trim() : "";
+
+    private static decimal RowKg(Dictionary<string, string> row, string key)
+    {
+        if (!row.TryGetValue(key, out var value))
+            return 0;
+        return decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var kg) ? kg : 0;
+    }
+
+    private static async Task<decimal> ScalarKg(SqlConnection connection, string sql, CancellationToken ct, string company, string item, DateTime asOf)
+    {
+        await using var cmd = new SqlCommand(sql, connection);
+        cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = item;
+        cmd.Parameters.Add("@asof", SqlDbType.Date).Value = asOf.Date;
+        var found = await cmd.ExecuteScalarAsync(ct);
+        return found == null || found == DBNull.Value ? 0 : Convert.ToDecimal(found);
     }
 
     private static DataTable BuildStringArrayTvp(IEnumerable<string> values)

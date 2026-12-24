@@ -45,7 +45,6 @@ public class ItemWarehouseTransferService
         var pattern = q.Length > 0 ? "%" + q + "%" : null;
 
         await using var connection = _database.CreateConnection();
-        await connection.OpenAsync(ct);
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = TimeoutSeconds;
         cmd.CommandText = @"
@@ -136,7 +135,6 @@ ORDER BY rn";
             return Fail("Transfer date cannot be in the future.");
 
         await using var connection = _database.CreateConnection();
-        await connection.OpenAsync(ct);
         if (!await WarehouseTransferServiceIsDateOpen(connection, company, transferDate, ct))
             return Fail("Production entry is frozen for this date.");
 
@@ -162,6 +160,10 @@ WHERE w.companyname = @co AND w.warehousename = @wh AND w.itemcode = @ic";
                 return Fail($"{name} has insufficient stock in {from} ({stk} kg).");
             resolved.Add((code, name, qty, (line.Remarks ?? ".").Trim()));
         }
+
+        if (from.Equals(LoomWip.Godown, StringComparison.OrdinalIgnoreCase)
+            && resolved.Any(r => r.Name.Equals(LoomWip.ItemName, StringComparison.OrdinalIgnoreCase)))
+            return Fail("Loom WIP stays in Loom Godown. Loom and needle consume it there.");
 
         var packingList = "";
         var isDespatch = to.Equals("Despatch Godown", StringComparison.OrdinalIgnoreCase);
@@ -199,11 +201,15 @@ VALUES (@co, @from, @to, @ic, @in, @qty, @rm, @gid, @tid, @dt, @ir)";
                 }
 
                 await EnsureWarehouseRowAsync(connection, tx, company, to, code, ct);
+                await GodownStockAsOf.EnsureCanIssueAsync(connection, tx, company, from, code, qty, transferDate, ct, name);
                 await ApplyStockDeltaAsync(connection, tx, company, from, code, -(double)qty, ct);
                 if (isDespatch)
                     await ApplyStockDeltaAsync(connection, tx, company, "Despatch Godown", code, (double)qty, ct);
+                else
+                    await ApplyStockDeltaAsync(connection, tx, company, to, code, (double)qty, ct);
 
                 await InsertStoreOutwardsAsync(connection, tx, company, from, to, code, name, (double)qty, transferDate, ct);
+                await InsertStoreInwardsAsync(connection, tx, company, from, to, code, name, (double)qty, transferDate, ct);
 
                 if (isDespatch)
                 {
@@ -229,11 +235,18 @@ VALUES (@ic, @in, @w, 0, @dt, @inv, @rm, @co, @gid, @party, @pur, @pkt)";
                 posted++;
             }
 
+            var toLoom = from.Equals("Bobbin Godown", StringComparison.OrdinalIgnoreCase)
+                && to.Equals(LoomWip.Godown, StringComparison.OrdinalIgnoreCase);
+            if (toLoom)
+                await LoomWip.ConvertLooseTapeAsync(connection, tx, company, transferDate, ct);
+
             await tx.CommitAsync(ct);
             return new ItemWarehouseTransferExecuteResponse
             {
                 Success = true,
-                Message = "Item warehouse transfer posted.",
+                Message = toLoom
+                    ? "Item warehouse transfer posted. Tape in Loom Godown is now Loom WIP."
+                    : "Item warehouse transfer posted.",
                 LinesPosted = posted,
                 PackingListNo = isDespatch ? packingList : null,
                 GroupId = groupId,
@@ -312,12 +325,14 @@ WHERE companyname = @co AND warehousename = @wh AND itemcode = @ic";
         cmd.Transaction = tx;
         cmd.CommandText = @"
 UPDATE warehouse SET stkinhand = ROUND(ISNULL(stkinhand, 0) + @d, 2)
-WHERE companyname = @co AND warehousename = @wh AND itemcode = @ic";
+WHERE companyname = @co AND warehousename = @wh AND itemcode = @ic
+  AND (@d >= 0 OR ROUND(ISNULL(stkinhand, 0) + @d, 2) >= -0.0005)";
         cmd.Parameters.Add("@d", SqlDbType.Float).Value = delta;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = warehouse;
         cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
-        await cmd.ExecuteNonQueryAsync(ct);
+        if (await cmd.ExecuteNonQueryAsync(ct) != 1 && delta < 0)
+            throw new InvalidOperationException($"{itemCode} in {warehouse} does not have enough stock for this transfer.");
     }
 
     private static async Task InsertStoreOutwardsAsync(
@@ -334,6 +349,25 @@ VALUES (@ic, @in, @qty, dbo.GET_PROD_RATE_EBIDTA(@co, @dt, @ic, @from), @dt, @co
         cmd.Parameters.Add("@qty", SqlDbType.Float).Value = qty;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@dt", SqlDbType.Date).Value = sysdate;
+        cmd.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = from;
+        cmd.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = to;
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task InsertStoreInwardsAsync(
+        SqlConnection connection, SqlTransaction tx, string company, string from, string to,
+        string itemCode, string itemName, double qty, DateTime sysdate, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+VALUES (@ic, @in, @qty, 0, @dt, @co, @from, @to)";
+        cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
+        cmd.Parameters.Add("@in", SqlDbType.VarChar, 200).Value = itemName;
+        cmd.Parameters.Add("@qty", SqlDbType.Float).Value = qty;
+        cmd.Parameters.Add("@dt", SqlDbType.Date).Value = sysdate;
+        cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = from;
         cmd.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = to;
         await cmd.ExecuteNonQueryAsync(ct);

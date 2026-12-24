@@ -61,7 +61,21 @@ WHERE ISNULL(d.PACKINGLISTNO, '') <> ''
         SELECT 1 FROM Despatch.dbo.MappPackingList m
         WHERE m.CompanyName = d.Companyname
           AND m.PackingListNo = d.PACKINGLISTNO)
-GROUP BY d.Companyname, d.PACKINGLISTNO, d.Invno, d.Partyname, d.sysdate;
+GROUP BY d.Companyname, d.PACKINGLISTNO, d.Invno, d.Partyname, d.sysdate
+UNION ALL
+SELECT f.CompanyName,
+       f.PACKINGLISTNO,
+       f.InvNo,
+       f.PartyName,
+       MIN(f.sysdate),
+       CAST(SUM(f.Wt) AS decimal(18, 3))
+FROM dbo.FIBCDespatch f
+WHERE ISNULL(f.PACKINGLISTNO, '') <> ''
+  AND NOT EXISTS (
+        SELECT 1 FROM Despatch.dbo.MappPackingList m
+        WHERE m.CompanyName = f.CompanyName
+          AND m.PackingListNo = f.PACKINGLISTNO)
+GROUP BY f.CompanyName, f.PACKINGLISTNO, f.InvNo, f.PartyName;
 GO
 
 CREATE OR ALTER VIEW dbo.vw_PackingListAll_Pending_dtl AS

@@ -56,6 +56,10 @@ public class DomesticItemOption
     public string Name { get; set; } = "";
     public string Deptt { get; set; } = "";
     public string GroupName { get; set; } = "";
+    public string SubGroupName { get; set; } = "";
+    public string Unit { get; set; } = "";
+    public string Hsn { get; set; } = "";
+    public string Commodity { get; set; } = "";
 }
 
 public class DomesticConsigneeOption

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Search } from "lucide-react";
@@ -6,6 +6,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getLookups } from "@/lib/domestic-invoice-api";
+import { WALK_COMPANY, walkDate, walkLoadDate } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
 import { getMrnCompanies } from "@/lib/mrn-api";
 import {
   executeWarehouseTransfer,
@@ -20,6 +23,9 @@ export const Route = createFileRoute("/_app/stock/warehouse-transfer")({
 
 const fieldClass =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+const despatchPurposes = ["Sales", "Going for Job Work", "Received for Job Work", "Export"];
+const despatchTypes = ["Laminated", "UnLaminated", "Webbing", "Liner"];
 
 function monthStartIso() {
   const d = new Date();
@@ -54,6 +60,7 @@ function WarehouseTransferPage() {
   const [despatchPurpose, setDespatchPurpose] = useState("");
   const [despatchType, setDespatchType] = useState("");
   const [posting, setPosting] = useState(false);
+  const [wanted, setWanted] = useState<{ names: string[]; kgs: number[] }>({ names: [], kgs: [] });
   const [allRows, setAllRows] = useState<
     Awaited<ReturnType<typeof listWarehouseTransferRolls>>["rows"]
   >([]);
@@ -62,6 +69,13 @@ function WarehouseTransferPage() {
     queryKey: ["mrn-companies"],
     queryFn: getMrnCompanies,
     staleTime: 30 * 60_000,
+  });
+
+  const buyersQuery = useQuery({
+    queryKey: ["wh-despatch-buyers", company],
+    queryFn: () => getLookups(company, todayIso()),
+    enabled: company.length > 0 && toGodown === "Despatch Godown",
+    staleTime: 5 * 60_000,
   });
 
   const godownsQuery = useQuery({
@@ -85,6 +99,41 @@ function WarehouseTransferPage() {
     if (page === 0) setAllRows(rollsQuery.data.rows);
     else setAllRows((prev) => [...prev, ...rollsQuery.data!.rows]);
   }, [rollsQuery.data, page]);
+
+  useEffect(() => {
+    if (wanted.names.length === 0 && wanted.kgs.length === 0) return;
+    const names = new Set(wanted.names);
+    const left = [...wanted.kgs];
+    const hit = allRows.filter((row) => {
+      if (names.has(row.rollNo)) return true;
+      const index = left.findIndex((kg) => Math.abs(row.netWt - kg) < 0.05);
+      if (index < 0) return false;
+      left.splice(index, 1);
+      return true;
+    }).map((row) => row.rollNo);
+    if (hit.length > 0) setSelected(new Set(hit));
+  }, [allRows, wanted]);
+
+  const stageRolls = useCallback((from: string, to: string, rollTypeName: string, names: string[], kgs: number[], party = "", purpose = "", type = "") => {
+    setCompany(WALK_COMPANY);
+    setFromGodown(from);
+    setToGodown(to);
+    setRollType(rollTypeName);
+    setDateFrom(walkDate(-30));
+    setDateTo(walkDate());
+    setTransferDate(walkLoadDate());
+    setDespatchParty(party);
+    setDespatchPurpose(purpose);
+    setDespatchType(type);
+    setWanted({ names, kgs });
+    setPage(0);
+    setSubmitted({ companyName: WALK_COMPANY, fromGodown: from, rollType: rollTypeName, dateFrom: walkDate(-30), dateTo: walkDate() });
+  }, []);
+  useWalkApply([16, 116], useCallback(() => stageRolls("Roll Material Godown", "Lamination Godown", "Loom", ["ZZT-L-I26L-00005", "ZZT-L-I26L-00006"], []), [stageRolls]));
+  useWalkApply([25, 121], useCallback(() => stageRolls("Roll Material Godown", "FIBC Bag Godown", "Loom", ["ZZT-L-I26L-00001", "ZZT-L-I26L-00002", "ZZT-L-I26L-00003", "ZZT-L-I26L-00004"], []), [stageRolls]));
+  useWalkApply([26, 122], useCallback(() => stageRolls("Lamination Godown", "FIBC Bag Godown", "Loom", ["ZZT-L-I26L-00005L"], []), [stageRolls]));
+  useWalkApply([27, 123], useCallback(() => stageRolls("Roll Material Godown", "FIBC Bag Godown", "NeedleLoom", ["ZZT-NL-I26L-00002"], [200]), [stageRolls]));
+  useWalkApply([32, 128], useCallback(() => stageRolls("Roll Material Godown", "Despatch Godown", "Loom", ["P1-1", "P1-2", "P1-3", "P1-4"], [], "ZZ Test Buyer", "Sales", "UnLaminated"), [stageRolls]));
 
   const rows = useMemo(() => {
     const list = allRows;
@@ -134,6 +183,11 @@ function WarehouseTransferPage() {
       });
       toast.success(result.packingListNo ? `${result.message} Packing: ${result.packingListNo}` : result.message);
       setSelected(new Set());
+      setToGodown("");
+      setFilter("");
+      setDespatchParty("");
+      setDespatchPurpose("");
+      setDespatchType("");
       setNonce((n) => n + 1);
       setPage(0);
     } catch (e) {
@@ -210,7 +264,7 @@ function WarehouseTransferPage() {
           <Label>Roll type</Label>
           <select className={fieldClass} value={rollType} onChange={(e) => setRollType(e.target.value)}>
             <option value="Loom">Loom</option>
-            <option value="Needleloom">Needle Loom</option>
+            <option value="NeedleLoom">Needle Loom</option>
           </select>
         </div>
         <div className="space-y-1.5">
@@ -233,15 +287,30 @@ function WarehouseTransferPage() {
         <div className="grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-3">
           <div className="space-y-1.5">
             <Label>Party (required)</Label>
-            <Input className="bg-background" value={despatchParty} onChange={(e) => setDespatchParty(e.target.value)} />
+            <select className={fieldClass} value={despatchParty} onChange={(e) => setDespatchParty(e.target.value)}>
+              <option value="">Select party</option>
+              {(buyersQuery.data?.buyers ?? []).map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label>Purpose</Label>
-            <Input className="bg-background" value={despatchPurpose} onChange={(e) => setDespatchPurpose(e.target.value)} />
+            <select className={fieldClass} value={despatchPurpose} onChange={(e) => setDespatchPurpose(e.target.value)}>
+              <option value="">Select purpose</option>
+              {despatchPurposes.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
           </div>
           <div className="space-y-1.5">
             <Label>Type</Label>
-            <Input className="bg-background" value={despatchType} onChange={(e) => setDespatchType(e.target.value)} />
+            <select className={fieldClass} value={despatchType} onChange={(e) => setDespatchType(e.target.value)}>
+              <option value="">Select type</option>
+              {despatchTypes.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
           </div>
         </div>
       )}

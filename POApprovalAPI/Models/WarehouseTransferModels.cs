@@ -54,11 +54,65 @@ public class WarehouseTransferExecuteRequest
     public string? DespatchMainRemarks { get; set; }
 }
 
+public class FibcBailLine
+{
+    public string BailNo { get; set; } = "";
+    public double BailPcs { get; set; }
+    public double BailWt { get; set; }
+    public double PalletWt { get; set; }
+    public double AvgBagWt { get; set; }
+    public string PartyBailNo { get; set; } = "";
+}
+
+public class FibcBailChangeRequest
+{
+    public string CompanyName { get; set; } = "";
+    public string BuyerOrderNo { get; set; } = "";
+    public string BailNo { get; set; } = "";
+    public double BailWt { get; set; }
+    public int TransId { get; set; }
+}
+
+public class SmallBagBailLine
+{
+    public string BailNo { get; set; } = "";
+    public double BailPcs { get; set; }
+    public double BailWt { get; set; }
+    public double PalletWt { get; set; }
+    public double AvgBagWt { get; set; }
+}
+
+public class SmallBagBailRequest
+{
+    public string CompanyName { get; set; } = "";
+    public DateTime BailDate { get; set; }
+    public string PartyName { get; set; } = "";
+    public string BuyerOrderNo { get; set; } = "";
+    public string MarketingOrderNo { get; set; } = "";
+    public string Shift { get; set; } = "A";
+    public string Username { get; set; } = "";
+    public string FgItemCode { get; set; } = "";
+    public double WastageKg { get; set; }
+    public List<SmallBagBailLine> Lines { get; set; } = new();
+}
+
 public class FibcBailRequest
 {
     public string CompanyName { get; set; } = "";
     public double Qty { get; set; }
     public DateTime BailDate { get; set; }
+    public string PartyName { get; set; } = "";
+    public string BuyerOrderNo { get; set; } = "";
+    public string MarketingOrderNo { get; set; } = "";
+    public string Shift { get; set; } = "A";
+    public string Deptt { get; set; } = "FIBC";
+    public string Username { get; set; } = "";
+    public string SalesReturnNo { get; set; } = "";
+    public string InvoiceNo { get; set; } = "";
+    public string FromCompany { get; set; } = "";
+    public string StoreInwardNo { get; set; } = "";
+    public double WastageKg { get; set; }
+    public List<FibcBailLine> Lines { get; set; } = new();
 }
 
 public class WarehouseTransferExecuteResponse

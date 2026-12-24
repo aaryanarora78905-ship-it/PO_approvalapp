@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, Cable, ChevronLeft, Cylinder, Factory, Layers, Loader2, ScrollText, Spline } from "lucide-react";
@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
+import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
 import { plantAccessDeniedMessage, usePlantAccess } from "@/lib/plant-access-api";
 import { cn } from "@/lib/utils";
 import {
@@ -40,7 +42,7 @@ const EMPTY_MATERIALS: PlantMaterial[] = [];
 const DEFAULT_UNIT = "Plastene India Limited (Unit -II)";
 
 const PRODUCTION_TILES: { id: Exclude<EntryFamily, "consumption">; label: string; hint: string; icon: ComponentType<{ className?: string }> }[] = [
-  { id: "loom", label: "Loom", hint: "Rolls and bobbins", icon: Factory },
+  { id: "loom", label: "Loom", hint: "Rolls and Loom WIP", icon: Factory },
   { id: "needle", label: "Needle loom", hint: "Webbing rolls", icon: Cable },
   { id: "lam-rolls", label: "Lamination rolls", hint: "Unlaminated to laminated", icon: Layers },
 ];
@@ -88,21 +90,28 @@ function applyTape(rows: PlantLine[], tape: boolean) {
 export function PlantConsumptionPage({
   embedded = false,
   lockedPlant,
+  initialPlant,
+  initialDate,
+  initialCompany,
 }: {
   embedded?: boolean;
   /** When set (e.g. "Tape Plant"), skip the wizard and open that plant form. */
   lockedPlant?: string;
+  /** Desktop opens this screen on the roll date after lamination or needle save. */
+  initialPlant?: string;
+  initialDate?: string;
+  initialCompany?: string;
 } = {}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [company, setCompany] = useState(DEFAULT_UNIT);
-  const [entryDate, setEntryDate] = useState(todayIso);
+  const [company, setCompany] = useState(initialCompany || DEFAULT_UNIT);
+  const [entryDate, setEntryDate] = useState(initialDate || todayIso);
   const [searchDate, setSearchDate] = useState(todayIso);
   const [shift, setShift] = useState("A");
   const [productionType, setProductionType] = useState("Sell");
   const [timeIn, setTimeIn] = useState("08:00:00");
   const [timeOut, setTimeOut] = useState("20:00:00");
-  const [plant, setPlant] = useState(lockedPlant ?? "");
+  const [plant, setPlant] = useState(initialPlant || lockedPlant || "");
   const [plantSub, setPlantSub] = useState("");
   const [product, setProduct] = useState("");
   const [sector, setSector] = useState("");
@@ -119,6 +128,30 @@ export function PlantConsumptionPage({
   const [fabricWaste, setFabricWaste] = useState("0");
   const [lumps, setLumps] = useState("0");
   const [lines, setLines] = useState<PlantLine[]>([blankLine()]);
+  const material = (itemCode: string, grade: string, qty: string): PlantLine => ({ ...blankLine(), itemCode, grade, quality: grade, qty });
+  const loadTape = useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setEntryDate(walkLoadDate());
+    setShift("A");
+    setPlant("Tape Plant");
+    setFromWh("Raw Material Godown");
+    setToWh("Bobbin Godown");
+    setProduct("PP Tapes");
+    setWastage("50");
+    setLines([
+      material("RAW06298", "PP JINNENG HP550J", "6800"),
+      material("RAW06013", "Filler Soltex PTUFF23", "190"),
+      material("RAW06198", "UV PIL NFG 20LD", "60"),
+    ]);
+  }, []);
+  const viewCombined = useCallback((name: string) => {
+    setCompany(WALK_COMPANY);
+    setEntryDate(walkLoadDate());
+    setPlant(name);
+  }, []);
+  useWalkApply([7, 101, 104, 109], loadTape);
+  useWalkApply(18, useCallback(() => viewCombined("Lamination"), [viewCombined]));
+  useWalkApply(22, useCallback(() => viewCombined("Needle Loom"), [viewCombined]));
   const [groupSrNo, setGroupSrNo] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [branch, setBranch] = useState<EntryBranch | null>(lockedPlant ? "consumption" : null);
@@ -174,12 +207,23 @@ export function PlantConsumptionPage({
   const connected = Boolean(company) && plant.length > 0 && !lookups.isLoading && livePlants.includes(plant);
 
   useEffect(() => {
+    if (initialPlant) {
+      setBranch("consumption");
+      setFamily("consumption");
+      setPlant(initialPlant);
+      if (initialDate) {
+        setEntryDate(initialDate);
+        setSearchDate(initialDate);
+      }
+      if (initialCompany) setCompany(initialCompany);
+      return;
+    }
     if (lockedPlant) {
       setBranch("consumption");
       setFamily("consumption");
-      setPlant(lockedPlant);
+      setPlant((current) => current || lockedPlant);
     }
-  }, [lockedPlant]);
+  }, [lockedPlant, initialPlant, initialDate]);
 
   useEffect(() => {
     if (!company && shownCompanies[0]) setCompany(shownCompanies[0]);
@@ -187,11 +231,12 @@ export function PlantConsumptionPage({
 
   useEffect(() => {
     if (family !== "consumption" || lookups.isLoading || plants.length === 0) return;
-    if (lockedPlant) {
+    if (lockedPlant && !plant) {
       const match = plants.find((name) => name.toLowerCase() === lockedPlant.toLowerCase());
-      if (match && plant !== match) setPlant(match);
+      if (match) setPlant(match);
       return;
     }
+    if (lockedPlant) return;
     if (!plants.includes(plant)) setPlant(plants.find((name) => name.toLowerCase() === "tape plant") ?? plants[0]);
   }, [family, lookups.isLoading, plant, plants, lockedPlant]);
 
@@ -208,6 +253,22 @@ export function PlantConsumptionPage({
     () => [...new Set(materialRows.map((m) => m.quality))].sort(),
     [materialRows],
   );
+
+  useEffect(() => {
+    if (materialRows.length === 0) return;
+    setLines((rows) => {
+      let changed = false;
+      const next = rows.map((row) => {
+        if (!row.itemCode) return row;
+        const match = materialRows.find((m) => m.itemCode === row.itemCode);
+        if (!match) return row;
+        if (row.quality === match.quality && row.grade === match.grade && row.stock === match.stock) return row;
+        changed = true;
+        return { ...row, quality: match.quality, grade: match.grade, stock: match.stock };
+      });
+      return changed ? next : rows;
+    });
+  }, [materialRows, lines]);
   const buyerRow = lookups.data?.buyers.find((b) => b.name === buyer);
   const orders = buyerRow?.orders ?? [];
   const invoices = orders.find((o) => o.orderNo === orderNo)?.invoices ?? [];
@@ -319,15 +380,6 @@ export function PlantConsumptionPage({
     setFamily(next);
   }
 
-  function openLaminationConsumption() {
-    const match = plants.find((name) => name.toLowerCase() === "lamination");
-    if (!match) return;
-    setBranch("consumption");
-    setFamily("consumption");
-    setPlant(match);
-    clearForm();
-  }
-
   const step: 1 | 2 | 3 = branch == null ? 1 : family == null ? 2 : 3;
   const productionLabel = PRODUCTION_TILES.find((tile) => tile.id === family)?.label;
 
@@ -377,8 +429,8 @@ export function PlantConsumptionPage({
           ppBags: PP.has(line.quality.trim()) ? num(line.ppBags) : 0,
         })),
       });
-      setGroupSrNo(saved.groupSrNo);
       toast.success(`Saved. Group ${saved.groupSrNo}`);
+      clearForm();
       await queryClient.invalidateQueries({ queryKey: ["plant-recent"] });
       await queryClient.invalidateQueries({ queryKey: ["plant-materials"] });
     } catch (err) {
@@ -566,7 +618,7 @@ export function PlantConsumptionPage({
 
       {family === "loom" && <LoomPanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} onSaved={() => undefined} />}
       {family === "needle" && <NeedlePanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} />}
-      {family === "lam-rolls" && <LaminationPanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} onContinue={openLaminationConsumption} />}
+      {family === "lam-rolls" && <LaminationPanel date={entryDate} shift={shift} company={company} userName={user?.username ?? ""} />}
 
       {family === "consumption" && plant && (
       <>
@@ -575,6 +627,9 @@ export function PlantConsumptionPage({
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">{plant || "Consumption"}</p>
           <h2 className="text-lg font-semibold tracking-tight">{plantHint(plant)}</h2>
           <div className="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-4">
+            <Field label="Plant">
+              <Pick value={plant} onChange={setPlant} options={plants} placeholder="Plant" />
+            </Field>
             <Field label="Plant sub name">
               <Pick value={plantSub} onChange={setPlantSub} options={setup.data?.subs ?? []} placeholder="Sub name" />
             </Field>
@@ -643,9 +698,7 @@ export function PlantConsumptionPage({
 
         <div className="space-y-3 border-t border-border/70 p-3 md:hidden">
           {lines.map((line, index) => {
-            const grades = materialRows.filter(
-              (m) => m.quality === line.quality && (m.stock > 0 || m.grade === line.grade),
-            );
+            const grades = materialRows.filter((m) => m.quality === line.quality);
             const pp = PP.has(line.quality.trim());
             const qtyLocked = isTape && ((pp && num(line.ppBags) > 0) || (bagWeight > 0 && !pp));
             return (
@@ -727,9 +780,7 @@ export function PlantConsumptionPage({
             </thead>
             <tbody>
               {lines.map((line) => {
-                const grades = materialRows.filter(
-                  (m) => m.quality === line.quality && (m.stock > 0 || m.grade === line.grade),
-                );
+                const grades = materialRows.filter((m) => m.quality === line.quality);
                 const pp = PP.has(line.quality.trim());
                 const qtyLocked = isTape && ((pp && num(line.ppBags) > 0) || (bagWeight > 0 && !pp));
                 return (

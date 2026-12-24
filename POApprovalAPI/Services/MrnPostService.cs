@@ -46,7 +46,7 @@ ORDER BY v.FirmName";
         await using (var cmd = connection.CreateCommand())
         {
             cmd.CommandText = @"
-SELECT ItemCode, ItemName, ISNULL(Unit, '')
+SELECT ItemCode, ItemName, ISNULL(Unit, ''), ISNULL(CAST(hsncode AS varchar(50)), ''), CAST(ISNULL(Rate, 0) AS decimal(18,2))
 FROM Item WITH (NOLOCK)
 WHERE CompanyName = @co
 ORDER BY ItemCode";
@@ -61,6 +61,8 @@ ORDER BY ItemCode";
                     ItemName = r.GetString(1).Trim(),
                     Unit = r.GetString(2).Trim(),
                     LoomType = LoomTypeFor(code),
+                    Hsn = r.GetString(3).Trim(),
+                    Rate = r.GetDecimal(4),
                 });
             }
         }
@@ -174,6 +176,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co)
                 NetWt = l.NetWt,
                 Rate = l.Rate,
                 IndentSubCode = string.IsNullOrWhiteSpace(l.IndentSubCode) ? spec.IndentSubCode : l.IndentSubCode.Trim(),
+                JobworkCode = l.JobworkCode,
                 GodownName = string.IsNullOrWhiteSpace(l.GodownName) ? headerGodown : l.GodownName.Trim(),
                 Purpose = l.Purpose,
                 LineRemarks = l.LineRemarks,
@@ -264,7 +267,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co)
                         continue;
                     var rollGodown = lines.FirstOrDefault(l => string.Equals(l.ItemCode, code, StringComparison.OrdinalIgnoreCase))?.GodownName ?? godown;
                     await InsertOutsideRollAsync(connection, tx, loom, company, party, bill, sr, user, billDate, code, roll, ct);
-                    await InsertRollMoveAsync(connection, tx, company, roll.RollNo!.Trim(), code, loom, rollGodown, roll.NetWt, user, ct);
+                    await InsertRollMoveAsync(connection, tx, company, roll.RollNo!.Trim(), code, loom, rollGodown, roll.NetWt, user, billDate, ct);
                 }
             }
 
@@ -304,11 +307,12 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co)
         try
         {
             string godown;
+            DateTime receiptDate;
             await using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
-SELECT TOP 1 ISNULL(GodownName, ''), ISNULL(Cancel, '')
+SELECT TOP 1 ISNULL(GodownName, ''), ISNULL(Cancel, ''), CAST(ISNULL(BillDate, sysdate) AS date)
 FROM storeinwardspayment WITH (UPDLOCK)
 WHERE SrNo = @sr AND CompanyName = @co";
                 cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
@@ -325,6 +329,7 @@ WHERE SrNo = @sr AND CompanyName = @co";
                     return Fail("This MRN is already cancelled.");
                 }
                 godown = r.GetString(0).Trim();
+                receiptDate = r.GetDateTime(2).Date;
             }
 
             var lines = new List<(string Code, string Unit, double Qty, string Name)>();
@@ -343,15 +348,29 @@ FROM storeinwards WHERE SrNo = @sr AND companyname = @co";
 
             foreach (var line in lines)
             {
+                if (!MrnGodownStock.IsStoreBook(godown))
+                {
+                    try
+                    {
+                        await GodownStockAsOf.EnsureCanIssueAsync(
+                            connection, tx, company, godown, line.Code, (decimal)line.Qty, receiptDate, ct, line.Name);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        await tx.RollbackAsync(ct);
+                        return Fail(ex.Message);
+                    }
+                }
                 await MrnGodownStock.ApplyStockDeltaAsync(connection, tx, company, line.Code, line.Unit, godown, -line.Qty, ct);
                 await using var cmd = connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = @"
 INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
-VALUES (@ic, @name, @qty, 0, GETDATE(), @co, @from, 'Stock Adjustment')";
+VALUES (@ic, @name, @qty, 0, @dt, @co, @from, 'Stock Adjustment')";
                 cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = line.Code;
                 cmd.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = line.Name;
                 cmd.Parameters.Add("@qty", SqlDbType.Float).Value = line.Qty;
+                cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = receiptDate;
                 cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
                 cmd.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = godown;
                 await cmd.ExecuteNonQueryAsync(ct);
@@ -385,14 +404,105 @@ VALUES (@ic, @name, @qty, 0, GETDATE(), @co, @from, 'Stock Adjustment')";
 
         await using var connection = _database.CreateConnection();
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "UPDATE storeinwardspayment SET BillDate = @d WHERE SrNo = @sr AND CompanyName = @co";
+        cmd.CommandText = request.ChallanDate == null
+            ? "UPDATE storeinwardspayment SET BillDate = @d WHERE SrNo = @sr AND CompanyName = @co"
+            : "UPDATE storeinwardspayment SET BillDate = @d, ChallanDate = @c WHERE SrNo = @sr AND CompanyName = @co";
         cmd.Parameters.Add("@d", SqlDbType.DateTime).Value = request.BillDate.Value.Date;
+        if (request.ChallanDate != null)
+            cmd.Parameters.Add("@c", SqlDbType.DateTime).Value = request.ChallanDate.Value.Date;
         cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         var n = await cmd.ExecuteNonQueryAsync(ct);
         if (n == 0)
             return Fail("MRN not found for this company.");
-        return new MrnPostResult { Success = true, SrNo = sr, Message = "Bill date updated on " + sr + "." };
+        return new MrnPostResult { Success = true, SrNo = sr, Message = "Bill date and challan date updated on " + sr + "." };
+    }
+
+    public async Task<MrnPostResult> UncancelAsync(string srNo, MrnCancelRequest request, CancellationToken ct = default)
+    {
+        var sr = (srNo ?? "").Trim();
+        var company = (request.CompanyName ?? "").Trim();
+        if (sr.Length == 0 || company.Length == 0)
+            return Fail("MRN number and company are required.");
+
+        await using var connection = _database.CreateConnection();
+        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
+        try
+        {
+            string godown;
+            DateTime receiptDate;
+            await using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+SELECT TOP 1 ISNULL(GodownName, ''), ISNULL(Cancel, ''), CAST(ISNULL(BillDate, sysdate) AS date)
+FROM storeinwardspayment WITH (UPDLOCK)
+WHERE SrNo = @sr AND CompanyName = @co";
+                cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                if (!await r.ReadAsync(ct))
+                {
+                    await tx.RollbackAsync(ct);
+                    return Fail("MRN not found for this company.");
+                }
+                if (!r.GetString(1).Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    await tx.RollbackAsync(ct);
+                    return Fail("This MRN is not cancelled.");
+                }
+                godown = r.GetString(0).Trim();
+                receiptDate = r.GetDateTime(2).Date;
+            }
+
+            var lines = new List<(string Code, string Unit, double Qty, string Name)>();
+            await using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+SELECT ItemCode, ISNULL(Unit, ''), ISNULL(AcceptedQty, 0), ISNULL(ItemName, '')
+FROM storeinwards WHERE SrNo = @sr AND companyname = @co";
+                cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                    lines.Add((r.GetString(0).Trim(), r.GetString(1).Trim(), Convert.ToDouble(r.GetValue(2)), r.GetString(3).Trim()));
+            }
+
+            foreach (var line in lines)
+            {
+                await MrnGodownStock.ApplyStockDeltaAsync(connection, tx, company, line.Code, line.Unit, godown, line.Qty, ct);
+                await using var cmd = connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+VALUES (@ic, @name, @qty, 0, @dt, @co, 'Stock Adjustment', @to)";
+                cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = line.Code;
+                cmd.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = line.Name;
+                cmd.Parameters.Add("@qty", SqlDbType.Float).Value = line.Qty;
+                cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = receiptDate;
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                cmd.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = godown;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE storeinwardspayment SET Cancel = '' WHERE SrNo = @sr AND CompanyName = @co";
+                cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
+                cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+            return new MrnPostResult { Success = true, SrNo = sr, Message = "MRN " + sr + " uncancelled. Stock was put back." };
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
+        }
     }
 
     private static MrnPostResult Fail(string message) => new() { Success = false, Message = message };
@@ -765,14 +875,14 @@ VALUES (@roll, @net, @co, @dt, @party, @bill, @ic, @sr, @user)";
     }
 
     private static async Task InsertRollMoveAsync(
-        SqlConnection connection, SqlTransaction tx, string company, string roll, string item, string loom, string godown, double net, string user, CancellationToken ct)
+        SqlConnection connection, SqlTransaction tx, string company, string roll, string item, string loom, string godown, double net, string user, DateTime billDate, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = @"
 INSERT INTO Prod_RMD_InOut
     (vCompanyName, iQty, vFromGodown, vToGodown, vItemCode, vItemName, dSysdate, vUserName, vType, vStatus, fPendingQty, dModifyDate, FGITEMCODE)
-VALUES (@co, @net, '', @to, @roll, @roll, GETDATE(), @user, @loom, 'Approved', @net, GETDATE(), @ic)";
+VALUES (@co, @net, '', @to, @roll, @roll, @dt, @user, @loom, 'Approved', @net, @dt, @ic)";
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@net", SqlDbType.Float).Value = net;
         cmd.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = godown;
@@ -780,6 +890,7 @@ VALUES (@co, @net, '', @to, @roll, @roll, GETDATE(), @user, @loom, 'Approved', @
         cmd.Parameters.Add("@user", SqlDbType.VarChar, 50).Value = user;
         cmd.Parameters.Add("@loom", SqlDbType.VarChar, 20).Value = loom;
         cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = item;
+        cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = billDate.Date;
         await cmd.ExecuteNonQueryAsync(ct);
     }
 }

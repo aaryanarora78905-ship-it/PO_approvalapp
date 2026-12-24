@@ -131,6 +131,18 @@ public class PlantProductionController : ControllerBase
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 
+    [HttpGet("lamination/materials")]
+    public async Task<IActionResult> LaminationMaterials([FromQuery] string company, [FromQuery] string? username, CancellationToken ct)
+    {
+        try
+        {
+            await _access.EnsureCanAccessLoomAsync(username, requireCreate: false, ct);
+            return Ok(await _service.GetLaminationMaterialsAsync(company, ct));
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
     [HttpGet("lamination/recent")]
     public async Task<IActionResult> LaminationRecent(
         [FromQuery] string company,
@@ -158,6 +170,22 @@ public class PlantProductionController : ControllerBase
         catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
         catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
         catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpGet("needle")]
+    public async Task<IActionResult> Needle(
+        [FromQuery] string company,
+        [FromQuery] DateTime date,
+        [FromQuery] string? username,
+        CancellationToken ct)
+    {
+        try
+        {
+            await _access.EnsureCanAccessLoomAsync(username, requireCreate: false, ct);
+            return Ok(await _service.GetNeedleSetupAsync(company, date, ct));
+        }
+        catch (UnauthorizedAccessException ex) { return StatusCode(403, new { message = ex.Message }); }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     }
 

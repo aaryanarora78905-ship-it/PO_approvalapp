@@ -36,6 +36,8 @@ public class LoomSaveRequest
     public string Shift { get; set; } = "A";
     public int? RecordLogId { get; set; }
     public List<LoomRollRequest> Rolls { get; set; } = new();
+    public decimal WastageKg { get; set; }
+    public string WastageBobbin { get; set; } = "";
 }
 
 public class NeedleRollRequest
@@ -63,6 +65,7 @@ public class NeedleSaveRequest
     public DateTime EntryDate { get; set; }
     public string Shift { get; set; } = "A";
     public List<NeedleRollRequest> Rolls { get; set; } = new();
+    public decimal WastageKg { get; set; }
 }
 
 public class LaminationRollRequest
@@ -102,6 +105,17 @@ public class LaminationSaveRequest
     public DateTime EntryDate { get; set; }
     public string Shift { get; set; } = "A";
     public List<LaminationRollRequest> Rolls { get; set; } = new();
+    public List<LaminationMaterialRequest> Materials { get; set; } = new();
+    public decimal Wastage { get; set; }
+    public decimal FabricTrim { get; set; }
+    public decimal FabricWaste { get; set; }
+    public decimal LumpsWastage { get; set; }
+}
+
+public class LaminationMaterialRequest
+{
+    public string ItemCode { get; set; } = "";
+    public decimal Qty { get; set; }
 }
 
 public class ProductionDeleteRequest

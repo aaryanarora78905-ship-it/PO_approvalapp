@@ -21,10 +21,35 @@ export type StockAnalysisRollLine = {
   kg: number;
 };
 
+export type StockAnalysisSection = {
+  place: string;
+  kg: number;
+  kind: string;
+};
+
 export type StockAnalysisDetailResponse = {
   godowns: StockAnalysisGodownLine[];
   rolls: StockAnalysisRollLine[];
+  sections: StockAnalysisSection[];
   totalKg: number;
+  atJwKg: number;
+};
+
+export type StockAnalysisCellLine = {
+  itemCode: string;
+  date: string;
+  label: string;
+  godown: string;
+  kg: number;
+};
+
+export type StockAnalysisCellResponse = {
+  title: string;
+  asOf: string;
+  cellKg: number;
+  lineKg: number;
+  lines: StockAnalysisCellLine[];
+  position: StockAnalysisDetailResponse | null;
 };
 
 function str(v: unknown): string {
@@ -111,9 +136,13 @@ export async function queryStockAnalysisDetail(
   const payload = (await response.json()) as Record<string, unknown>;
   if (!response.ok) throw new Error(str(payload.message) || "Stock detail failed");
 
+  return readDetail(payload);
+}
+
+function readDetail(payload: Record<string, unknown>): StockAnalysisDetailResponse {
   const godRaw = (payload.godowns ?? payload.Godowns ?? []) as Array<Record<string, unknown>>;
   const rollRaw = (payload.rolls ?? payload.Rolls ?? []) as Array<Record<string, unknown>>;
-
+  const secRaw = (payload.sections ?? payload.Sections ?? []) as Array<Record<string, unknown>>;
   return {
     godowns: godRaw.map((g) => ({
       place: str(g.place ?? g.Place),
@@ -125,6 +154,50 @@ export async function queryStockAnalysisDetail(
       rollNo: str(r.rollNo ?? r.RollNo),
       kg: num(r.kg ?? r.Kg),
     })),
+    sections: secRaw.map((s) => ({
+      place: str(s.place ?? s.Place),
+      kg: num(s.kg ?? s.Kg),
+      kind: str(s.kind ?? s.Kind) || "godown",
+    })),
     totalKg: num(payload.totalKg ?? payload.TotalKg),
+    atJwKg: num(payload.atJwKg ?? payload.AtJwKg),
+  };
+}
+
+export async function queryStockAnalysisCell(
+  filters: {
+    companyName: string;
+    itemCode: string;
+    column: string;
+    dateFrom: string;
+    dateTo: string;
+    rowDate?: string;
+    reportType: StockAnalysisReportType;
+  },
+  signal?: AbortSignal,
+): Promise<StockAnalysisCellResponse> {
+  const response = await fetch(getApiUrl("/api/stock-analysis/cell"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal,
+    body: JSON.stringify(filters),
+  });
+  const payload = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) throw new Error(str(payload.message) || "Cell detail failed");
+  const lineRaw = (payload.lines ?? payload.Lines ?? []) as Array<Record<string, unknown>>;
+  const positionRaw = (payload.position ?? payload.Position) as Record<string, unknown> | null;
+  return {
+    title: str(payload.title ?? payload.Title),
+    asOf: str(payload.asOf ?? payload.AsOf),
+    cellKg: num(payload.cellKg ?? payload.CellKg),
+    lineKg: num(payload.lineKg ?? payload.LineKg),
+    lines: lineRaw.map((line) => ({
+      itemCode: str(line.itemCode ?? line.ItemCode),
+      date: str(line.date ?? line.Date),
+      label: str(line.label ?? line.Label),
+      godown: str(line.godown ?? line.Godown),
+      kg: num(line.kg ?? line.Kg),
+    })),
+    position: positionRaw ? readDetail(positionRaw) : null,
   };
 }

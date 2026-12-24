@@ -144,6 +144,23 @@ public class StockAnalysisController : ControllerBase
         }
     }
 
+    [HttpPost("cell")]
+    public async Task<IActionResult> Cell([FromBody] StockAnalysisCellRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _service.QueryCellAsync(request, ct));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpPost("detail")]
     public async Task<IActionResult> Detail([FromBody] StockAnalysisDetailRequest request, CancellationToken ct)
     {

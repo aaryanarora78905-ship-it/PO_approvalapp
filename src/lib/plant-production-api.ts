@@ -238,6 +238,14 @@ export function deleteLoom(body: unknown) {
   }).then((r) => read<{ ok: boolean }>(r));
 }
 
+export function getNeedleSetup(company: string, date: string, username?: string | null) {
+  const params: Record<string, string> = { company, date };
+  if (username?.trim()) params.username = username.trim();
+  return fetch(getApiUrl(`/api/plant-production/needle?${q(params)}`)).then((r) =>
+    read<{ fgItems: LoomFgItem[]; nextRollNo?: string }>(r),
+  );
+}
+
 export function saveNeedle(body: unknown) {
   return fetch(getApiUrl("/api/plant-production/needle/save"), {
     method: "POST",
@@ -288,12 +296,22 @@ export function getLaminationRolls(company: string, date: string, username?: str
   );
 }
 
+export function getLaminationMaterials(company: string, username?: string | null) {
+  const params: Record<string, string> = { company };
+  if (username?.trim()) params.username = username.trim();
+  return fetch(getApiUrl(`/api/plant-production/lamination/materials?${q(params)}`)).then((r) =>
+    read<{ godown: string; items: { itemCode: string; item: string; stock: number }[] }>(r),
+  );
+}
+
 export function saveLamination(body: unknown) {
   return fetch(getApiUrl("/api/plant-production/lamination/save"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  }).then((r) => read<{ rolls: { transId: number; rollNo: string }[]; source: number; laminated: number }>(r));
+  }).then((r) =>
+    read<{ rolls: { transId: number; rollNo: string }[]; source: number; laminated: number; material: number; wastage: number }>(r),
+  );
 }
 
 export function getLaminationRecent(company: string, date: string, username?: string | null) {

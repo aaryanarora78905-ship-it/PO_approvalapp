@@ -31,6 +31,8 @@ public class MrnItemOption
     public string ItemName { get; set; } = "";
     public string Unit { get; set; } = "";
     public string LoomType { get; set; } = "";
+    public string Hsn { get; set; } = "";
+    public decimal Rate { get; set; }
 }
 
 public class MrnPostLine
@@ -138,6 +140,7 @@ public class MrnBillDateRequest
 {
     public string? CompanyName { get; set; }
     public DateTime? BillDate { get; set; }
+    public DateTime? ChallanDate { get; set; }
 }
 
 public class MrnCancelRequest

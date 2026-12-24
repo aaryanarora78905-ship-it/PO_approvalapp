@@ -46,6 +46,7 @@ import { formatBadgeCount, useApprovalInbox, type InboxKind } from "@/hooks/useA
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { GlobalCommandPalette, SearchTrigger } from "@/components/GlobalCommandPalette";
 import { AssistantShellSkeleton } from "@/components/chat/AssistantShellSkeleton";
+import { TestWalkDock } from "@/components/test-walk/TestWalkDock";
 import {
   allowedPathsFor,
   BILL_PAYMENT_ENTRY_ENABLED,
@@ -89,6 +90,7 @@ type AppPath =
   | "/stock/lamination"
   | "/stock/needle"
   | "/stock/fibc-bailing"
+  | "/stock/small-bag-bailing"
   | "/rm-reports"
   | "/company-inventory"
   | "/pending-payment"
@@ -582,6 +584,12 @@ export function AppShell() {
       label: "FIBC bailing",
       match: (p) => p.startsWith("/stock/fibc-bailing"),
     },
+    {
+      to: "/stock/small-bag-bailing",
+      icon: Package,
+      label: "Small bag bailing",
+      match: (p) => p.startsWith("/stock/small-bag-bailing"),
+    },
   ];
 
   const accountNav: NavItem[] = [
@@ -715,6 +723,7 @@ export function AppShell() {
         <main className="h-full w-full overflow-hidden" id="main-content">
           {assistantLoading ? <AssistantShellSkeleton /> : <Outlet />}
         </main>
+        <TestWalkDock />
       </div>
     );
   }
@@ -1038,6 +1047,7 @@ export function AppShell() {
       ) : null}
 
       {!restricted ? <GlobalCommandPalette /> : null}
+      <TestWalkDock />
     </div>
   );
 }

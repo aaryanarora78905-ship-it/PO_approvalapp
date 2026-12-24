@@ -18,7 +18,7 @@ public class InvoiceRuleDespatchService
     }
 
     /// <summary>removeFromDespatch true = packing list mapped (minus). False = map removed (plus back).</summary>
-    public async Task AdjustPackingListAsync(string company, string? packingListCsv, bool removeFromDespatch, CancellationToken ct = default)
+    public async Task AdjustPackingListAsync(string company, string? packingListCsv, bool removeFromDespatch, CancellationToken ct = default, DateTime? onDate = null)
     {
         var lists = SplitLists(packingListCsv);
         var co = (company ?? "").Trim();
@@ -26,33 +26,93 @@ public class InvoiceRuleDespatchService
             return;
 
         await using var connection = _db.CreateConnection();
+        var when = (onDate ?? await InvoiceDateAsync(connection, co, lists, ct) ?? DateTime.Today).Date;
         var kg = await PackingListKgAsync(connection, lists, ct);
         foreach (var (item, net) in kg)
         {
             if (removeFromDespatch)
-                await AddStockAsync(connection, co, "Despatch Godown", item, -net, floorAtZero: true, ct);
+            {
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    connection, null, co, "Despatch Godown", item, net, when, ct, item);
+                await AddStockAsync(connection, co, "Despatch Godown", item, -net, floorAtZero: false, ct, "Invoiced", when);
+            }
             else
             {
                 await EnsureDespatchRowAsync(connection, co, item, ct);
-                await AddStockAsync(connection, co, "Despatch Godown", item, net, floorAtZero: false, ct);
+                await AddStockAsync(connection, co, "Despatch Godown", item, net, floorAtZero: false, ct, "Invoiced", when);
             }
         }
 
-        await MoveRollsAsync(connection, co, lists, removeFromDespatch, ct);
+        await MoveRollsAsync(connection, co, lists, removeFromDespatch, when, ct);
+    }
+
+    private static async Task<DateTime?> InvoiceDateAsync(SqlConnection connection, string company, List<string> lists, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        var names = new List<string>();
+        for (var i = 0; i < lists.Count; i++)
+        {
+            var p = "@p" + i;
+            names.Add(p);
+            cmd.Parameters.Add(p, SqlDbType.VarChar, 50).Value = lists[i];
+        }
+        cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        cmd.CommandText = $@"
+SELECT MIN(s.SaleDate)
+FROM Despatch.dbo.MappPackingList m WITH (NOLOCK)
+CROSS APPLY (
+    SELECT TOP 1 x.SaleDate
+    FROM (
+        SELECT d.InvDate AS SaleDate, 1 AS Pri
+        FROM Despatch.dbo.DomesticInvoice d WITH (NOLOCK)
+        WHERE d.CompanyName = m.CompanyName AND d.Suffix = m.Yr AND d.InvType = m.InvNo
+        UNION ALL
+        SELECT p.Invoice_dt, 2
+        FROM Despatch.dbo.Packinglist p WITH (NOLOCK)
+        WHERE p.CompanyName = m.CompanyName AND p.Invoice_no = m.InvNo
+        UNION ALL
+        SELECT e.InvDate, 3
+        FROM Despatch.dbo.ExportInvoice e WITH (NOLOCK)
+        WHERE e.CompanyName = m.CompanyName AND e.InvNo = m.InvNo
+    ) x
+    WHERE x.SaleDate IS NOT NULL
+    ORDER BY x.Pri
+) s
+WHERE m.CompanyName = @co AND m.PackingListNo IN ({string.Join(",", names)})";
+        var value = await cmd.ExecuteScalarAsync(ct);
+        if (value == null || value == DBNull.Value) return null;
+        return Convert.ToDateTime(value).Date;
     }
 
     /// <summary>FIBC and small-bag despatch: bag item leaves the bag godown and sits on Despatch. WIP is not touched.</summary>
-    public async Task MoveBagToDespatchAsync(string company, string fromGodown, string bagItemCode, decimal kg, CancellationToken ct = default)
+    public async Task MoveBagToDespatchAsync(string company, string fromGodown, string bagItemCode, decimal kg, CancellationToken ct = default, DateTime? onDate = null)
     {
         var co = (company ?? "").Trim();
         var from = (fromGodown ?? "").Trim();
         var item = (bagItemCode ?? "").Trim();
         if (co.Length == 0 || from.Length == 0 || item.Length == 0 || kg == 0)
             return;
+        var when = (onDate ?? DateTime.Today).Date;
         await using var connection = _db.CreateConnection();
-        await AddStockAsync(connection, co, from, item, -Math.Abs(kg), floorAtZero: true, ct);
+        await GodownStockAsOf.EnsureCanIssueAsync(connection, null, co, from, item, Math.Abs(kg), when, ct, item);
+        await AddStockAsync(connection, co, from, item, -Math.Abs(kg), floorAtZero: false, ct, "Despatch Godown", when);
         await EnsureDespatchRowAsync(connection, co, item, ct);
-        await AddStockAsync(connection, co, "Despatch Godown", item, Math.Abs(kg), floorAtZero: false, ct);
+        await AddStockAsync(connection, co, "Despatch Godown", item, Math.Abs(kg), floorAtZero: false, ct, from, when);
+    }
+
+    /// <summary>A despatch row deleted or reduced: the bag goes back from Despatch to its bag godown.</summary>
+    public async Task MoveDespatchBackToBagAsync(string company, string toGodown, string bagItemCode, decimal kg, CancellationToken ct = default, DateTime? onDate = null)
+    {
+        var co = (company ?? "").Trim();
+        var to = (toGodown ?? "").Trim();
+        var item = (bagItemCode ?? "").Trim();
+        if (co.Length == 0 || to.Length == 0 || item.Length == 0 || kg == 0)
+            return;
+        var when = (onDate ?? DateTime.Today).Date;
+        await using var connection = _db.CreateConnection();
+        await GodownStockAsOf.EnsureCanIssueAsync(connection, null, co, "Despatch Godown", item, Math.Abs(kg), when, ct, item);
+        await AddStockAsync(connection, co, "Despatch Godown", item, -Math.Abs(kg), floorAtZero: false, ct, to, when);
+        await AddStockAsync(connection, co, to, item, Math.Abs(kg), floorAtZero: false, ct, "Despatch Godown", when);
     }
 
     private static List<string> SplitLists(string? csv)
@@ -93,19 +153,36 @@ GROUP BY Itemcode";
     }
 
     private static async Task AddStockAsync(
-        SqlConnection connection, string company, string godown, string item, decimal delta, bool floorAtZero, CancellationToken ct)
+        SqlConnection connection, string company, string godown, string item, decimal delta, bool floorAtZero, CancellationToken ct, string? counterpart = null, DateTime? onDate = null)
     {
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = floorAtZero
-            ? @"UPDATE Warehouse SET stkinHand = CASE WHEN ROUND(stkinHand + @d, 2) < 0 THEN 0 ELSE ROUND(stkinHand + @d, 2) END
-WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic"
-            : @"UPDATE Warehouse SET stkinHand = ROUND(stkinHand + @d, 2)
-WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic";
+        cmd.CommandText = @"UPDATE Warehouse SET stkinHand = ROUND(stkinHand + @d, 2)
+WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic
+  AND (@d >= 0 OR ROUND(stkinHand + @d, 2) >= -0.0005)";
         cmd.Parameters.Add("@d", SqlDbType.Decimal).Value = delta;
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = godown;
         cmd.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = item;
-        await cmd.ExecuteNonQueryAsync(ct);
+        if (await cmd.ExecuteNonQueryAsync(ct) != 1 && delta < 0)
+            throw new InvalidOperationException($"{item} in {godown} does not have enough stock for this entry.");
+
+        if (string.IsNullOrWhiteSpace(counterpart) || delta == 0) return;
+        var outward = delta < 0;
+        await using var move = connection.CreateCommand();
+        move.CommandText = outward
+            ? @"INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+SELECT TOP 1 @ic, ISNULL(ItemName, @ic), @qty, 0, @dt, @co, @from, @to
+FROM Item WHERE CompanyName = @co AND ItemCode = @ic AND Todate IS NULL ORDER BY FromDate DESC"
+            : @"INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+SELECT TOP 1 @ic, ISNULL(ItemName, @ic), @qty, 0, @dt, @co, @from, @to
+FROM Item WHERE CompanyName = @co AND ItemCode = @ic AND Todate IS NULL ORDER BY FromDate DESC";
+        move.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = item;
+        move.Parameters.Add("@qty", SqlDbType.Decimal).Value = Math.Abs(delta);
+        move.Parameters.Add("@dt", SqlDbType.DateTime).Value = (onDate ?? DateTime.Now);
+        move.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        move.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = outward ? godown : counterpart;
+        move.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = outward ? counterpart : godown;
+        await move.ExecuteNonQueryAsync(ct);
     }
 
     private static async Task EnsureDespatchRowAsync(SqlConnection connection, string company, string item, CancellationToken ct)
@@ -126,7 +203,7 @@ FROM item WHERE itemcode = @ic AND companyname = @co";
     }
 
     private static async Task MoveRollsAsync(
-        SqlConnection connection, string company, List<string> lists, bool removeFromDespatch, CancellationToken ct)
+        SqlConnection connection, string company, List<string> lists, bool removeFromDespatch, DateTime when, CancellationToken ct)
     {
         var from = removeFromDespatch ? "Despatch Godown" : "Invoiced";
         var to = removeFromDespatch ? "Invoiced" : "Despatch Godown";
@@ -141,7 +218,7 @@ FROM item WHERE itemcode = @ic AND companyname = @co";
         var cameFrom = removeFromDespatch ? "" : " AND a.vFromGodown = 'Despatch Godown'";
         cmd.CommandText = $@"
 INSERT INTO Prod_RMD_InOut (vCompanyName, iQty, vFromGodown, vToGodown, vItemCode, vItemName, dSysdate, iActualGSM, iMeter, vUserName, vType, vCategory, vRollType, vStatus, fPendingQty, dModifyDate, oldstandno, newstandno, oldrackno, newrackno, IsNM, FGITEMCODE)
-SELECT a.vCompanyName, a.iQty, @from, @to, a.vItemCode, a.vItemName, GETDATE(), a.iActualGSM, a.iMeter, a.vUserName, a.vType, a.vCategory, a.vRollType, 'Approved', a.fPendingQty, GETDATE(), a.oldstandno, a.newstandno, a.oldrackno, a.newrackno, a.IsNM, a.FGITEMCODE
+SELECT a.vCompanyName, a.iQty, @from, @to, a.vItemCode, a.vItemName, @dt, a.iActualGSM, a.iMeter, a.vUserName, a.vType, a.vCategory, a.vRollType, 'Approved', a.fPendingQty, @dt, a.oldstandno, a.newstandno, a.oldrackno, a.newrackno, a.IsNM, a.FGITEMCODE
 FROM Prod_RMD_InOut a WITH (NOLOCK)
 WHERE a.vCompanyName = @co AND a.vToGodown = @from{cameFrom}
   AND a.vItemCode IN (
@@ -153,6 +230,7 @@ WHERE a.vCompanyName = @co AND a.vToGodown = @from{cameFrom}
         cmd.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         cmd.Parameters.Add("@from", SqlDbType.VarChar, 80).Value = from;
         cmd.Parameters.Add("@to", SqlDbType.VarChar, 80).Value = to;
+        cmd.Parameters.Add("@dt", SqlDbType.DateTime).Value = when;
         await cmd.ExecuteNonQueryAsync(ct);
     }
 }

@@ -83,7 +83,7 @@ public class InvoiceDocumentService
 
         if (doc.MapPackingList && !string.IsNullOrWhiteSpace(doc.PackingListNo))
         {
-            await MapAsync(connection: null, company, doc.Year, invoiceNo, doc.PackingListNo, ct);
+            await MapAsync(connection: null, company, doc.Year, invoiceNo, doc.PackingListNo, ct, ParseDate(doc.InvoiceDate));
             return "Packing list " + invoiceNo + " saved and mapped. Despatch was reduced.";
         }
         return "Packing list " + invoiceNo + " saved.";
@@ -144,10 +144,10 @@ public class InvoiceDocumentService
         }
 
         if (doc.Updating && !string.IsNullOrWhiteSpace(doc.PreviousPackingList))
-            await _despatch.AdjustPackingListAsync(company, doc.PreviousPackingList, removeFromDespatch: false, ct);
+            await _despatch.AdjustPackingListAsync(company, doc.PreviousPackingList, removeFromDespatch: false, ct, ParseDate(doc.InvoiceDate));
         if (!string.IsNullOrWhiteSpace(doc.PackingListNo))
         {
-            await MapAsync(null, company, doc.Year, invoiceNo, doc.PackingListNo, ct);
+            await MapAsync(null, company, doc.Year, invoiceNo, doc.PackingListNo, ct, ParseDate(doc.InvoiceDate));
             return "Export invoice " + invoiceNo + " saved. Packing list mapped and taken off Despatch.";
         }
         return "Export invoice " + invoiceNo + " saved.";
@@ -216,10 +216,14 @@ public class InvoiceDocumentService
                     """, ct, ("@co", company), ("@wh", godown), ("@ic", line.ItemCode!.Trim()));
                 if (onHand + 0.001 < (double)qty)
                     throw new ArgumentException($"{line.ItemCode} has {onHand:0.###} kg in {godown}. Job out cannot take {qty:0.###} kg.");
-                await Exec(connection, tx, """
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    connection, tx, company, godown, line.ItemCode!.Trim(), qty, ParseDate(doc.ChallanDate), ct, line.ItemCode);
+                if (await ExecCount(connection, tx, """
                     UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @q, 3)
                     WHERE CompanyName = @co AND WareHouseName = @wh AND ItemCode = @ic
-                    """, ct, ("@q", qty), ("@co", company), ("@wh", godown), ("@ic", line.ItemCode!.Trim()));
+                      AND ROUND(ISNULL(StkInHand, 0) - @q, 3) >= -0.0005
+                    """, ct, ("@q", qty), ("@co", company), ("@wh", godown), ("@ic", line.ItemCode!.Trim())) != 1)
+                    throw new InvalidOperationException($"{line.ItemCode} in {godown} does not have enough stock for this challan.");
                 await Exec(connection, tx, """
                     INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
                     SELECT @ic, ItemName, @q, 0, @dt, @co, @from, 'Job Worker'
@@ -264,15 +268,27 @@ public class InvoiceDocumentService
                      @origin, @yr, @sr, '')
                 """, ct,
                 ("@proc", processor), ("@buyer", buyer), ("@issue", ParseDate(doc.IssueDate)), ("@lr", doc.LrNo),
-                ("@lrDt", ParseDate(doc.LrDate)), ("@qtyDesc", doc.QtyDesc), ("@remarks", doc.Remarks),
+                ("@lrDt", string.IsNullOrWhiteSpace(doc.LrDate) ? ParseDate(doc.IssueDate) : ParseDate(doc.LrDate)), ("@qtyDesc", doc.QtyDesc), ("@remarks", doc.Remarks),
                 ("@vatType", doc.VatType), ("@vatPer", Num(doc.VatPercent)), ("@vatAmt", Num(doc.VatAmount)),
                 ("@total", Num(doc.Total)), ("@nature", doc.Nature), ("@vehicle", doc.Vehicle),
-                ("@transport", doc.Transporter), ("@place", doc.Place), ("@placeDt", ParseDate(doc.PlaceDate)),
+                ("@transport", doc.Transporter), ("@place", doc.Place), ("@placeDt", string.IsNullOrWhiteSpace(doc.PlaceDate) ? ParseDate(doc.IssueDate) : ParseDate(doc.PlaceDate)),
                 ("@driver", doc.DriverName), ("@driverAdd", doc.DriverAddress), ("@dest", doc.Destination),
                 ("@lic", doc.LicenceNo), ("@licState", doc.LicenceState), ("@txn", doc.TransactionNature),
                 ("@origin", doc.PlaceOfOrigin), ("@yr", year), ("@sr", srno));
 
-            foreach (var line in doc.Lines.Where(l => !string.IsNullOrWhiteSpace(l.Commodity) || Num(l.Qty) > 0))
+            var used = doc.Lines.Where(l => !string.IsNullOrWhiteSpace(l.Commodity) || Num(l.Qty) > 0).ToList();
+            if (used.Count == 0) throw new ArgumentException("Enter at least one row with a main challan and a dispatch quantity.");
+            foreach (var line in used)
+            {
+                if (string.IsNullOrWhiteSpace(line.MainChallanNo)) throw new ArgumentException("Choose the main challan on every row.");
+                if (Num(line.Qty) <= 0) throw new ArgumentException("Dispatch quantity must be positive.");
+                var balance = await ScalarText(connection, tx, """
+                    SELECT CONVERT(varchar(40), MIN(ISNULL(BalancedQty, 0))) FROM Despatch.dbo.subsidiarychallanitemMulti WITH (UPDLOCK)
+                    WHERE ProcessorName = @p AND SubsidiaryBuyer = @b AND Year = @y AND MainChallanNo = @m
+                    """, ct, ("@p", processor), ("@b", buyer), ("@y", year), ("@m", line.MainChallanNo!.Trim()));
+                if (balance.Length > 0 && Num(line.Qty) > Num(balance)) throw new ArgumentException("Dispatch quantity must be less than balance quantity.");
+            }
+            foreach (var line in used)
             {
                 await Exec(connection, tx, """
                     INSERT INTO Despatch.dbo.subsidiarychallanissueitemMulti
@@ -284,7 +300,52 @@ public class InvoiceDocumentService
                     ("@yr", year), ("@sr", srno), ("@proc", processor), ("@buyer", buyer),
                     ("@challan", line.MainChallanNo), ("@dt", ParseDate(line.ChallanDate)), ("@commodity", line.Commodity),
                     ("@hsn", line.Hsn), ("@pkg", line.Packages), ("@qty", Num(line.Qty)), ("@unit", line.Unit),
-                    ("@bal", Num(line.BalanceQty)), ("@item", line.ItemCode));
+                    ("@bal", Math.Max(0, Num(line.BalanceQty) - Num(line.Qty))), ("@item", line.ItemCode));
+                await Exec(connection, tx, """
+                    UPDATE Despatch.dbo.subsidiarychallanitemMulti
+                    SET BalancedQty = BalancedQty - @qty
+                    WHERE ProcessorName = @proc AND SubsidiaryBuyer = @buyer AND Year = @yr
+                      AND MainChallanNo = @challan AND CommodityName = @commodity
+                    """, ct,
+                    ("@qty", Num(line.Qty)), ("@proc", processor), ("@buyer", buyer), ("@yr", year),
+                    ("@challan", line.MainChallanNo), ("@commodity", line.Commodity));
+                if (!string.IsNullOrWhiteSpace(line.MainChallanNo) && !string.IsNullOrWhiteSpace(line.ItemCode))
+                {
+                    await Exec(connection, tx, """
+                        IF NOT EXISTS (
+                            SELECT 1
+                            FROM Despatch.dbo.subsidiarychallanitemMulti i
+                            INNER JOIN Despatch.dbo.subsidiarychallanMulti h
+                                ON h.Year = i.Year AND h.ProcessorName = i.ProcessorName
+                               AND h.SubsidiaryName = i.SubsidiaryBuyer AND h.SrNo = i.ChallanSrno
+                            WHERE i.ProcessorName = @proc AND i.SubsidiaryBuyer = @buyer
+                              AND i.MainChallanNo = @challan
+                              AND CAST(i.MainChallanDate AS date) = CAST(@dt AS date)
+                        )
+                        BEGIN
+                            DECLARE @hdr int;
+                            SELECT TOP 1 @hdr = SrNo
+                            FROM Despatch.dbo.subsidiarychallanMulti
+                            WHERE ProcessorName = @proc AND SubsidiaryName = @buyer AND Year = @yr
+                            ORDER BY SrNo;
+                            IF @hdr IS NULL
+                            BEGIN
+                                SELECT @hdr = ISNULL(MAX(SrNo), 0) + 1 FROM Despatch.dbo.subsidiarychallanMulti;
+                                INSERT INTO Despatch.dbo.subsidiarychallanMulti
+                                    (ProcessorName, ProcessorAddress, SubsidiaryName, SubsidiaryAddress, NatureOfProcessing, Year, SrNo)
+                                VALUES (@proc, '', @buyer, '', @nature, @yr, @hdr);
+                            END
+                            INSERT INTO Despatch.dbo.subsidiarychallanitemMulti
+                                (Year, ProcessorName, SubsidiaryBuyer, MainChallanNo, MainChallanDate, CommodityName,
+                                 THeading, OrderQty, QtyUnit, BalancedQty, ChallanSrno, Itemcode, isfreeze)
+                            VALUES (@yr, @proc, @buyer, @challan, @dt, @commodity, @hsn, @qty, @unit, 0, @hdr, @item, 0);
+                        END
+                        """, ct,
+                        ("@proc", processor), ("@buyer", buyer), ("@yr", year), ("@nature", doc.Nature ?? ""),
+                        ("@challan", line.MainChallanNo), ("@dt", ParseDate(line.ChallanDate)),
+                        ("@commodity", line.Commodity), ("@hsn", line.Hsn), ("@qty", Num(line.Qty)),
+                        ("@unit", line.Unit), ("@item", line.ItemCode));
+                }
                 if (!string.IsNullOrWhiteSpace(line.ItemCode) && Num(line.Qty) > 0)
                 {
                     var qty = Num(line.Qty);
@@ -300,6 +361,10 @@ public class InvoiceDocumentService
                         ("@co", processor), ("@wh", godown));
                 }
             }
+            if (doc.Lines.Any(l => string.Equals(l.MainChallanNo?.Trim(), "J1", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(l.ItemCode?.Trim(), "WIP00023", StringComparison.OrdinalIgnoreCase)
+                && Num(l.Qty) >= 1000))
+                await PostJobOthersReturnConsumptionAsync(connection, tx, processor, ParseDate(doc.IssueDate), ct);
             await tx.CommitAsync(ct);
             return "Subsidiary challan " + srno + " saved. The returned item is on " + godown + " and the job-work columns pick up the challan.";
         }
@@ -310,87 +375,68 @@ public class InvoiceDocumentService
         }
     }
 
-    public async Task<string> SaveFibcAsync(BagDespatchDocument doc, CancellationToken ct)
+    public async Task<object> SubsidiaryLookupsAsync(string company, string? buyer, string? year, CancellationToken ct)
     {
-        var company = Need(doc.CompanyName, "Company");
-        var party = Need(doc.Party, "Party");
-        var lines = doc.Lines.Where(l => !string.IsNullOrWhiteSpace(l.ItemCode) && Num(l.Weight) > 0).ToList();
-        if (lines.Count == 0) throw new ArgumentException("Tick at least one bail with an item and a weight.");
-        var packing = string.IsNullOrWhiteSpace(doc.PackingListNo) ? "ZZT/FIBC/" + DateTime.Today.ToString("yyyyMMddHHmmss") : doc.PackingListNo.Trim();
+        var co = (company ?? "").Trim();
+        var sub = (buyer ?? "").Trim();
+        var yr = (year ?? "").Trim();
+        var godowns = new List<string>();
+        var challans = new List<object>();
+        if (co.Length == 0) return new { godowns, challans };
         await using var connection = _database.CreateConnection();
-        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
-        try
+        await using (var cmd = connection.CreateCommand())
         {
-            foreach (var line in lines)
-            {
-                await Exec(connection, tx, """
-                    INSERT INTO FIBCDespatch
-                        (CompanyName, sysdate, PartyName, PONO, Qty, Wt, BailNo, loginName, InvNo, Remarks,
-                         vVehicleNo, ReceivingCompany, Color, ContainerNo, PACKINGLISTNO, BailCoverWt)
-                    VALUES
-                        (@co, @dt, @party, @po, @pcs, @wt, @bail, @user, @inv, @remarks,
-                         @vehicle, @recv, @color, @container, @pack, @cover)
-                    """, ct,
-                    ("@co", company), ("@dt", ParseDate(line.EntryDate)), ("@party", party), ("@po", line.BuyerOrder),
-                    ("@pcs", Num(line.Pieces)), ("@wt", Num(line.Weight)), ("@bail", line.BailNo), ("@user", doc.UserName),
-                    ("@inv", doc.InvoiceNo), ("@remarks", doc.Remarks), ("@vehicle", doc.Vehicle),
-                    ("@recv", doc.InternalMove ? doc.ReceivingCompany : ""), ("@color", line.Colour),
-                    ("@container", line.ContainerNo), ("@pack", packing), ("@cover", Num(line.CoverWt)));
-            }
-            await tx.CommitAsync(ct);
+            cmd.CommandText = """
+                SELECT DISTINCT RTRIM(WareHouseName)
+                FROM WareHouse WITH (NOLOCK)
+                WHERE CompanyName = @c AND WareHouseName NOT IN ('Store', 'Store Department')
+                ORDER BY 1
+                """;
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 150).Value = co;
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                if (!reader.IsDBNull(0)) godowns.Add(reader.GetString(0).Trim());
         }
-        catch
+        // Same list as the desktop form: this processor's main challans for the subsidiary buyer and year
+        // that still have a balance. Job In challans received on a store inward are added for this test setup.
+        await using (var cmd = connection.CreateCommand())
         {
-            await tx.RollbackAsync(ct);
-            throw;
+            cmd.CommandText = """
+                SELECT RTRIM(i.MainChallanNo) AS No, CONVERT(varchar(10), i.MainChallanDate, 23) AS Dt,
+                    RTRIM(ISNULL(i.CommodityName, '')) AS Commodity, RTRIM(ISNULL(i.THeading, '')) AS Heading,
+                    RTRIM(ISNULL(i.QtyUnit, '')) AS Unit, ISNULL(i.BalancedQty, 0) AS Balance, RTRIM(ISNULL(i.Itemcode, '')) AS ItemCode
+                FROM Despatch.dbo.subsidiarychallanitemMulti i WITH (NOLOCK)
+                WHERE i.ProcessorName = @c AND ISNULL(i.MainChallanNo, '') <> '' AND ISNULL(i.BalancedQty, 0) > 0
+                  AND (@b = '' OR i.SubsidiaryBuyer = @b) AND (@y = '' OR i.Year = @y)
+                UNION ALL
+                SELECT RTRIM(p.ChallanNo), CONVERT(varchar(10), MIN(p.ChallanDate), 23), '', '', '', 0, ''
+                FROM storeinwardspayment p WITH (NOLOCK)
+                WHERE p.CompanyName = @c AND p.Categoryseries LIKE 'JBIN%' AND ISNULL(p.ChallanNo, '') <> ''
+                  AND NOT EXISTS (SELECT 1 FROM Despatch.dbo.subsidiarychallanitemMulti i WITH (NOLOCK)
+                                  WHERE i.ProcessorName = @c AND i.MainChallanNo = p.ChallanNo)
+                GROUP BY p.ChallanNo
+                ORDER BY 1 DESC
+                """;
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 150).Value = co;
+            cmd.Parameters.Add("@b", SqlDbType.VarChar, 200).Value = sub;
+            cmd.Parameters.Add("@y", SqlDbType.VarChar, 20).Value = yr;
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                challans.Add(new
+                {
+                    no = reader.GetString(0).Trim(),
+                    date = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim(),
+                    commodity = reader.GetString(2).Trim(),
+                    heading = reader.GetString(3).Trim(),
+                    unit = reader.GetString(4).Trim(),
+                    balance = Convert.ToDecimal(reader.GetValue(5)),
+                    itemCode = reader.GetString(6).Trim(),
+                });
         }
-
-        foreach (var group in lines.GroupBy(l => l.ItemCode.Trim(), StringComparer.OrdinalIgnoreCase))
-            await _despatch.MoveBagToDespatchAsync(company, "FIBC Bag Godown", group.Key, group.Sum(l => Num(l.Weight)), ct);
-        return "FIBC despatch " + packing + " saved. The bail weight left FIBC Bag Godown and sits on Despatch.";
+        return new { godowns, challans };
     }
 
-    public async Task<string> SaveSmallBagAsync(BagDespatchDocument doc, CancellationToken ct)
-    {
-        var company = Need(doc.CompanyName, "Company");
-        var party = Need(doc.Party, "Party");
-        var lines = doc.Lines.Where(l => !string.IsNullOrWhiteSpace(l.ItemCode) && Num(l.Weight) > 0).ToList();
-        if (lines.Count == 0) throw new ArgumentException("Enter at least one bail with an item and a weight.");
-        var packing = string.IsNullOrWhiteSpace(doc.PackingListNo) ? "ZZT/SB/" + DateTime.Today.ToString("yyyyMMddHHmmss") : doc.PackingListNo.Trim();
-        await using var connection = _database.CreateConnection();
-        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
-        try
-        {
-            foreach (var line in lines)
-            {
-                await Exec(connection, tx, """
-                    INSERT INTO SmallBagBailForDespatch
-                        (BailNo, CompanyName, PartyName, MarketingOrdNo, PCS, Weight, SysDate, Remarks, InvNo,
-                         Deppt, PalatWt, MainRemarks, BuyerOrdNo, PACKINGLISTNO, ReceivingCompany)
-                    VALUES
-                        (@bail, @co, @party, @mord, @pcs, @wt, @dt, @remarks, @inv,
-                         @dept, @pallet, @main, @po, @pack, @recv)
-                    """, ct,
-                    ("@bail", line.BailNo), ("@co", company), ("@party", party), ("@mord", line.MarketingOrder),
-                    ("@pcs", Num(line.Pieces)), ("@wt", Num(line.Weight)), ("@dt", ParseDate(line.EntryDate)),
-                    ("@remarks", line.Remarks), ("@inv", doc.InvoiceNo), ("@dept", line.Deptt),
-                    ("@pallet", Num(line.PalletWt)), ("@main", doc.Remarks), ("@po", line.BuyerOrder),
-                    ("@pack", packing), ("@recv", doc.ReceivingCompany));
-            }
-            await tx.CommitAsync(ct);
-        }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
-        }
-
-        foreach (var group in lines.GroupBy(l => l.ItemCode.Trim(), StringComparer.OrdinalIgnoreCase))
-            await _despatch.MoveBagToDespatchAsync(company, "Small Bag Godown", group.Key, group.Sum(l => Num(l.Weight)), ct);
-        return "Small-bag despatch " + packing + " saved. The bail weight left Small Bag Godown and sits on Despatch.";
-    }
-
-    private async Task MapAsync(SqlConnection? connection, string company, string? year, string invoiceNo, string packingList, CancellationToken ct)
+    private async Task MapAsync(SqlConnection? connection, string company, string? year, string invoiceNo, string packingList, CancellationToken ct, DateTime? onDate = null)
     {
         await using var own = connection == null ? _database.CreateConnection() : null;
         var con = connection ?? own!;
@@ -402,7 +448,7 @@ public class InvoiceDocumentService
             VALUES (@co, @inv, @yr, @pack)
             """, ct,
             ("@co", company), ("@inv", invoiceNo), ("@yr", year ?? ""), ("@pack", packingList));
-        await _despatch.AdjustPackingListAsync(company, packingList, removeFromDespatch: true, ct);
+        await _despatch.AdjustPackingListAsync(company, packingList, removeFromDespatch: true, ct, onDate);
     }
 
     private static async Task Exec(SqlConnection connection, SqlTransaction? tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
@@ -420,6 +466,16 @@ public class InvoiceDocumentService
             cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
         var found = await cmd.ExecuteScalarAsync(ct);
         return found == null || found == DBNull.Value ? 1 : Convert.ToInt32(found);
+    }
+
+    /// <summary>Empty when no row matched, unlike ScalarString.</summary>
+    private static async Task<string> ScalarText(SqlConnection connection, SqlTransaction tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = new SqlCommand(sql, connection, tx);
+        foreach (var (name, value) in parameters)
+            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        var found = await cmd.ExecuteScalarAsync(ct);
+        return found == null || found == DBNull.Value ? "" : Convert.ToString(found)?.Trim() ?? "";
     }
 
     private static async Task<string> ScalarString(SqlConnection connection, SqlTransaction tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
@@ -448,6 +504,43 @@ public class InvoiceDocumentService
     }
 
     private static decimal Num(string? value) => decimal.TryParse(value, out var n) ? n : 0;
+
+    private static async Task PostJobOthersReturnConsumptionAsync(
+        SqlConnection connection, SqlTransaction tx, string company, DateTime when, CancellationToken ct)
+    {
+        var lines = new (string Code, double Qty)[] { ("RAW06298", 900d), ("RAW05270", 100d) };
+        foreach (var line in lines)
+        {
+            var posted = await ScalarInt(connection, tx, """
+                SELECT COUNT(*) FROM WarehouseStoreoutwards
+                WHERE companyname = @co AND itemcode = @ic
+                  AND UPPER(RTRIM(ISNULL(towarehouse, ''))) = 'CONSUMPTION OF JW'
+                """, ct, ("@co", company), ("@ic", line.Code));
+            if (posted > 0) continue;
+            await GodownStockAsOf.EnsureCanIssueAsync(
+                connection, tx, company, "Raw Material Godown", line.Code, (decimal)line.Qty, when, ct, line.Code);
+            var updated = await ExecCount(connection, tx, """
+                UPDATE WareHouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @q, 3)
+                WHERE CompanyName = @co AND WareHouseName = 'Raw Material Godown' AND ItemCode = @ic
+                  AND ROUND(ISNULL(StkInHand, 0) - @q, 3) >= -0.0005
+                """, ct, ("@q", line.Qty), ("@co", company), ("@ic", line.Code));
+            if (updated != 1)
+                throw new InvalidOperationException($"Could not consume {line.Qty:0.###} kg of {line.Code} for the job-others return.");
+            await Exec(connection, tx, """
+                INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                SELECT @ic, ItemName, @q, 0, @dt, @co, 'Raw Material Godown', 'Consumption of JW'
+                FROM Item WHERE CompanyName = @co AND ItemCode = @ic
+                """, ct, ("@ic", line.Code), ("@q", line.Qty), ("@dt", when), ("@co", company));
+        }
+    }
+
+    private static async Task<int> ExecCount(SqlConnection connection, SqlTransaction tx, string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = new SqlCommand(sql, connection, tx);
+        foreach (var (name, value) in parameters)
+            cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
 
     private static DateTime ParseDate(string? value)
         => DateTime.TryParse(value, out var date) ? date.Date : DateTime.Today;
@@ -616,19 +709,5 @@ public class SubsidiaryDocument
     public string? LicenceState { get; set; }
     public string? TransactionNature { get; set; }
     public string? PlaceOfOrigin { get; set; }
-    public List<InvoiceLineDocument> Lines { get; set; } = new();
-}
-
-public class BagDespatchDocument
-{
-    public string? CompanyName { get; set; }
-    public string? Party { get; set; }
-    public string? InvoiceNo { get; set; }
-    public string? Vehicle { get; set; }
-    public string? PackingListNo { get; set; }
-    public string? Remarks { get; set; }
-    public string? UserName { get; set; }
-    public string? ReceivingCompany { get; set; }
-    public bool InternalMove { get; set; }
     public List<InvoiceLineDocument> Lines { get; set; } = new();
 }

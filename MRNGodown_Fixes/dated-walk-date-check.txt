@@ -1,0 +1,573 @@
+﻿GRID COLS: CompanyName | MainGroup | ItemCode | SubGroupName | Op.Factory Owned | Op.Factory JW (Others) | Op.At JW (Own) | Branch Tfr Recd | Purchase | Warehouse Inwards | Recd from JW (Own) | Recd For JW (Others) | Sales | Br Transfer Sent | Sent for JW (Own) | Return JW(Others) | Total Production Own+JW | Total Consumption Own+JW | Production at JW | Consumption At JW | Production Of JW | Consumption Of JW | Stock Adjustment Entry | Net Production Own | Net Consumption Own | Cl.Factory Owned | Cl.Factory JW (Others) | Cl.At JW (Own)
+DTL 15-Dec PP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec LDPE total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Filler total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec UV total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec LLDPE total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec LoomWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Fabric total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 15-Dec Wastage total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec PP total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 16-Dec LDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 16-Dec Filler total=5000.000 lines=5000.000 rolls=0 rollKg=0 [Raw Material Godown=5000.000] 
+DTL 16-Dec UV total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 16-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 16-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec LoomWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec Fabric total=1000.000 lines=1000.000 rolls=4 rollKg=1000.000 [Roll Material Godown=1000.000] P1-1,P1-2,P1-3,P1-4
+DTL 16-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 16-Dec Wastage total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec PP total=12000.000 lines=12000.000 rolls=0 rollKg=0 [Raw Material Godown=12000.000] 
+DTL 17-Dec LDPE total=10200.000 lines=10200.000 rolls=0 rollKg=0 [Raw Material Godown=10200.000] 
+DTL 17-Dec Filler total=5000.000 lines=5000.000 rolls=0 rollKg=0 [Raw Material Godown=5000.000] 
+DTL 17-Dec UV total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 17-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 17-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec LoomWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec Fabric total=1000.000 lines=1000.000 rolls=4 rollKg=1000.000 [Roll Material Godown=1000.000] P1-1,P1-2,P1-3,P1-4
+DTL 17-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 17-Dec Wastage total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec PP total=11000.000 lines=11000.000 rolls=0 rollKg=0 [Raw Material Godown=11000.000] 
+DTL 18-Dec LDPE total=10200.000 lines=10200.000 rolls=0 rollKg=0 [Raw Material Godown=10200.000] 
+DTL 18-Dec Filler total=5000.000 lines=5000.000 rolls=0 rollKg=0 [Raw Material Godown=5000.000] 
+DTL 18-Dec UV total=9800.000 lines=9800.000 rolls=0 rollKg=0 [Raw Material Godown=9800.000] 
+DTL 18-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 18-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec LoomWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec Fabric total=1000.000 lines=1000.000 rolls=4 rollKg=1000.000 [Roll Material Godown=1000.000] P1-1,P1-2,P1-3,P1-4
+DTL 18-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 18-Dec Wastage total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec PP total=4200.000 lines=4200.000 rolls=0 rollKg=0 [Raw Material Godown=4200.000] 
+DTL 19-Dec LDPE total=10200.000 lines=10200.000 rolls=0 rollKg=0 [Raw Material Godown=10200.000] 
+DTL 19-Dec Filler total=4810.000 lines=4810.000 rolls=0 rollKg=0 [Raw Material Godown=4810.000] 
+DTL 19-Dec UV total=9740.000 lines=9740.000 rolls=0 rollKg=0 [Raw Material Godown=9740.000] 
+DTL 19-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 19-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec LoomWIP total=7000.000 lines=7000.000 rolls=0 rollKg=0 [Loom Godown=7000.000] 
+DTL 19-Dec Fabric total=1000.000 lines=1000.000 rolls=4 rollKg=1000.000 [Roll Material Godown=1000.000] P1-1,P1-2,P1-3,P1-4
+DTL 19-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 19-Dec Wastage total=50.000 lines=50.000 rolls=0 rollKg=0 [Wastage Godown=50.000] 
+DTL 20-Dec PP total=4200.000 lines=4200.000 rolls=0 rollKg=0 [Raw Material Godown=4200.000] 
+DTL 20-Dec LDPE total=10200.000 lines=10200.000 rolls=0 rollKg=0 [Raw Material Godown=10200.000] 
+DTL 20-Dec Filler total=4810.000 lines=4810.000 rolls=0 rollKg=0 [Raw Material Godown=4810.000] 
+DTL 20-Dec UV total=9740.000 lines=9740.000 rolls=0 rollKg=0 [Raw Material Godown=9740.000] 
+DTL 20-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 20-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 20-Dec LoomWIP total=1900.000 lines=1900.000 rolls=0 rollKg=0 [Loom Godown=1900.000] 
+DTL 20-Dec Fabric total=6000.000 lines=6000.000 rolls=24 rollKg=6000.000 [Roll Material Godown=6000.000] P1-1,P1-2,P1-3,P1-4,ZZT-L-I26L-00001,ZZT-L-I26L-00002,ZZT-L-I26L-00003,ZZT-L-I26L-00004,ZZT-L-I26L-00005,ZZT-L-I26L-00006,ZZT-L-I26L-00007,ZZT-L-I26L-00008,ZZT-L-I26L-00009,ZZT-L-I26L-00010,ZZT-L-I26L-00011,ZZT-L-I26L-00012,ZZT-L-I26L-00013,ZZT-L-I26L-00014,ZZT-L-I26L-00015,ZZT-L-I26L-00016,ZZT-L-I26L-00017,ZZT-L-I26L-00018,ZZT-L-I26L-00019,ZZT-L-I26L-00020
+DTL 20-Dec Laminated total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 20-Dec Webbing total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 20-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 20-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 20-Dec Wastage total=150.000 lines=150.000 rolls=0 rollKg=0 [Wastage Godown=150.000] 
+DTL 21-Dec PP total=4100.000 lines=4100.000 rolls=0 rollKg=0 [Raw Material Godown=4100.000] 
+DTL 21-Dec LDPE total=10150.000 lines=10150.000 rolls=0 rollKg=0 [Raw Material Godown=10150.000] 
+DTL 21-Dec Filler total=4810.000 lines=4810.000 rolls=0 rollKg=0 [Raw Material Godown=4810.000] 
+DTL 21-Dec UV total=9740.000 lines=9740.000 rolls=0 rollKg=0 [Raw Material Godown=9740.000] 
+DTL 21-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 21-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 21-Dec LoomWIP total=1380.000 lines=1380.000 rolls=0 rollKg=0 [Loom Godown=1380.000] 
+DTL 21-Dec Fabric total=5500.000 lines=5500.000 rolls=22 rollKg=5500.000 [Roll Material Godown=5500.000] P1-1,P1-2,P1-3,P1-4,ZZT-L-I26L-00001,ZZT-L-I26L-00002,ZZT-L-I26L-00003,ZZT-L-I26L-00004,ZZT-L-I26L-00007,ZZT-L-I26L-00008,ZZT-L-I26L-00009,ZZT-L-I26L-00010,ZZT-L-I26L-00011,ZZT-L-I26L-00012,ZZT-L-I26L-00013,ZZT-L-I26L-00014,ZZT-L-I26L-00015,ZZT-L-I26L-00016,ZZT-L-I26L-00017,ZZT-L-I26L-00018,ZZT-L-I26L-00019,ZZT-L-I26L-00020
+DTL 21-Dec Laminated total=625.000 lines=625.000 rolls=2 rollKg=625.000 [Lamination Godown=625.000] ZZT-L-I26L-00005L,ZZT-L-I26L-00006L
+DTL 21-Dec Webbing total=500.000 lines=500.000 rolls=2 rollKg=500.000 [Roll Material Godown=500.000] ZZT-NL-I26L-00001,ZZT-NL-I26L-00002
+DTL 21-Dec FIBCWIP total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 21-Dec Bags total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 21-Dec Wastage total=195.000 lines=195.000 rolls=0 rollKg=0 [Wastage Godown=195.000] 
+DTL 22-Dec PP total=3200.000 lines=3200.000 rolls=0 rollKg=0 [Raw Material Godown=3200.000] 
+DTL 22-Dec LDPE total=10050.000 lines=10050.000 rolls=0 rollKg=0 [Raw Material Godown=10050.000] 
+DTL 22-Dec Filler total=4810.000 lines=4810.000 rolls=0 rollKg=0 [Raw Material Godown=4810.000] 
+DTL 22-Dec UV total=9740.000 lines=9740.000 rolls=0 rollKg=0 [Raw Material Godown=9740.000] 
+DTL 22-Dec LLDPE total=10000.000 lines=10000.000 rolls=0 rollKg=0 [Raw Material Godown=10000.000] 
+DTL 22-Dec Tapes total=0.000 lines=0 rolls=0 rollKg=0 [] 
+DTL 22-Dec LoomWIP total=1380.000 lines=1380.000 rolls=0 rollKg=0 [Loom Godown=1380.000] 
+DTL 22-Dec Fabric total=4500.000 lines=4500.000 rolls=14 rollKg=3500.000 [Roll Material Godown=4500.000] ZZT-L-I26L-00007,ZZT-L-I26L-00008,ZZT-L-I26L-00009,ZZT-L-I26L-00010,ZZT-L-I26L-00011,ZZT-L-I26L-00012,ZZT-L-I26L-00013,ZZT-L-I26L-00014,ZZT-L-I26L-00015,ZZT-L-I26L-00016,ZZT-L-I26L-00017,ZZT-L-I26L-00018,ZZT-L-I26L-00019,ZZT-L-I26L-00020
+DTL 22-Dec Laminated total=312.000 lines=312.000 rolls=1 rollKg=312.000 [Lamination Godown=312.000] ZZT-L-I26L-00006L
+DTL 22-Dec Webbing total=300.000 lines=300.000 rolls=1 rollKg=300.000 [Roll Material Godown=300.000] ZZT-NL-I26L-00001
+DTL 22-Dec FIBCWIP total=413.000 lines=413.000 rolls=0 rollKg=0 [FIBC Bag Godown=413.000] 
+DTL 22-Dec Bags total=500.000 lines=500.000 rolls=1 rollKg=500.000 [FIBC Bag Godown=500.000] ZZT-BAIL-02 - 10 pcs
+DTL 22-Dec Wastage total=295.000 lines=295.000 rolls=0 rollKg=0 [Wastage Godown=295.000] 
+GRID 15-15 PP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 LDPE close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Filler close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 UV close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 LLDPE close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Fabric close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-15 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 PP close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-16 LDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-16 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 15-16 UV close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-16 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-16 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 15-16 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-16 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 PP close=12000.000 owned=10000.000 jw=2000.000 detail=12000.000
+GRID 15-17 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 15-17 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 15-17 UV close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-17 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-17 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 15-17 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-17 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 PP close=11000.000 owned=9000.000 jw=2000.000 detail=11000.000
+GRID 15-18 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 15-18 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 15-18 UV close=9800.000 owned=9800.000 jw=0.000 detail=9800.000
+GRID 15-18 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-18 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 15-18 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-18 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 15-19 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 15-19 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 15-19 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 15-19 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-19 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 LoomWIP close=7000.000 owned=7000.000 jw=0.000 detail=7000.000
+GRID 15-19 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 15-19 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-19 Wastage close=50.000 owned=50.000 jw=0.000 detail=50.000
+GRID 15-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 15-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 15-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 15-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 15-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 15-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 15-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 15-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 15-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 15-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 15-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 15-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 15-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 15-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 15-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 15-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 15-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 15-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 15-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 15-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 15-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 15-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 15-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 15-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 15-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 15-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 15-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 15-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 15-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 16-16 PP close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-16 LDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-16 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 16-16 UV close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-16 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-16 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 16-16 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-16 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 PP close=12000.000 owned=10000.000 jw=2000.000 detail=12000.000
+GRID 16-17 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 16-17 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 16-17 UV close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-17 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-17 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 16-17 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-17 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 PP close=11000.000 owned=9000.000 jw=2000.000 detail=11000.000
+GRID 16-18 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 16-18 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 16-18 UV close=9800.000 owned=9800.000 jw=0.000 detail=9800.000
+GRID 16-18 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-18 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 16-18 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-18 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 16-19 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 16-19 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 16-19 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 16-19 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-19 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 LoomWIP close=7000.000 owned=7000.000 jw=0.000 detail=7000.000
+GRID 16-19 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 16-19 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-19 Wastage close=50.000 owned=50.000 jw=0.000 detail=50.000
+GRID 16-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 16-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 16-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 16-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 16-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 16-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 16-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 16-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 16-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 16-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 16-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 16-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 16-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 16-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 16-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 16-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 16-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 16-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 16-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 16-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 16-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 16-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 16-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 16-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 16-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 16-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 16-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 16-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 16-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 17-17 PP close=12000.000 owned=10000.000 jw=2000.000 detail=12000.000
+GRID 17-17 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 17-17 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 17-17 UV close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-17 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-17 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 17-17 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-17 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 PP close=11000.000 owned=9000.000 jw=2000.000 detail=11000.000
+GRID 17-18 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 17-18 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 17-18 UV close=9800.000 owned=9800.000 jw=0.000 detail=9800.000
+GRID 17-18 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-18 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 17-18 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-18 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 17-19 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 17-19 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 17-19 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 17-19 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-19 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 LoomWIP close=7000.000 owned=7000.000 jw=0.000 detail=7000.000
+GRID 17-19 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 17-19 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-19 Wastage close=50.000 owned=50.000 jw=0.000 detail=50.000
+GRID 17-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 17-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 17-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 17-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 17-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 17-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 17-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 17-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 17-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 17-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 17-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 17-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 17-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 17-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 17-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 17-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 17-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 17-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 17-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 17-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 17-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 17-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 17-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 17-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 17-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 17-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 17-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 17-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 17-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 18-18 PP close=11000.000 owned=9000.000 jw=2000.000 detail=11000.000
+GRID 18-18 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 18-18 Filler close=5000.000 owned=5000.000 jw=0.000 detail=5000.000
+GRID 18-18 UV close=9800.000 owned=9800.000 jw=0.000 detail=9800.000
+GRID 18-18 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 18-18 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 LoomWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 18-18 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-18 Wastage close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 18-19 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 18-19 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 18-19 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 18-19 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 18-19 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 LoomWIP close=7000.000 owned=7000.000 jw=0.000 detail=7000.000
+GRID 18-19 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 18-19 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-19 Wastage close=50.000 owned=50.000 jw=0.000 detail=50.000
+GRID 18-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 18-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 18-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 18-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 18-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 18-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 18-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 18-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 18-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 18-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 18-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 18-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 18-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 18-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 18-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 18-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 18-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 18-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 18-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 18-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 18-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 18-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 18-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 18-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 18-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 18-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 18-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 18-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 18-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 18-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 18-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 19-19 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 19-19 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 19-19 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 19-19 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 19-19 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 19-19 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-19 LoomWIP close=7000.000 owned=7000.000 jw=0.000 detail=7000.000
+GRID 19-19 Fabric close=1000.000 owned=1000.000 jw=0.000 detail=1000.000
+GRID 19-19 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-19 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-19 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-19 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-19 Wastage close=50.000 owned=50.000 jw=0.000 detail=50.000
+GRID 19-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 19-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 19-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 19-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 19-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 19-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 19-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 19-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 19-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 19-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 19-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 19-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 19-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 19-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 19-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 19-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 19-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 19-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 19-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 19-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 19-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 19-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 19-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 19-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 19-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 19-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 19-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 19-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 19-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 19-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 19-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 20-20 PP close=4200.000 owned=2200.000 jw=2000.000 detail=4200.000
+GRID 20-20 LDPE close=10200.000 owned=10000.000 jw=200.000 detail=10200.000
+GRID 20-20 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 20-20 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 20-20 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 20-20 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-20 LoomWIP close=1900.000 owned=1900.000 jw=0.000 detail=1900.000
+GRID 20-20 Fabric close=6000.000 owned=6000.000 jw=0.000 detail=6000.000
+GRID 20-20 Laminated close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-20 Webbing close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-20 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-20 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-20 Wastage close=150.000 owned=150.000 jw=0.000 detail=150.000
+GRID 20-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 20-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 20-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 20-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 20-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 20-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 20-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 20-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 20-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 20-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 20-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 20-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 20-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 20-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 20-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 20-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 20-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 20-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 20-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 20-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 20-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 20-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 20-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 21-21 PP close=4100.000 owned=2100.000 jw=2000.000 detail=4100.000
+GRID 21-21 LDPE close=10150.000 owned=9950.000 jw=200.000 detail=10150.000
+GRID 21-21 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 21-21 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 21-21 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 21-21 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 21-21 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 21-21 Fabric close=5500.000 owned=5500.000 jw=0.000 detail=5500.000
+GRID 21-21 Laminated close=625.000 owned=625.000 jw=0.000 detail=625.000
+GRID 21-21 Webbing close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 21-21 FIBCWIP close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 21-21 Bags close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 21-21 Wastage close=195.000 owned=195.000 jw=0.000 detail=195.000
+GRID 21-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 21-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 21-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 21-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 21-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 21-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 21-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 21-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 21-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 21-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 21-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 21-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 21-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000
+GRID 22-22 PP close=3200.000 owned=2100.000 jw=1100.000 detail=3200.000
+GRID 22-22 LDPE close=10050.000 owned=9950.000 jw=100.000 detail=10050.000
+GRID 22-22 Filler close=4810.000 owned=4810.000 jw=0.000 detail=4810.000
+GRID 22-22 UV close=9740.000 owned=9740.000 jw=0.000 detail=9740.000
+GRID 22-22 LLDPE close=10000.000 owned=10000.000 jw=0.000 detail=10000.000
+GRID 22-22 Tapes close=0.000 owned=0.000 jw=0.000 detail=0.000
+GRID 22-22 LoomWIP close=1380.000 owned=1380.000 jw=0.000 detail=1380.000
+GRID 22-22 Fabric close=4500.000 owned=3500.000 jw=1000.000 detail=4500.000
+GRID 22-22 Laminated close=312.000 owned=312.000 jw=0.000 detail=312.000
+GRID 22-22 Webbing close=300.000 owned=300.000 jw=0.000 detail=300.000
+GRID 22-22 FIBCWIP close=413.000 owned=413.000 jw=0.000 detail=413.000
+GRID 22-22 Bags close=500.000 owned=500.000 jw=0.000 detail=500.000
+GRID 22-22 Wastage close=295.000 owned=295.000 jw=0.000 detail=295.000

@@ -4,6 +4,7 @@ import { NeedlePanel } from "@/components/plant-entry/production-panels";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
+import { walkDate } from "@/lib/test-walk";
 
 export const Route = createFileRoute("/_app/stock/needle")({
   head: () => ({ meta: [{ title: "Needle loom" }] }),
@@ -13,7 +14,7 @@ export const Route = createFileRoute("/_app/stock/needle")({
 function NeedlePage() {
   const { user } = useAuth();
   const [company, setCompany] = useState("ZZ TEST WOVEN PVT LTD");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(walkDate());
   const [shift, setShift] = useState("A");
   return (
     <div className="space-y-4">
@@ -28,7 +29,7 @@ function NeedlePage() {
         <div className="space-y-1.5"><Label>Date</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
         <div className="space-y-1.5"><Label>Shift</Label><Input value={shift} onChange={(e) => setShift(e.target.value)} /></div>
       </div>
-      <NeedlePanel date={date} shift={shift} company={company} userName={user?.username ?? "tester"} />
+      <NeedlePanel date={date} shift={shift} company={company} userName={user?.username ?? "tester"} onWalkDate={setDate} />
     </div>
   );
 }

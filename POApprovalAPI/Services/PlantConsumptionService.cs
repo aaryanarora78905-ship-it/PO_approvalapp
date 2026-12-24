@@ -360,6 +360,15 @@ public class PlantConsumptionService
                     ("@c", request.Company), ("@w", request.FromWarehouse), ("@q", line.quality), ("@g", line.grade));
                 if (stock < line.qty)
                     throw new InvalidOperationException($"Not enough stock of {line.grade} in {request.FromWarehouse}. On hand {stock:0.00}, entered {line.qty:0.00}.");
+                var itemCode = await ScalarString(conn, tx, """
+                    SELECT TOP 1 itemcode FROM warehouse WITH (NOLOCK)
+                    WHERE companyname = @c AND warehousename = @w AND subgroupname = @q AND itemname = @g
+                    """, ct,
+                    ("@c", request.Company), ("@w", request.FromWarehouse), ("@q", line.quality), ("@g", line.grade));
+                if (string.IsNullOrWhiteSpace(itemCode))
+                    throw new InvalidOperationException($"{line.grade} is not in {request.FromWarehouse}.");
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    conn, tx, request.Company, request.FromWarehouse, itemCode, line.qty, request.EntryDate, ct, line.grade);
             }
 
             var group = request.GroupSrNo is > 0
@@ -386,7 +395,14 @@ public class PlantConsumptionService
 
             await AssertProductionMatch(conn, tx, request, consumption - waste, ct);
 
-            var skipFinishedStock = isLam || plant.Equals("Liner Roll Plant", StringComparison.OrdinalIgnoreCase);
+            var isNeedle = plant.Equals("Needle Loom", StringComparison.OrdinalIgnoreCase);
+            var skipFinishedStock = isLam || isNeedle || plant.Equals("Liner Roll Plant", StringComparison.OrdinalIgnoreCase);
+            var tapeAlready = isNeedle ? await ScalarDecimal(conn, tx, """
+                SELECT ISNULL(SUM(qty), 0) FROM WarehouseStoreoutwards
+                WHERE companyname = @c AND fromwarehouse = 'Loom Godown' AND towarehouse = 'Needle Loom'
+                  AND CAST(sysdate AS date) = @d
+                """, ct, ("@c", request.Company), ("@d", request.EntryDate.Date)) : 0m;
+            var recordOnly = isNeedle && tapeAlready > 0 && Math.Round(tapeAlready, 2) == Math.Round(consumption, 2);
             var first = true;
             foreach (var line in lines)
             {
@@ -441,20 +457,24 @@ public class PlantConsumptionService
                     ("@fwaste", first ? fabricWaste : 0m),
                     ("@flumps", first ? lumps : 0m));
 
-                var updated = await Exec(conn, tx, """
-                    UPDATE warehouse SET StkInHand = StkInHand - @qty
-                    WHERE companyname = @c AND warehousename = @w AND subgroupname = @q AND itemname = @g
-                    """, ct,
-                    ("@qty", line.qty), ("@c", request.Company), ("@w", request.FromWarehouse),
-                    ("@q", line.quality), ("@g", line.grade));
-                if (updated != 1)
-                    throw new InvalidOperationException($"Could not reduce stock for {line.grade}.");
-                await Exec(conn, tx, """
-                    INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
-                    VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)
-                    """, ct,
-                    ("@ic", itemCode), ("@name", line.grade), ("@qty", line.qty), ("@dt", request.EntryDate.Date),
-                    ("@co", request.Company), ("@from", request.FromWarehouse), ("@to", plant));
+                if (!recordOnly)
+                {
+                    var updated = await Exec(conn, tx, """
+                        UPDATE warehouse SET StkInHand = StkInHand - @qty
+                        WHERE companyname = @c AND warehousename = @w AND subgroupname = @q AND itemname = @g
+                          AND ISNULL(StkInHand, 0) - @qty >= -0.0005
+                        """, ct,
+                        ("@qty", line.qty), ("@c", request.Company), ("@w", request.FromWarehouse),
+                        ("@q", line.quality), ("@g", line.grade));
+                    if (updated != 1)
+                        throw new InvalidOperationException($"Could not reduce stock for {line.grade}.");
+                    await Exec(conn, tx, """
+                        INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                        VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)
+                        """, ct,
+                        ("@ic", itemCode), ("@name", line.grade), ("@qty", line.qty), ("@dt", request.EntryDate.Date),
+                        ("@co", request.Company), ("@from", request.FromWarehouse), ("@to", plant));
+                }
                 first = false;
             }
 
@@ -494,8 +514,15 @@ public class PlantConsumptionService
                 }
             }
 
-            if (waste > 0)
+            if (waste > 0 && !recordOnly)
                 await PostWastageGodownAsync(conn, tx, request, waste, ct);
+            if (isNeedle)
+                await Exec(conn, tx, """
+                    INSERT INTO ConsumptionMaster (ItemName, Consumption, GroupNo, Date, PlantName, Companyname, Username)
+                    VALUES ('Bobin', @net, @group, @date, 'Needle Loom', @company, @user)
+                    """, ct,
+                    ("@net", consumption - waste), ("@group", group), ("@date", request.EntryDate.Date),
+                    ("@company", request.Company), ("@user", request.UserName ?? ""));
 
             await WriteStockJournalAsync(conn, tx, request, lines, net, waste, isLam, ct, group);
 
@@ -569,14 +596,17 @@ public class PlantConsumptionService
             await ReverseWastageGodownAsync(conn, tx, company, plant, group, waste, ct);
 
         var skipFinishedStock = plant.Equals("Lamination", StringComparison.OrdinalIgnoreCase)
+            || plant.Equals("Needle Loom", StringComparison.OrdinalIgnoreCase)
             || plant.Equals("Liner Roll Plant", StringComparison.OrdinalIgnoreCase);
         var net = lines.Sum(l => l.qty) - waste;
         if (!skipFinishedStock && net > 0 && !string.IsNullOrWhiteSpace(toWh))
         {
-            await Exec(conn, tx, """
+            if (await Exec(conn, tx, """
                 UPDATE warehouse SET StkInHand = StkInHand - @qty
                 WHERE companyname = @c AND warehousename = @w AND itemname = @n
-                """, ct, ("@qty", net), ("@c", company), ("@w", toWh), ("@n", lines[0].product));
+                  AND ISNULL(StkInHand, 0) - @qty >= -0.0005
+                """, ct, ("@qty", net), ("@c", company), ("@w", toWh), ("@n", lines[0].product)) != 1)
+                throw new InvalidOperationException($"{lines[0].product} in {toWh} does not have enough stock to reverse this entry.");
             await Exec(conn, tx, """
                 DELETE TOP (1) FROM WarehouseStoreinwards
                 WHERE companyname = @c AND itemname = @name AND fromwarehouse = @from AND towarehouse = @to
@@ -590,10 +620,14 @@ public class PlantConsumptionService
         await Exec(conn, tx, "DELETE FROM TapePlantConsumption WHERE companyname = @c AND GroupSrNo = @g", ct, ("@c", company), ("@g", group));
     }
 
+    private static readonly HashSet<string> CombinedPlants = new(StringComparer.OrdinalIgnoreCase) { "Lamination", "Needle Loom" };
+
     private static void Validate(PlantConsumptionSaveRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Company)) throw new ArgumentException("Choose a company.");
         if (string.IsNullOrWhiteSpace(request.Plant)) throw new ArgumentException("Choose a plant.");
+        if (request.GroupSrNo is not > 0 && CombinedPlants.Contains(request.Plant.Trim()))
+            throw new ArgumentException($"{request.Plant.Trim()} consumption and wastage are entered on its production screen.");
         if (string.IsNullOrWhiteSpace(request.Product)) throw new ArgumentException("Choose the finished product.");
         if (string.IsNullOrWhiteSpace(request.FromWarehouse)) throw new ArgumentException("Choose the From warehouse.");
         if (string.IsNullOrWhiteSpace(request.ToWarehouse)) throw new ArgumentException("Choose the To warehouse.");
@@ -643,8 +677,19 @@ public class PlantConsumptionService
         if (plant.Equals("Lamination", StringComparison.OrdinalIgnoreCase))
         {
             var booked = await RollProductionAsync(conn, tx, request.Company, plant, request.EntryDate, request.Shift, ct);
-            if (Math.Round(net, 2) != Math.Round(booked, 2))
+            // The roll screen requires this entry on the previous day, before that day's rolls exist.
+            // Once rolls exist on the consumption date, the net must still equal their coating gain.
+            if (Math.Round(booked, 2) != 0 && Math.Round(net, 2) != Math.Round(booked, 2))
                 throw new InvalidOperationException("Total Consumption Entry for Lamination is not match with Lamination Production Entry");
+        }
+        else if (plant.Equals("Needle Loom", StringComparison.OrdinalIgnoreCase))
+        {
+            var booked = await ScalarDecimal(conn, tx, """
+                SELECT ISNULL(SUM(NetWt), 0) FROM misneedleloomproductionentry
+                WHERE CompanyName = @c AND CAST(Sysdate AS date) = @d AND Shift = @shift
+                """, ct, ("@c", request.Company), ("@d", request.EntryDate.Date), ("@shift", request.Shift ?? ""));
+            if (Math.Round(booked, 2) != 0 && Math.Round(net, 2) != Math.Round(booked, 2))
+                throw new InvalidOperationException("Consumption Entry for Needle Loom is not match with Production entry");
         }
         else if (plant.Equals("Liner Roll Plant", StringComparison.OrdinalIgnoreCase))
         {
@@ -728,10 +773,12 @@ public class PlantConsumptionService
             SELECT TOP 1 CAST(sysDate AS date) FROM TapePlantConsumption
             WHERE companyname = @c AND GroupSrNo = @g
             """, ct, ("@c", company), ("@g", group));
-        await Exec(conn, tx, """
+        if (await Exec(conn, tx, """
             UPDATE warehouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @qty, 2)
             WHERE companyname = @c AND warehousename = @w AND itemcode = @ic
-            """, ct, ("@qty", waste), ("@c", company), ("@w", WastageGodown), ("@ic", code));
+              AND ROUND(ISNULL(StkInHand, 0) - @qty, 2) >= -0.0005
+            """, ct, ("@qty", waste), ("@c", company), ("@w", WastageGodown), ("@ic", code)) != 1)
+            throw new InvalidOperationException($"{code} in {WastageGodown} does not have enough stock to reverse this wastage.");
         await Exec(conn, tx, """
             DELETE TOP (1) FROM WarehouseStoreinwards
             WHERE companyname = @c AND Itemcode = @ic

@@ -1,12 +1,16 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useWalkApply } from "@/lib/test-walk-bus";
+import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
+import { withResetOnSave, type SavedProps } from "@/lib/reset-on-save";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { getMrnCompanies, getMrnInternalRolls, getMrnLookups, postMrn, type MrnFormKind } from "@/lib/mrn-api";
+import { getMrnCompanies, getMrnInternalRolls, getMrnLookups, getMrnYears, postMrn, type MrnFormKind } from "@/lib/mrn-api";
 
 const fieldClass =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -88,6 +92,31 @@ type LineKey =
   | "jobworkCode" | "jobSubCode" | "amount" | "commodity" | "returnQty";
 
 type Line = Record<LineKey, string> & { check: string };
+
+const WALK_ITEM: Record<string, string> = {
+  RAW06298: "PP JINNENG HP550J",
+  RAW06013: "Filler Soltex PTUFF23",
+  RAW06393: "LLDPE KUNLUN DFDA7042",
+  RAW05270: "LDPE Sumitomo L705",
+  RAW06198: "UV PIL NFG 20LD",
+  WIP00023: "PP UL Fabric With UV",
+  WIP00003: "FIBC Bags With UV With Liner",
+};
+
+function walkLine(itemCode: string, qty: string, rate: string, godown: string, jobworkCode = "", jobSubCode = ""): Line {
+  const amount = String(Math.round(Number(qty) * Number(rate) * 100) / 100);
+  return {
+    ...blankLine(), itemCode, itemDesc: WALK_ITEM[itemCode] ?? "", indentUnit: "Kgs",
+    qty, challanQty: qty, recdQty: qty, netWt: qty, rate, amount, godown, jobworkCode, jobSubCode,
+  };
+}
+
+function purchaseRoll(rollNo: string): EntryRow {
+  return {
+    material: "PP", partyRollNo: rollNo, rollNo, size: "160", type: "TUBE",
+    quality: "PP UL Fabric With UV", metre: "50", gross: "250", tare: "0", net: "250", remarks: "",
+  };
+}
 
 function blankLine(): Line {
   return {
@@ -242,7 +271,9 @@ function parseCsv(text: string): string[][] {
     .filter((cells) => cells.some((cell) => cell.length > 0));
 }
 
-export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
+export const MrnEntryForm = withResetOnSave<{ kind: MrnFormKind }>(MrnEntryFormBody);
+
+function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & SavedProps) {
   const copy = FORMS[kind];
   const [company, setCompany] = useState("");
   const [party, setParty] = useState("");
@@ -266,6 +297,20 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
   const [reportType, setReportType] = useState("");
   const [supplierName, setSupplierName] = useState("");
   const [purchaseType, setPurchaseType] = useState("");
+  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [year, setYear] = useState("");
+  const [agentName, setAgentName] = useState("");
+  const [purchaseReportType, setPurchaseReportType] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [exciseGatePass, setExciseGatePass] = useState("");
+  const [dorBillBy, setDorBillBy] = useState("");
+  const [exportRate, setExportRate] = useState(false);
+  const [blDate, setBlDate] = useState("");
+  const [attachmentName, setAttachmentName] = useState("");
+  const [taxPct, setTaxPct] = useState({
+    exDuty: "0", eduCess: "0", hiEdu: "0", vatCst: "4", addVat: "1", other: "0", tds: "0",
+    vatAmt: "0", addVatAmt: "0", eduAmt: "0", hiEduAmt: "0", exDutyAmt: "0",
+  });
   const [rowCount, setRowCount] = useState("10");
   const [charges, setCharges] = useState({
     freight: "", pkgFwd: "", otherChg: "", billAmount: "", discAmt: "", discAmt1: "", insuranceAmt: "",
@@ -277,11 +322,75 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const importBox = useRef(0);
+  const filledSupplier = useRef("");
 
+  useEffect(() => {
+    setSupplierName((current) => (current === "" || current === filledSupplier.current ? party : current));
+    filledSupplier.current = party;
+  }, [party]);
+
+  const loadPurchase = useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setParty("ZZ Test Supplier");
+    setBillNo("P1");
+    setChallanNo("P1");
+    setBillDate(walkLoadDate());
+    setChallanDate(walkLoadDate());
+    setEntryDate(walkLoadDate());
+    setCategory("");
+    setSubCategory("");
+    setLines([
+      walkLine("RAW06298", "10000", "100", "Raw Material Godown"),
+      walkLine("RAW06013", "5000", "30", "Raw Material Godown"),
+      walkLine("RAW06393", "10000", "110", "Raw Material Godown"),
+      walkLine("RAW05270", "10000", "150", "Raw Material Godown"),
+      walkLine("RAW06198", "10000", "200", "Raw Material Godown"),
+      walkLine("WIP00023", "1000", "130", "Roll Material Godown"),
+    ]);
+    setBoxes([{
+      ...blankBox("WIP00023"),
+      rows: ["P1-1", "P1-2", "P1-3", "P1-4"].map(purchaseRoll),
+    }]);
+  }, []);
+  const loadJobIn = useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setParty("ZZ Test Supplier");
+    setBillNo("J1");
+    setChallanNo("J1");
+    setBillDate(walkLoadDate());
+    setChallanDate(walkLoadDate());
+    setEntryDate(walkLoadDate());
+    setCategory("Job In");
+    setSubCategory("Other");
+    setLines([
+      walkLine("RAW06298", "2000", "0", "Raw Material Godown"),
+      walkLine("RAW05270", "200", "0", "Raw Material Godown"),
+    ]);
+    setBoxes([]);
+  }, []);
+  const loadJobSelf = useCallback(() => {
+    setCompany(WALK_COMPANY);
+    setParty("ZZ Test Supplier");
+    setBillNo("ZZT-JIN-1");
+    setChallanNo("ZZT-JW-1");
+    setBillDate(walkLoadDate());
+    setChallanDate(walkLoadDate());
+    setEntryDate(walkLoadDate());
+    setCategory("Job In");
+    setSubCategory("Self");
+    setLines([
+      walkLine("WIP00003", "450", "0", "FIBC Bag Godown", "ZZT-JW-1", "1"),
+      walkLine("WIP00003", "50", "0", "FIBC Bag Godown", "ZZT-JW-1", "2"),
+    ]);
+    setBoxes([]);
+  }, []);
+  useWalkApply([1, 102], loadPurchase);
+  useWalkApply([3, 105], loadJobIn);
+  useWalkApply([40, 136], loadJobSelf);
   const companiesQuery = useQuery({ queryKey: ["mrn-companies"], queryFn: getMrnCompanies, staleTime: 30 * 60_000 });
+  const yearsQuery = useQuery({ queryKey: ["mrn-years"], queryFn: getMrnYears, staleTime: 30 * 60_000 });
   const lookupsQuery = useQuery({
     queryKey: ["mrn-lookups", company],
     queryFn: () => getMrnLookups(company),
@@ -311,6 +420,20 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
       }
       return kept;
     });
+  }
+
+  function itemPatch(line: Line, code: string): Partial<Line> {
+    const picked = items.find((item) => item.itemCode === code);
+    if (!picked) return { itemCode: code };
+    const noRate = !line.rate || Number(line.rate) === 0;
+    return {
+      itemCode: code,
+      itemDesc: picked.itemName || line.itemDesc,
+      indentUnit: picked.unit || line.indentUnit,
+      poUnit: picked.unit || line.poUnit,
+      hsn: picked.hsn || line.hsn,
+      rate: noRate && picked.rate > 0 ? String(picked.rate) : line.rate,
+    };
   }
 
   function setLine(index: number, patch: Partial<Line>) {
@@ -418,7 +541,6 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
 
   async function save() {
     setBusy(true);
-    setSaved("");
     try {
       const posted = lines.filter((line) => line.itemCode && (Number(line.qty) > 0 || Number(line.returnQty) > 0));
       const rolls = boxes.flatMap((box) => {
@@ -506,8 +628,8 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
         })),
         rolls: copy.lineGodown ? rolls : [],
       });
-      setSaved(result.srNo);
       toast.success(result.message);
+      onSaved(result.srNo);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Save failed");
     } finally {
@@ -545,7 +667,26 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
           </select>
         </div>
         <div className="space-y-1.5">
-          <Label>Party</Label>
+          <Label>Date</Label>
+          <Input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label>Year</Label>
+          <select className={fieldClass} value={year} onChange={(e) => setYear(e.target.value)}>
+            <option value="">Choose year</option>
+            {(yearsQuery.data ?? []).map((name) => <option key={name}>{name}</option>)}
+          </select>
+        </div>
+        <div className="space-y-1.5">
+          <Label>Store Inwards No</Label>
+          <Input value={lastSaved ?? ""} readOnly placeholder="Assigned on save" />
+        </div>
+        <div className="space-y-1.5">
+          <Label>{kind === "salesReturn" ? "M.R. No" : "M.R.N. No"}</Label>
+          <Input value={lastSaved ?? ""} readOnly placeholder="Assigned on save" />
+        </div>
+        <div className="space-y-1.5">
+          <Label>{kind === "salesReturn" ? "Buyer Name" : "Party"}</Label>
           <select className={fieldClass} value={party} onChange={(e) => setParty(e.target.value)}>
             <option value="">Choose party</option>
             {(lookupsQuery.data?.vendors ?? []).map((v) => (
@@ -613,6 +754,32 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
           <Label>Supplier name</Label>
           <Input value={supplierName} onChange={(e) => setSupplierName(e.target.value)} />
         </div>
+        <div className="space-y-1.5">
+          <Label>Agent Name</Label>
+          <Input value={agentName} onChange={(e) => setAgentName(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label>GSTIN</Label>
+          <Input value={vendor?.gstin ?? ""} readOnly />
+        </div>
+        {(kind === "withPo" || kind === "withPoNoIndent" || kind === "withIndent" || kind === "purchaseInvoice") && (
+          <div className="space-y-1.5">
+            <Label>Purchase Report Type</Label>
+            <Input value={purchaseReportType} onChange={(e) => setPurchaseReportType(e.target.value)} />
+          </div>
+        )}
+        {(kind === "withPo" || kind === "withPoNoIndent" || kind === "withIndent" || kind === "purchaseInvoice") && (
+          <div className="space-y-1.5">
+            <Label>Item Name</Label>
+            <Input value={itemName} onChange={(e) => setItemName(e.target.value)} />
+          </div>
+        )}
+        {kind === "salesReturn" && (
+          <div className="space-y-1.5">
+            <Label>Dor of Bill By</Label>
+            <Input value={dorBillBy} onChange={(e) => setDorBillBy(e.target.value)} />
+          </div>
+        )}
         {showPoType && (
           <div className="space-y-1.5">
             <Label>Type of PO</Label>
@@ -653,6 +820,9 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
           <div className="space-y-1.5"><Label>Transport name</Label><Input value={transportName} onChange={(e) => setTransportName(e.target.value)} /></div>
           <div className="space-y-1.5"><Label>L.R. no and date</Label><Input value={lrNoDate} onChange={(e) => setLrNoDate(e.target.value)} /></div>
           <div className="space-y-1.5"><Label>Payment terms</Label><select className={fieldClass} value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)}><option value="">Choose payment terms</option>{(lookupsQuery.data?.paymentTerms ?? []).map((name) => <option key={name}>{name}</option>)}</select></div>
+          <div className="space-y-1.5"><Label>Excise Gate Pass</Label><Input value={exciseGatePass} onChange={(e) => setExciseGatePass(e.target.value)} /></div>
+          <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={charges.taxInvoice === "yes"} onChange={(e) => setCharges((row) => ({ ...row, taxInvoice: e.target.checked ? "yes" : "no" }))} /> Tax Invoice</label>
+          <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={exportRate} onChange={(e) => setExportRate(e.target.checked)} /> Export Rate</label>
           <div className="space-y-1.5"><Label>E-way no</Label><Input value={ewayNo} onChange={(e) => setEwayNo(e.target.value)} /></div>
           <div className="space-y-1.5"><Label>E-way date</Label><Input type="date" value={ewayDate} onChange={(e) => setEwayDate(e.target.value)} /></div>
           <div className="space-y-1.5"><Label>Gate inward no</Label><Input value={gateInwardNo} onChange={(e) => setGateInwardNo(e.target.value)} /></div>
@@ -669,17 +839,54 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
         </p>
       )}
 
-      <details className="rounded-lg border border-border p-4">
-        <summary className="cursor-pointer text-sm font-medium">Tax amount, tax percentage and accounting</summary>
-        <div className="mt-3 grid gap-3 sm:grid-cols-4">
+      <div className="space-y-3 rounded-lg border border-border p-4">
+        <h2 className="text-sm font-medium">Inward Tax Amount</h2>
+        <div className="grid gap-3 sm:grid-cols-4">
           {(
             [
-              ["freight", "Freight"], ["pkgFwd", "Pkg and forwarding"], ["otherChg", "Other charges"], ["billAmount", "Bill amount"],
-              ["discAmt", "Discount"], ["discAmt1", "Discount 2"], ["insuranceAmt", "Insurance"], ["additionalDuty", "Additional duty"],
-              ["serviceTax", "Service tax"], ["roundOff", "Round off"], ["spDutyName", "Special duty name"], ["spDutyAmt", "Special duty"],
-              ["batchNo", "Batch no"], ["note", "Note"], ["expenseHead", "Expense head"], ["formNo", "Form no"],
-              ["typeOfForm", "Type of form"], ["formToIssue", "Form to issue"], ["formDate", "Form date"], ["billOfLading", "Bill of lading"],
-              ["billOfEntry", "Bill of entry"], ["fobValue", "FOB"], ["cifValue", "CIF"], ["taxInvoice", "Tax invoice"],
+              ["freight", "Frieght"], ["pkgFwd", "Pkg Forwarding"], ["otherChg", "Other Charge"], ["billAmount", "Bill Amount"],
+              ["discAmt", "Discount Amount"], ["discAmt1", "Discount Amount 1"], ["insuranceAmt", "Insurance Amount"],
+              ["spDutyName", "Sp Duty Name"], ["spDutyAmt", "SpDuty Amount"], ["additionalDuty", "Additional Duty"],
+              ["serviceTax", "Service tax"], ["roundOff", "Round Off"], ["batchNo", "Batch No"], ["note", "Note"],
+            ] as const
+          ).map(([key, label]) => (
+            <div key={key} className="space-y-1.5">
+              <Label>{label}</Label>
+              <Input value={charges[key]} onChange={(e) => setCharges((row) => ({ ...row, [key]: e.target.value }))} />
+            </div>
+          ))}
+          <div className="space-y-1.5"><Label>ExDuty Amount</Label><Input value={taxPct.exDutyAmt} onChange={(e) => setTaxPct((row) => ({ ...row, exDutyAmt: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Edu Cess Amount</Label><Input value={taxPct.eduAmt} onChange={(e) => setTaxPct((row) => ({ ...row, eduAmt: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Hi Edu Amount</Label><Input value={taxPct.hiEduAmt} onChange={(e) => setTaxPct((row) => ({ ...row, hiEduAmt: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Vat/CST Amount</Label><Input value={taxPct.vatAmt} onChange={(e) => setTaxPct((row) => ({ ...row, vatAmt: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Add Vat Amount</Label><Input value={taxPct.addVatAmt} onChange={(e) => setTaxPct((row) => ({ ...row, addVatAmt: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>TDS</Label><Input value={taxPct.tds} onChange={(e) => setTaxPct((row) => ({ ...row, tds: e.target.value }))} /></div>
+          {kind === "salesReturn" && <div className="space-y-1.5"><Label>Total Amount</Label><Input value={charges.billAmount} onChange={(e) => setCharges((row) => ({ ...row, billAmount: e.target.value }))} /></div>}
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border border-border p-4">
+        <h2 className="text-sm font-medium">PO Tax Details / Tax Percentage</h2>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div className="space-y-1.5"><Label>ExDuty%</Label><Input value={taxPct.exDuty} onChange={(e) => setTaxPct((row) => ({ ...row, exDuty: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Edu Cess%</Label><Input value={taxPct.eduCess} onChange={(e) => setTaxPct((row) => ({ ...row, eduCess: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Hi Edu Cess%</Label><Input value={taxPct.hiEdu} onChange={(e) => setTaxPct((row) => ({ ...row, hiEdu: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Vat/CST%</Label><Input value={taxPct.vatCst} onChange={(e) => setTaxPct((row) => ({ ...row, vatCst: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Add Vat%</Label><Input value={taxPct.addVat} onChange={(e) => setTaxPct((row) => ({ ...row, addVat: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Other</Label><Input value={taxPct.other} onChange={(e) => setTaxPct((row) => ({ ...row, other: e.target.value }))} /></div>
+          <div className="space-y-1.5"><Label>Type</Label><Input value={purchaseType} onChange={(e) => setPurchaseType(e.target.value)} /></div>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border border-border p-4">
+        <h2 className="text-sm font-medium">Accounting</h2>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <label className="flex items-center gap-2 self-end text-sm"><input type="checkbox" checked={charges.formToIssue === "yes"} onChange={(e) => setCharges((row) => ({ ...row, formToIssue: e.target.checked ? "yes" : "" }))} /> Form to Issue</label>
+          {(
+            [
+              ["typeOfForm", "Type of Form"], ["formNo", "Form No"], ["formDate", "Form Date"], ["billOfLading", "B/L Number"],
+              ["billOfEntry", "Bill of Entry No."], ["fobValue", "FOB Value"], ["cifValue", "CIF Value"],
+              ["expenseHead", "Expense Head"],
             ] as const
           ).map(([key, label]) => (
             <div key={key} className="space-y-1.5">
@@ -691,8 +898,15 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
               />
             </div>
           ))}
+          <div className="space-y-1.5"><Label>B/L Date</Label><Input type="date" value={blDate} onChange={(e) => setBlDate(e.target.value)} /></div>
+          <div className="space-y-1.5"><Label>Advance License</Label><Input value={lines[0]?.advanceLicense ?? ""} onChange={(e) => setLines((rows) => rows.map((line, i) => i === 0 ? { ...line, advanceLicense: e.target.value } : line))} /></div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label>Attachment File</Label>
+            <Input type="file" onChange={(e) => setAttachmentName(e.target.files?.[0]?.name ?? "")} />
+            {attachmentName && <p className="text-xs text-muted-foreground">{attachmentName}</p>}
+          </div>
         </div>
-      </details>
+      </div>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
@@ -716,13 +930,15 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
                       {col.key === "check" ? (
                         <input type="checkbox" checked={line.check === "1"} onChange={(e) => setLine(index, { check: e.target.checked ? "1" : "" })} />
                       ) : col.key === "itemCode" ? (
-                        <select className={fieldClass} value={line.itemCode} onChange={(e) => {
-                          const picked = items.find((item) => item.itemCode === e.target.value);
-                          setLine(index, { itemCode: e.target.value, itemDesc: picked?.itemName ?? line.itemDesc, indentUnit: picked?.unit || line.indentUnit });
-                        }}>
+                        <select className={fieldClass} value={line.itemCode} onChange={(e) => setLine(index, itemPatch(line, e.target.value))}>
                           <option value="">Item</option>
                           {items.map((item) => <option key={item.itemCode} value={item.itemCode}>{item.itemCode}</option>)}
                         </select>
+                      ) : col.key === "itemDesc" && !col.locked ? (
+                        <Input list="mrn-item-names" value={line.itemDesc} onChange={(e) => {
+                          const match = items.find((item) => item.itemName.toLowerCase() === e.target.value.trim().toLowerCase());
+                          setLine(index, match ? { ...itemPatch(line, match.itemCode), itemDesc: e.target.value } : { itemDesc: e.target.value });
+                        }} />
                       ) : col.key === "godown" ? (
                         <select className={fieldClass} value={line.godown} onChange={(e) => setLine(index, { godown: e.target.value })}>
                           <option value="">Godown</option>
@@ -737,6 +953,9 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
               ))}
             </tbody>
           </table>
+          <datalist id="mrn-item-names">
+            {items.map((item) => <option key={item.itemCode} value={item.itemName} />)}
+          </datalist>
         </div>
       </div>
 
@@ -909,7 +1128,7 @@ export function MrnEntryForm({ kind }: { kind: MrnFormKind }) {
       <Button type="button" onClick={() => void save()} disabled={busy || (copy.needsDocument && documentNo.trim().length === 0)}>
         {busy ? "Saving" : "Save inward"}
       </Button>
-      {saved && <p className="text-sm">Saved inward {saved}. Run Stock Analysis for this company to see the kilograms.</p>}
+      {lastSaved && <p className="text-sm">Saved inward {lastSaved}. Run Stock Analysis for this company to see the kilograms.</p>}
     </div>
   );
 }

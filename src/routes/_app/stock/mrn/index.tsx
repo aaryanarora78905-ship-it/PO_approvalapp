@@ -17,7 +17,10 @@ const ENTRIES = [
   { to: "/stock/mrn/sales-return", title: "Store Inwards for Sales Return", note: "Sales invoice coming back", icon: FileInput },
   { to: "/stock/mrn/roll-inward", title: "Roll Inwards Internal", note: "Despatch rolls for an internal vendor", icon: Truck },
   { to: "/stock/mrn/bill-date", title: "Bill date change", note: "Change the date on a saved inward", icon: ScrollText },
+  { to: "/stock/mrn/cancellation-request", title: "MRN Cancellation Request", note: "Ask to cancel a saved inward", icon: FileX },
+  { to: "/stock/mrn/modification-request", title: "MRN Modification Request", note: "Ask to change a saved inward", icon: ScrollText },
   { to: "/stock/mrn/cancel", title: "Cancel MRN", note: "Reverse the kilograms", icon: FileX },
+  { to: "/stock/mrn/send-to-ho", title: "Send MRN to HO", note: "Account head and send flag", icon: ScrollText },
 ] as const;
 
 function MrnHubPage() {

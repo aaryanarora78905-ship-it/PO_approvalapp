@@ -172,13 +172,15 @@ WHERE CHARINDEX(',' + rollno + ',', @csv, 0) > 0 AND CompanyName = @co";
             await using var cmdMinus = connection.CreateCommand();
             cmdMinus.Transaction = tx;
             cmdMinus.CommandText = @"
-UPDATE Warehouse SET stkinHand = CASE WHEN ROUND(stkinHand - @w, 2) < 0 THEN 0 ELSE ROUND(stkinHand - @w, 2) END
-WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic";
+UPDATE Warehouse SET stkinHand = ROUND(stkinHand - @w, 2)
+WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic
+  AND ROUND(stkinHand - @w, 2) >= -0.0005";
             cmdMinus.Parameters.Add("@w", SqlDbType.Float).Value = netWt;
             cmdMinus.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
             cmdMinus.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = fromGodown;
             cmdMinus.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
-            await cmdMinus.ExecuteNonQueryAsync(ct);
+            if (await cmdMinus.ExecuteNonQueryAsync(ct) != 1)
+                throw new InvalidOperationException($"{itemCode} in {fromGodown} does not have enough stock for this transfer.");
 
             var exists = await WarehouseRowCountAsync(connection, tx, company, "Despatch Godown", itemCode, ct);
             if (exists == 0)
@@ -267,13 +269,15 @@ FROM item WHERE itemcode = @ic AND companyname = @co";
             await using var cmdMinus = connection.CreateCommand();
             cmdMinus.Transaction = tx;
             cmdMinus.CommandText = @"
-UPDATE Warehouse SET stkinHand = CASE WHEN ROUND(stkinHand - @w, 2) < 0 THEN 0 ELSE ROUND(stkinHand - @w, 2) END
-WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic";
+UPDATE Warehouse SET stkinHand = ROUND(stkinHand - @w, 2)
+WHERE CompanyName = @co AND WarehouseName = @wh AND ItemCode = @ic
+  AND ROUND(stkinHand - @w, 2) >= -0.0005";
             cmdMinus.Parameters.Add("@w", SqlDbType.Float).Value = qty;
             cmdMinus.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
             cmdMinus.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = fromGodown;
             cmdMinus.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = fg;
-            await cmdMinus.ExecuteNonQueryAsync(ct);
+            if (await cmdMinus.ExecuteNonQueryAsync(ct) != 1)
+                throw new InvalidOperationException($"{fg} in {fromGodown} does not have enough stock for this transfer.");
 
             if (toGodown.Equals("FIBC Bag Godown", StringComparison.OrdinalIgnoreCase)
                 || toGodown.Equals("Small Bag Godown", StringComparison.OrdinalIgnoreCase)

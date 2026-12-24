@@ -55,19 +55,6 @@ public class LaminationEntryService
         }
 
         await using var connection = _database.CreateConnection();
-        var yesterday = request.EntryDate.Date.AddDays(-1);
-        await using (var cmd = connection.CreateCommand())
-        {
-            cmd.CommandText = @"
-SELECT COUNT(*) FROM tapePlantConsumption WITH (NOLOCK)
-WHERE PlantName = 'Lamination' AND companyname = @c AND sysDate >= @d AND sysDate < DATEADD(day, 1, @d)";
-            cmd.Parameters.Add("@c", SqlDbType.VarChar, 200).Value = company;
-            cmd.Parameters.Add("@d", SqlDbType.Date).Value = yesterday;
-            var count = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
-            if (count == 0)
-                throw new ArgumentException("You can't do entry because You have not done Consumption entry for :" + yesterday.ToString("yyyy-MM-dd"));
-        }
-
         foreach (var roll in rolls)
         {
             await using var cmd = connection.CreateCommand();

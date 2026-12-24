@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, CircleHelp, ListFilter, Loader2, Search, Square, X } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -11,9 +12,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { WALK_COMPANY, walkLoadFrom, walkLoadReportType, walkLoadTo } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
 import {
   formatKg,
   getStockAnalysisCompanies,
+  queryStockAnalysisCell,
   queryStockAnalysisDetail,
   queryStockAnalysisReport,
   type StockAnalysisReportType,
@@ -67,6 +71,30 @@ function cellValue(row: Record<string, string>, col: string) {
   return row[col] ?? "";
 }
 
+const TEXT_COLUMNS = new Set(["companyname", "date", "maingroup", "subgroupname", "itemname", "itemcode"]);
+
+function isNumberColumn(col: string) {
+  return !TEXT_COLUMNS.has(col.toLowerCase());
+}
+
+function isoRowDate(value: string) {
+  const text = value.trim();
+  if (!text) return "";
+  const iso = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const m = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  return `${parsed.getFullYear()}-${m}-${day}`;
+}
+
+function isNumberCell(col: string, value: string) {
+  if (!isNumberColumn(col)) return false;
+  const text = value.replace(/,/g, "").trim();
+  return text.length > 0 && Number.isFinite(Number(text));
+}
+
 function columnFilterActive(f: ColumnFilter | undefined) {
   if (!f) return false;
   if ((f.text ?? "").trim().length > 0) return true;
@@ -107,6 +135,14 @@ function StockAnalysisPage() {
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilter>>({});
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [cellPick, setCellPick] = useState<{
+    company: string;
+    itemCode: string;
+    itemName: string;
+    column: string;
+    value: string;
+    rowDate: string;
+  } | null>(null);
   const [submitted, setSubmitted] = useState<{
     companyNames: string[];
     dateFrom: string;
@@ -115,6 +151,22 @@ function StockAnalysisPage() {
   } | null>(null);
   const [searchNonce, setSearchNonce] = useState(0);
   const queryClient = useQueryClient();
+  const loadWalkReport = useCallback(() => {
+    const from = walkLoadFrom();
+    const to = walkLoadTo();
+    const type = walkLoadReportType();
+    setDateFrom(from);
+    setDateTo(to);
+    setReportType(type);
+    setSelectedCos([WALK_COMPANY]);
+    setPage(0);
+    setRowFilter("");
+    setColumnFilters({});
+    setExpanded(null);
+    setSearchNonce((n) => n + 1);
+    setSubmitted({ companyNames: [WALK_COMPANY], dateFrom: from, dateTo: to, reportType: type });
+  }, []);
+  useWalkApply([2, 4, 6, 8, 10, 12, 13, 15, 19, 20, 23, 24, 28, 31, 34, 37, 39, 41, 103, 106, 108, 110, 113, 115, 118, 120, 124, 127, 130, 133, 135, 137, 138], loadWalkReport);
 
   const companiesQuery = useQuery({
     queryKey: ["stock-analysis-companies"],
@@ -158,28 +210,76 @@ function StockAnalysisPage() {
 
   const displayColumns = useMemo(() => {
     const cols = reportQuery.data?.columns ?? [];
-    if (cols.some((c) => c.toLowerCase() === "itemcode")) {
-      const prefer = [
-        "CompanyName",
-        "MainGroup",
-        "ItemCode",
-        "SubGroupName",
-        "ItemName",
-        "Op.Factory Owned",
-        "Purchase",
-        "Total Production Own+JW",
-        "Total Consumption Own+JW",
-        "Sales",
-        "Cl.Factory Owned",
-      ];
-      const ordered = prefer.filter((p) => cols.some((c) => c.toLowerCase() === p.toLowerCase()));
-      const rest = cols.filter((c) => !ordered.some((o) => o.toLowerCase() === c.toLowerCase()));
-      return [...ordered, ...rest];
-    }
-    return cols;
+    const prefer = [
+      "CompanyName",
+      "Date",
+      "MainGroup",
+      "SubGroupName",
+      "ItemName",
+      "ItemCode",
+      "Op.Factory Owned",
+      "Op.Factory JW (Others)",
+      "Op.At JW (Own)",
+      "Branch Tfr Recd",
+      "Purchase",
+      "Warehouse Inwards",
+      "Warehouse Transfer In",
+      "Recd from JW (Own)",
+      "Recd For JW (Others)",
+      "Sales",
+      "Br Transfer Sent",
+      "Warehouse Transfer Out",
+      "Sent for JW (Own)",
+      "Return JW(Others)",
+      "Total Production Own+JW",
+      "Total Consumption Own+JW",
+      "Production at JW",
+      "Consumption At JW",
+      "Production Of JW",
+      "Consumption Of JW",
+      "Stock Adjustment Entry",
+      "Net Production Own",
+      "Net Consumption Own",
+      "Cl.Factory Owned",
+      "Cl.Factory JW (Others)",
+      "Cl.At JW (Own)",
+    ];
+    const ordered = prefer.filter((p) => cols.some((c) => c.toLowerCase() === p.toLowerCase()));
+    const rest = cols.filter((c) => !ordered.some((o) => o.toLowerCase() === c.toLowerCase()));
+    return [...ordered, ...rest];
   }, [reportQuery.data?.columns]);
 
   const reportRows = reportQuery.data?.rows ?? [];
+
+  // Item name and item code stay put once they reach the left edge; the header rows stay at the top.
+  const nameIndex = displayColumns.findIndex((c) => c.toLowerCase() === "itemname");
+  const codeIndex = displayColumns.findIndex((c) => c.toLowerCase() === "itemcode");
+  const headRowRef = useRef<HTMLTableRowElement>(null);
+  const nameHeadRef = useRef<HTMLTableCellElement>(null);
+  const codeHeadRef = useRef<HTMLTableCellElement>(null);
+  const [pin, setPin] = useState({ headHeight: 0, nameWidth: 0, codeWidth: 0 });
+  useEffect(() => {
+    const measure = () => setPin({
+      headHeight: headRowRef.current?.offsetHeight ?? 0,
+      nameWidth: nameHeadRef.current?.offsetWidth ?? 0,
+      codeWidth: codeHeadRef.current?.offsetWidth ?? 0,
+    });
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const el of [headRowRef.current, nameHeadRef.current, codeHeadRef.current]) if (el) observer.observe(el);
+    return () => observer.disconnect();
+  }, [displayColumns]);
+
+  const pinAt = (index: number) => (index === nameIndex ? 0 : index === codeIndex ? pin.nameWidth : null);
+  const pinCell = (index: number, head: boolean) => {
+    const left = pinAt(index);
+    if (left === null) return {};
+    const edge = index === codeIndex || nameIndex < 0;
+    return {
+      style: { left },
+      className: cn("sticky", head ? "z-30" : "z-10 bg-card", edge && "shadow-[2px_0_0_0_hsl(var(--border))]"),
+    };
+  };
 
   const columnUniqueValues = useMemo(() => {
     const map: Record<string, string[]> = {};
@@ -201,6 +301,9 @@ function StockAnalysisPage() {
     );
   }, [reportRows, rowFilter, columnFilters]);
 
+  const totalRow = filteredRows.find((row) => isTotalRow(row)) ?? null;
+  const bodyRows = useMemo(() => filteredRows.filter((row) => !isTotalRow(row)), [filteredRows]);
+
   const hasColumnFilters = useMemo(
     () => Object.values(columnFilters).some(columnFilterActive),
     [columnFilters],
@@ -217,8 +320,9 @@ function StockAnalysisPage() {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [companyDropdownOpen]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
-  const pageRows = filteredRows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const pageCount = Math.max(1, Math.ceil(bodyRows.length / PAGE_SIZE));
+  const pageRows = bodyRows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const visibleRows = totalRow ? [...pageRows, totalRow] : pageRows;
 
   function toggleCompany(name: string) {
     setSelectedCos((prev) =>
@@ -349,12 +453,15 @@ function StockAnalysisPage() {
               </p>
               <p>
                 Lamination is production and consumption. The unlaminated item is consumed. The laminated item is
-                produced. A roll sent to the FIBC or small-bag godown is consumption.
+                produced. A roll sent to the FIBC or small-bag godown is Warehouse Transfer Out. The FIBC WIP or
+                Small Bags WIP that arrives is Warehouse Transfer In. Tape that becomes Loom WIP is the same pair.
+                Loom, needle, lamination and bailing stay production and consumption.
               </p>
               <p>
-                A row foots as opening + purchase + production + inward − sales − consumption − outward − adjustment.
-                Inward and outward cancel on a move between two counted godowns. Job-work columns are shown beside
-                this. They are not added into factory opening or closing.
+                A row foots as opening + purchase + production + inward + transfer in − sales − consumption − outward − transfer out − adjustment.
+                Inward and outward cancel on a move between two counted godowns. Transfer in and transfer out cancel
+                across the company. Job-work columns are shown beside this. They are not added into factory opening
+                or closing.
               </p>
               <p>
                 Expand an item for the rolls sitting in each godown on the To date. Each godown shows the roll
@@ -533,7 +640,7 @@ function StockAnalysisPage() {
             )}
             <span className="text-sm text-muted-foreground">
               {filteredRows.length.toLocaleString()} rows
-              {filteredRows.length > PAGE_SIZE && ` · page ${page + 1} of ${pageCount}`}
+              {bodyRows.length > PAGE_SIZE && ` · page ${page + 1} of ${pageCount}`}
             </span>
             {pageCount > 1 && (
               <div className="flex gap-1">
@@ -553,35 +660,55 @@ function StockAnalysisPage() {
             )}
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
+          <div className="max-h-[75vh] overflow-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="w-full min-w-[720px] border-collapse text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/50 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {submitted.reportType === 1 && <th className="w-8 p-2" />}
-                  {displayColumns.map((col) => (
-                    <th key={col} className="min-w-[9.5rem] whitespace-nowrap px-5 py-3">
-                      {col}
-                    </th>
-                  ))}
+                <tr ref={headRowRef} className="text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {submitted.reportType === 1 && <th className="sticky top-0 z-20 w-8 border border-primary bg-muted p-2" />}
+                  {displayColumns.map((col, index) => {
+                    const stuck = pinCell(index, true);
+                    return (
+                      <th
+                        key={col}
+                        ref={index === nameIndex ? nameHeadRef : index === codeIndex ? codeHeadRef : undefined}
+                        style={{ ...stuck.style, top: 0 }}
+                        className={cn(
+                          "sticky top-0 z-20 min-w-[9.5rem] whitespace-nowrap border border-primary bg-muted px-5 py-3",
+                          isNumberColumn(col) ? "text-right" : "text-left",
+                          stuck.className,
+                        )}
+                      >
+                        {col}
+                      </th>
+                    );
+                  })}
                 </tr>
-                <tr className="border-b border-border bg-muted/30">
-                  {submitted.reportType === 1 && <th className="w-8 p-1" />}
-                  {displayColumns.map((col) => (
-                    <th key={`f-${col}`} className="min-w-[9.5rem] px-4 py-2 font-normal normal-case">
-                      <StockColumnFilter
+                <tr>
+                  {submitted.reportType === 1 && <th style={{ top: pin.headHeight }} className="sticky z-20 w-8 border border-primary bg-muted p-1" />}
+                  {displayColumns.map((col, index) => {
+                    const stuck = pinCell(index, true);
+                    return (
+                      <th
+                        key={`f-${col}`}
+                        style={{ ...stuck.style, top: pin.headHeight }}
+                        className={cn("sticky z-20 min-w-[9.5rem] border border-primary bg-muted px-4 py-2 font-normal normal-case", stuck.className)}
+                      >
+                        <StockColumnFilter
                         column={col}
                         filter={columnFilters[col]}
                         uniqueValues={columnUniqueValues[col] ?? []}
                         onTextChange={(text) => setColumnTextFilter(col, text)}
                         onAllowedChange={(allowed) => setColumnAllowed(col, allowed)}
-                      />
-                    </th>
-                  ))}
+                        />
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
-                {pageRows.map((row, idx) => {
+                {visibleRows.map((row, idx) => {
                   const expand = isItemRow(row, submitted.reportType);
+                  const total = isTotalRow(row);
                   const company = row.CompanyName ?? "";
                   const item = row.ItemCode ?? "";
                   const key = `${company}\t${item}`;
@@ -590,22 +717,50 @@ function StockAnalysisPage() {
                     <Fragment key={`${idx}-${company}-${item}`}>
                       <tr
                         className={cn(
-                          "border-b border-border/60",
-                          isTotalRow(row) && "bg-primary/10 font-medium",
+                          "group",
+                          total && "bg-muted font-medium",
                           expand && "cursor-pointer hover:bg-muted/40",
                         )}
                         onClick={() => expand && toggleExpand(row)}
                       >
                         {submitted.reportType === 1 && (
-                          <td className="p-2 text-muted-foreground">
+                          <td className={cn("border border-primary p-2 text-muted-foreground", total && "sticky bottom-0 z-[15] bg-muted")}>
                             {expand ? isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" /> : null}
                           </td>
                         )}
-                        {displayColumns.map((col) => (
-                          <td key={col} className="whitespace-nowrap px-5 py-3 tabular-nums">
-                            {row[col] ?? ""}
-                          </td>
-                        ))}
+                        {displayColumns.map((col, index) => {
+                          const stuck = pinCell(index, false);
+                          return (
+                            <td
+                              key={col}
+                              style={{ ...stuck.style, ...(total ? { bottom: 0 } : {}) }}
+                              className={cn(
+                                "whitespace-nowrap border border-primary px-5 py-3 tabular-nums",
+                                isNumberColumn(col) ? "text-right" : "text-left",
+                                isNumberCell(col, row[col] ?? "") && "cursor-pointer hover:bg-primary/10",
+                                stuck.className,
+                                total && "sticky bottom-0 bg-muted",
+                                total && (stuck.className ? "z-[16]" : "z-[15]"),
+                                stuck.className && total && "bg-muted",
+                                stuck.className && expand && "group-hover:bg-muted",
+                              )}
+                              onClick={(event) => {
+                                if (!isNumberCell(col, row[col] ?? "")) return;
+                                event.stopPropagation();
+                                setCellPick({
+                                  company: !company || company.includes("Total") ? (submitted.companyNames[0] || "") : company,
+                                  itemCode: item,
+                                  itemName: row.ItemName ?? "",
+                                  column: col,
+                                  value: row[col] ?? "",
+                                  rowDate: isoRowDate(row.Date ?? ""),
+                                });
+                              }}
+                            >
+                              {row[col] ?? ""}
+                            </td>
+                          );
+                        })}
                       </tr>
                       {expand && isOpen && (
                         <tr className="bg-muted/20">
@@ -628,6 +783,16 @@ function StockAnalysisPage() {
             </table>
           </div>
         </div>
+      )}
+
+      {submitted && cellPick && (
+        <StockCellDialog
+          pick={cellPick}
+          dateFrom={submitted.dateFrom}
+          dateTo={submitted.dateTo}
+          reportType={submitted.reportType}
+          onClose={() => setCellPick(null)}
+        />
       )}
 
       {reportQuery.isError && (
@@ -790,6 +955,111 @@ function StockColumnFilter({
   );
 }
 
+function StockCellDialog({
+  pick,
+  dateFrom,
+  dateTo,
+  reportType,
+  onClose,
+}: {
+  pick: { company: string; itemCode: string; itemName: string; column: string; value: string; rowDate: string };
+  dateFrom: string;
+  dateTo: string;
+  reportType: StockAnalysisReportType;
+  onClose: () => void;
+}) {
+  const cellQuery = useQuery({
+    queryKey: ["stock-analysis-cell", pick, dateFrom, dateTo, reportType],
+    queryFn: ({ signal }) =>
+      queryStockAnalysisCell(
+        {
+          companyName: pick.company,
+          itemCode: pick.itemCode,
+          column: pick.column,
+          dateFrom,
+          dateTo,
+          rowDate: pick.rowDate || undefined,
+          reportType,
+        },
+        signal,
+      ),
+  });
+  const data = cellQuery.data;
+  const cellKg = Number(pick.value.replace(/,/g, ""));
+  const shownKg = data ? data.lineKg : cellKg;
+  const mismatch = data != null && Number.isFinite(cellKg) && Math.abs(data.lineKg - cellKg) > 0.05;
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-3xl border-primary">
+        <DialogHeader>
+          <DialogTitle>
+            {pick.itemName || pick.itemCode || "Total"} · {pick.column}
+          </DialogTitle>
+        </DialogHeader>
+        <p className="text-sm tabular-nums text-right">{formatKg(Number.isFinite(cellKg) ? cellKg : 0)} kg</p>
+        {cellQuery.isFetching && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading cell details…
+          </p>
+        )}
+        {cellQuery.error && (
+          <p className="text-sm text-destructive">{cellQuery.error instanceof Error ? cellQuery.error.message : "Cell detail failed"}</p>
+        )}
+        {data?.position && (
+          <ItemBookDetail
+            company={pick.company}
+            itemCode={pick.itemCode}
+            itemName={pick.itemName}
+            loading={false}
+            error={null}
+            data={data.position}
+            bookLabel={pick.column}
+          />
+        )}
+        {data && data.lines.length > 0 && (
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className="border border-primary px-2 py-1 text-left">Date</th>
+                <th className="border border-primary px-2 py-1 text-left">Item</th>
+                <th className="border border-primary px-2 py-1 text-left">Detail</th>
+                {data.lines.some((line) => line.godown.trim().length > 0) && (
+                  <th className="border border-primary px-2 py-1 text-left">Godown</th>
+                )}
+                <th className="border border-primary px-2 py-1 text-right">Kg</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.lines.map((line, index) => (
+                <tr key={`${line.date}-${line.itemCode}-${line.godown}-${index}`}>
+                  <td className="border border-primary px-2 py-1">{line.date}</td>
+                  <td className="border border-primary px-2 py-1">{line.itemCode}</td>
+                  <td className="border border-primary px-2 py-1">{line.label}</td>
+                  {data.lines.some((row) => row.godown.trim().length > 0) && (
+                    <td className="border border-primary px-2 py-1">{line.godown}</td>
+                  )}
+                  <td className="border border-primary px-2 py-1 text-right tabular-nums">{formatKg(line.kg)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {data && data.lines.length === 0 && !data.position && !cellQuery.isFetching && (
+          <p className="text-sm text-muted-foreground">No movement on this cell for the filtered dates.</p>
+        )}
+        {data && (
+          <p className="text-right text-sm tabular-nums">Lines {formatKg(shownKg)} kg</p>
+        )}
+        {mismatch && (
+          <p className="text-sm text-destructive">The lines add to {formatKg(data.lineKg)} kg and the cell is {formatKg(cellKg)} kg.</p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ItemBookDetail({
   company,
   itemCode,
@@ -797,6 +1067,7 @@ function ItemBookDetail({
   loading,
   error,
   data,
+  bookLabel,
 }: {
   company: string;
   itemCode: string;
@@ -804,6 +1075,7 @@ function ItemBookDetail({
   loading: boolean;
   error: Error | null;
   data: Awaited<ReturnType<typeof queryStockAnalysisDetail>> | undefined;
+  bookLabel?: string;
 }) {
   if (loading) {
     return (
@@ -825,46 +1097,41 @@ function ItemBookDetail({
     rollsByPlace.set(r.place, list);
   }
 
-  const bookByPlace = new Map(data.godowns.map((g) => [g.place, g]));
-  const places = [...new Set([...rollsByPlace.keys(), ...data.godowns.map((g) => g.place)])].sort((a, b) => {
-    const aRolls = rollsByPlace.get(a)?.length ?? 0;
-    const bRolls = rollsByPlace.get(b)?.length ?? 0;
-    if (aRolls > 0 && bRolls === 0) return -1;
-    if (bRolls > 0 && aRolls === 0) return 1;
-    return a.localeCompare(b);
-  });
+  const sections = data.sections.length > 0
+    ? data.sections
+    : data.godowns.map((g) => ({ place: g.place, kg: g.kg, kind: "godown" }));
+  const factorySections = sections.filter((s) => s.kind !== "atjw");
+  const atJwSections = sections.filter((s) => s.kind === "atjw");
+  const factoryKg = factorySections.reduce((sum, s) => sum + s.kg, 0);
+  const atJwOnly = Boolean(bookLabel && bookLabel.toLowerCase().includes("at jw"));
+  const headerKg = atJwOnly ? data.atJwKg : bookLabel ? factoryKg : data.totalKg;
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/80 bg-background p-3">
+    <div className="sticky left-0 w-[min(42rem,calc(100vw-2.5rem))] space-y-3 rounded-lg border border-primary bg-background p-3">
       <p className="text-sm font-medium">
-        {company} · {itemName} ({itemCode}) · book total {formatKg(data.totalKg)} kg
+        {company} · {itemName} ({itemCode}) · {bookLabel ?? "book total"} {formatKg(headerKg)} kg
       </p>
       <p className="text-xs text-muted-foreground">
-        Rolls in each godown on this date. Count and weight, as on the roll mail. Godowns with rolls are listed first.
+        {atJwOnly
+          ? "This quantity is still with the job worker and stays outside the factory book."
+          : "Each godown and each JW balance is its own section. The factory sections add up to the book."}
       </p>
       <div className="space-y-3">
-        {places.map((place) => {
-          const rolls = rollsByPlace.get(place) ?? [];
-          const book = bookByPlace.get(place);
+        {factorySections.map((section) => {
+          const rolls = section.kind === "godown" ? (rollsByPlace.get(section.place) ?? []) : [];
           const rollKg = rolls.reduce((sum, r) => sum + r.kg, 0);
+          const unit = rolls.some((r) => r.rollNo.endsWith(" pcs")) ? "bail" : "roll";
           return (
-            <div key={place} className="rounded-md border border-border/60 p-2">
-              <div className="border-b border-border/40 pb-1">
-                <div className="text-sm font-medium">{place}</div>
-                {rolls.length > 0 ? (
-                  <div className="text-sm font-medium tabular-nums">
-                    {rolls.length} roll{rolls.length === 1 ? "" : "s"} · {formatKg(rollKg)} kg
-                  </div>
-                ) : (
-                  <div className="text-sm tabular-nums text-muted-foreground">
-                    0 rolls · book {formatKg(book?.kg ?? 0)} kg
-                  </div>
-                )}
+            <div key={`${section.kind}-${section.place}`} className="rounded-md border border-primary p-2">
+              <div className="flex items-baseline justify-between gap-3 border-b border-primary/40 pb-1">
+                <div className="text-sm font-medium">{section.place}</div>
+                <div className="text-sm font-medium tabular-nums">{formatKg(section.kg)} kg</div>
               </div>
-              {book?.note && <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{book.note}</p>}
-              {rolls.length > 0 && book && Math.abs(book.kg - rollKg) > 0.05 && (
-                <p className="mt-1 text-xs text-muted-foreground">Warehouse book {formatKg(book.kg)} kg</p>
-              )}
+              {rolls.length > 0 ? (
+                <div className="mt-1 text-sm tabular-nums">
+                  {rolls.length} {unit}{rolls.length === 1 ? "" : "s"} · {formatKg(rollKg)} kg
+                </div>
+              ) : null}
               {rolls.length > 0 ? (
                 <ul className="mt-2 max-h-48 space-y-0.5 overflow-y-auto text-xs">
                   {rolls.map((r) => (
@@ -879,6 +1146,15 @@ function ItemBookDetail({
           );
         })}
       </div>
+      {atJwSections.map((section) => (
+        <div key={section.place} className="rounded-md border border-primary p-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <div className="text-sm font-medium">{section.place}</div>
+            <div className="text-sm font-medium tabular-nums">{formatKg(section.kg)} kg</div>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">With the job worker. This is outside the factory book.</p>
+        </div>
+      ))}
     </div>
   );
 }

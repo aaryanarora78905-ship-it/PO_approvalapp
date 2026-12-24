@@ -11,6 +11,60 @@ namespace POApprovalAPI.Services;
 public class MrnService
 {
     private const string DefaultGodown = "Store Department";
+
+    private static async Task WriteGodownMoveAsync(
+        SqlConnection connection,
+        SqlTransaction tx,
+        string company,
+        string itemCode,
+        decimal qty,
+        string fromGodown,
+        string toGodown,
+        CancellationToken ct)
+    {
+        var name = itemCode;
+        await using (var look = connection.CreateCommand())
+        {
+            look.Transaction = tx;
+            look.CommandText = "SELECT TOP 1 ItemName FROM item WITH (NOLOCK) WHERE CompanyName = @co AND ItemCode = @ic";
+            look.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+            look.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
+            var found = await look.ExecuteScalarAsync(ct);
+            if (found != null && found != DBNull.Value && $"{found}".Trim().Length > 0)
+                name = $"{found}".Trim();
+        }
+
+        var movedOn = DateTime.Today;
+        await using (var outward = connection.CreateCommand())
+        {
+            outward.Transaction = tx;
+            outward.CommandText = @"
+INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)";
+            outward.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
+            outward.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = name;
+            outward.Parameters.Add("@qty", SqlDbType.Float).Value = (double)qty;
+            outward.Parameters.Add("@dt", SqlDbType.DateTime).Value = movedOn;
+            outward.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+            outward.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = fromGodown;
+            outward.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = toGodown;
+            await outward.ExecuteNonQueryAsync(ct);
+        }
+
+        await using var inward = connection.CreateCommand();
+        inward.Transaction = tx;
+        inward.CommandText = @"
+INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+VALUES (@ic, @name, @qty, 0, @dt, @co, @from, @to)";
+        inward.Parameters.Add("@ic", SqlDbType.VarChar, 50).Value = itemCode;
+        inward.Parameters.Add("@name", SqlDbType.VarChar, 600).Value = name;
+        inward.Parameters.Add("@qty", SqlDbType.Float).Value = (double)qty;
+        inward.Parameters.Add("@dt", SqlDbType.DateTime).Value = movedOn;
+        inward.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
+        inward.Parameters.Add("@from", SqlDbType.VarChar, 100).Value = fromGodown;
+        inward.Parameters.Add("@to", SqlDbType.VarChar, 100).Value = toGodown;
+        await inward.ExecuteNonQueryAsync(ct);
+    }
     private static readonly TimeSpan GodownCacheTtl = TimeSpan.FromMinutes(15);
     private readonly DatabaseService _database;
     private readonly IMemoryCache _cache;
@@ -311,6 +365,7 @@ FROM Vw_StoreInwards WITH (NOLOCK) WHERE SrNo = @sr";
 
                 await MrnGodownStock.ApplyStockDeltaAsync(connection, tx, company, row.ItemCode, row.Unit, row.OldGodown, -row.Accepted, ct);
                 await MrnGodownStock.ApplyStockDeltaAsync(connection, tx, company, row.ItemCode, row.Unit, newG, row.Accepted, ct);
+                await WriteGodownMoveAsync(connection, tx, company, row.ItemCode, Convert.ToDecimal(row.Accepted), row.OldGodown, newG, ct);
 
                 await using var del = connection.CreateCommand();
                 del.Transaction = tx;

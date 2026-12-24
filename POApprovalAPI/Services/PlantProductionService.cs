@@ -12,6 +12,11 @@ public class PlantProductionService
     public async Task<object> GetLoomSetupAsync(string company, DateTime onDate, CancellationToken ct)
     {
         await using var conn = _db.CreateConnection();
+        await using (var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct))
+        {
+            await LoomWip.ConvertLooseTapeAsync(conn, tx, company, onDate.Date, ct);
+            await tx.CommitAsync(ct);
+        }
         var companyId = await ScalarInt(conn, null, "SELECT TOP 1 srno FROM FactoryInfo WHERE Name = @c", ct, ("@c", company));
         var allocations = new List<object>();
         // Formula fields live on prod_LoomformulaMaster; allocation has asize/color/bobbins/FG.
@@ -150,6 +155,17 @@ public class PlantProductionService
         return rows;
     }
 
+    public async Task<object> GetLaminationMaterialsAsync(string company, CancellationToken ct)
+    {
+        await using var conn = _db.CreateConnection();
+        var fromGodown = await ScalarString(conn, null, """
+            SELECT TOP 1 fromwarehouse FROM plantmaster
+            WHERE companyname = @c AND plantname = 'Lamination' AND ISNULL(fromwarehouse, '') <> ''
+            """, ct, ("@c", company));
+        if (string.IsNullOrWhiteSpace(fromGodown)) fromGodown = "Raw Material Godown";
+        return new { godown = fromGodown, items = await Stock(conn, company, fromGodown, ct) };
+    }
+
     public async Task<List<object>> LoomRegisterAsync(
         string? company, DateTime from, DateTime to, string? username, bool viewAll, CancellationToken ct)
     {
@@ -267,9 +283,8 @@ public class PlantProductionService
         if (rolls.Count == 0) throw new ArgumentException("Enter at least one roll with a net weight.");
         if (rolls.Any(r => r.Metre <= 0)) throw new ArgumentException("Enter metre for every roll with a net weight.");
         if (rolls.Any(r => string.IsNullOrWhiteSpace(r.FgCode))) throw new ArgumentException("Select an FG code.");
-        var bobbinTotal = rolls.Sum(r => r.WarpQty + r.WeftQty);
-        if (Math.Round(bobbinTotal, 3) != Math.Round(rolls.Sum(r => r.Net), 3))
-            throw new ArgumentException("Consumption does not match production.");
+        var wastage = Math.Round(request.WastageKg, 3);
+        if (wastage < 0) throw new ArgumentException("Wastage cannot be negative.");
 
         await using var conn = _db.CreateConnection();
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
@@ -302,30 +317,29 @@ public class PlantProductionService
             if (isUpdate)
                 await ReverseLoom(conn, tx, request.Company, recordLogId, ct);
 
-            var groups = new Dictionary<string, (string name, decimal qty)>(StringComparer.OrdinalIgnoreCase);
+            await LoomWip.ConvertLooseTapeAsync(conn, tx, request.Company, request.EntryDate, ct);
+            var wip = await LoomWip.OnHandAsync(conn, tx, request.Company, ct);
+            var consumed = Math.Round(rolls.Sum(r => r.Net) + wastage, 3);
             foreach (var roll in rolls)
             {
-                roll.WarpCode = await ResolveItem(conn, tx, request.Company, "Loom Godown", roll.WarpCode, roll.WarpName, ct);
-                roll.WeftCode = await ResolveItem(conn, tx, request.Company, "Loom Godown", roll.WeftCode, roll.WeftName, ct);
-                AddBobbin(groups, roll.WarpCode, roll.WarpName, roll.WarpQty);
-                AddBobbin(groups, roll.WeftCode, roll.WeftName, roll.WeftQty);
+                roll.WarpQty = roll.Net;
+                roll.WeftQty = 0;
+                roll.WarpCode = wip.Code;
+                roll.WeftCode = wip.Code;
+                roll.WarpName = wip.Name;
+                roll.WeftName = wip.Name;
             }
-            foreach (var pair in groups)
-            {
-                var stock = await ScalarDecimal(conn, tx, """
-                    SELECT ROUND(ISNULL(StkInHand, 0), 2) FROM warehouse WITH (UPDLOCK, HOLDLOCK)
-                    WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
-                    """, ct, ("@c", request.Company), ("@code", pair.Key));
-                if (pair.Value.qty > stock)
-                    throw new InvalidOperationException($"Consumption is above Loom Godown stock for {pair.Value.name}.");
-            }
+            if (consumed > wip.Stock)
+                throw new InvalidOperationException($"Consumption is above Loom Godown stock for {wip.Name}.");
+            await GodownStockAsOf.EnsureCanIssueAsync(
+                conn, tx, request.Company, "Loom Godown", wip.Code, consumed, request.EntryDate, ct, wip.Name, loomBobbins: true);
 
             var saved = new List<string>();
             foreach (var roll in rolls)
             {
                 var rollNo = string.IsNullOrWhiteSpace(roll.RollNo) ? $"{prefix.stem}-{index:00000}" : roll.RollNo.Trim();
                 var rollIndex = string.IsNullOrWhiteSpace(roll.RollNo) ? index : IndexOf(rollNo);
-                await EnsureWarehouse(conn, tx, request.Company, "Loom Godown", roll.FgCode, ct);
+                await EnsureWarehouse(conn, tx, request.Company, RollMaterialGodown, roll.FgCode, ct);
                 await Exec(conn, tx, """
                     INSERT INTO MISLOOMProductionEntryNew
                         (LoomNo, RollNo, Quality, Mesh, ReqGSM, Sector, Metre, GrossWt, TareWt, NetWt, ActualGPM, ActualGSM,
@@ -348,40 +362,68 @@ public class PlantProductionService
                     ("@warp", roll.WarpCode), ("@weft", roll.WeftCode), ("@fg", roll.FgCode));
                 var transId = await ScalarInt(conn, tx, "SELECT MAX(transid) FROM MISLOOMProductionEntryNew", ct);
                 await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production", roll.FgCode, roll.Net, recordLogId, roll.FgCode, rollNo, "Loom", ct);
-                await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption", "Bobbin", roll.WarpQty, recordLogId, roll.WarpCode, "..", "Loom", ct);
-                await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption", "Bobbin", roll.WeftQty, recordLogId, roll.WeftCode, "..", "Loom", ct);
+                await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption", "Loom WIP", roll.Net, recordLogId, roll.WarpCode, "..", "Loom", ct);
                 await Exec(conn, tx, """
                     UPDATE warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
-                    WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
-                    """, ct, ("@qty", roll.Net), ("@c", request.Company), ("@code", roll.FgCode));
+                    WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+                    """, ct, ("@qty", roll.Net), ("@c", request.Company), ("@w", RollMaterialGodown), ("@code", roll.FgCode));
+                // The roll is on the transfer ledger as moved off the loom, so the roll and
+                // despatch screens find it in Roll Material Godown without a manual transfer.
+                await Exec(conn, tx, """
+                    INSERT INTO Prod_RMD_InOut
+                        (vCompanyName, iQty, vFromGodown, vToGodown, vItemCode, vItemName, dSysdate, iActualGSM, iMeter,
+                         vUserName, vType, vCategory, vRollType, vStatus, fPendingQty, FGITEMCODE)
+                    VALUES (@c, ROUND(@net, 2), 'Loom Godown', @w, @roll, @quality, @d, @gsm, ROUND(@metre, 2),
+                         @user, 'Loom', 'IN', 'UnLaminated', 'Approved', ROUND(@net, 2), @fg)
+                    """, ct,
+                    ("@c", request.Company), ("@net", roll.Net), ("@w", RollMaterialGodown), ("@roll", rollNo),
+                    ("@quality", roll.Quality), ("@d", request.EntryDate.Date), ("@gsm", (double)roll.Gsm),
+                    ("@metre", roll.Metre), ("@user", request.UserName ?? ""), ("@fg", roll.FgCode));
                 if (string.IsNullOrWhiteSpace(roll.RollNo)) index++;
                 saved.Add(rollNo);
             }
 
             var groupNo = await ScalarDecimal(conn, tx, "SELECT ISNULL(MAX(fGroupNo) + 1, 2000) FROM Prod_ConsumptionMaster_Bifercation", ct);
-            foreach (var pair in groups)
-            {
-                await Exec(conn, tx, """
-                    INSERT INTO Prod_ConsumptionMaster_Bifercation
-                        (dsysDate, vItemBiferacation, vItemCode, vItemName, fConsumption, fGroupNo, vPlantName, vCompanyName, vUserName, fRateConsumption, fRateProduction, RecordLogid)
-                    VALUES (@d, @name, @code, 'BOBIN', @qty, @grp, 'LOOM', @c, @user, 0, 0, @log)
-                    """, ct,
-                    ("@d", request.EntryDate.Date), ("@name", pair.Value.name), ("@code", pair.Key), ("@qty", pair.Value.qty),
-                    ("@grp", groupNo), ("@c", request.Company), ("@user", request.UserName ?? ""), ("@log", recordLogId));
-                await Exec(conn, tx, """
-                    UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
-                    WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
-                    """, ct, ("@qty", pair.Value.qty), ("@c", request.Company), ("@code", pair.Key));
-            }
+            await Exec(conn, tx, """
+                INSERT INTO Prod_ConsumptionMaster_Bifercation
+                    (dsysDate, vItemBiferacation, vItemCode, vItemName, fConsumption, fGroupNo, vPlantName, vCompanyName, vUserName, fRateConsumption, fRateProduction, RecordLogid)
+                VALUES (@d, @name, @code, 'BOBIN', @qty, @grp, 'LOOM', @c, @user, 0, 0, @log)
+                """, ct,
+                ("@d", request.EntryDate.Date), ("@name", wip.Name), ("@code", wip.Code), ("@qty", consumed),
+                ("@grp", groupNo), ("@c", request.Company), ("@user", request.UserName ?? ""), ("@log", recordLogId));
+            if (await ExecRows(conn, tx, """
+                UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
+                WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
+                  AND ROUND(StkInHand - @qty, 2) >= -0.0005
+                """, ct, ("@qty", consumed), ("@c", request.Company), ("@code", wip.Code)) != 1)
+                throw new InvalidOperationException($"{wip.Name} in Loom Godown does not have enough stock for this entry.");
             await Exec(conn, tx, """
                 INSERT INTO ConsumptionMaster (ItemName, Consumption, GroupNo, Date, PlantName, Companyname, Username, RecordLogid)
                 VALUES ('Bobin', @net, @grp, @d, 'Loom', @c, @user, @log)
                 """, ct,
-                ("@net", rolls.Sum(r => r.Net)), ("@grp", groupNo), ("@d", request.EntryDate.Date),
+                ("@net", rolls.Sum(r => r.Net) + wastage), ("@grp", groupNo), ("@d", request.EntryDate.Date),
                 ("@c", request.Company), ("@user", request.UserName ?? ""), ("@log", recordLogId));
 
+            if (wastage > 0)
+            {
+                await Exec(conn, tx, """
+                    INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                    VALUES (@code, @name, @qty, 0, @d, @c, 'Loom Godown', 'Loom')
+                    """, ct,
+                    ("@code", wip.Code), ("@name", wip.Name), ("@qty", wastage),
+                    ("@d", request.EntryDate.Date), ("@c", request.Company));
+                var waste = await PostPlantWastageAsync(conn, tx, request.Company, "Loom", wastage, request.EntryDate, ct);
+                await Exec(conn, tx, """
+                    INSERT INTO ConsumptionMaster (ItemName, Consumption, GroupNo, Date, PlantName, Companyname, Username, RecordLogid)
+                    VALUES ('Wastage', @qty, @grp, @d, 'Loom', @c, @user, @log)
+                    """, ct,
+                    ("@qty", wastage), ("@grp", groupNo), ("@d", request.EntryDate.Date),
+                    ("@c", request.Company), ("@user", request.UserName ?? ""), ("@log", recordLogId));
+                await Journal(conn, tx, recordLogId, request.EntryDate, request.Company, "Production", waste.name, wastage, recordLogId, waste.code, "..", "Loom", ct);
+            }
+
             await tx.CommitAsync(ct);
-            return new { recordLogId, rollNos = saved };
+            return new { recordLogId, rollNos = saved, wastage };
         }
         catch
         {
@@ -406,18 +448,52 @@ public class PlantProductionService
         }
     }
 
+    public async Task<object> GetNeedleSetupAsync(string company, DateTime onDate, CancellationToken ct)
+    {
+        await using var conn = _db.CreateConnection();
+        var fgItems = new List<object>();
+        await using (var cmd = new SqlCommand("""
+            SELECT DISTINCT ItemCode, ItemName
+            FROM item
+            WHERE CompanyName = @c
+              AND Todate IS NULL
+              AND MISCATEGORY = 'SF'
+              AND ISNULL(MISGRUPITEM, '') = 'PP Webbing'
+              AND ItemName NOT LIKE '%CUTPC%'
+            ORDER BY ItemName
+            """, conn))
+        {
+            cmd.Parameters.AddWithValue("@c", company);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                fgItems.Add(new { code = Str(reader, 0), name = Str(reader, 1) });
+        }
+        var next = await NextRollPrefix(conn, null, company, "NeedleLoom", onDate, ct);
+        return new { fgItems, nextRollNo = $"{next.stem}-{next.index:00000}" };
+    }
+
     public async Task<object> SaveNeedleAsync(NeedleSaveRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Company)) throw new ArgumentException("Choose a company.");
         var rolls = request.Rolls.Where(r => r.Net > 0).ToList();
         if (rolls.Count == 0) throw new ArgumentException("Enter at least one roll with a net weight.");
         if (rolls.Any(r => string.IsNullOrWhiteSpace(r.FgCode))) throw new ArgumentException("Select an FG code.");
+        var wastage = Math.Round(request.WastageKg, 3);
+        if (wastage < 0) throw new ArgumentException("Wastage cannot be negative.");
 
         await using var conn = _db.CreateConnection();
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
         try
         {
             await AssertDateOpen(conn, tx, request.Company, request.EntryDate, ct);
+            await LoomWip.ConvertLooseTapeAsync(conn, tx, request.Company, request.EntryDate, ct);
+            var tape = await LoomTapeAsync(conn, tx, request.Company, ct);
+            var needed = rolls.Sum(r => r.Net) + wastage;
+            if (tape.stock < needed)
+                throw new InvalidOperationException($"Not enough {tape.name} in Loom Godown. On hand {tape.stock:0.00}, rolls and wastage need {needed:0.00}.");
+            if (rolls.All(r => r.TransId is not > 0))
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    conn, tx, request.Company, "Loom Godown", tape.code, needed, request.EntryDate, ct, tape.name);
             var approved = await IsGodownApprover(conn, tx, request.Company, "Needle Loom Godown", request.UserName, ct);
             var status = approved ? "Approved" : "Pending";
             var prefix = await NextRollPrefix(conn, tx, request.Company, "NeedleLoom", request.EntryDate, ct);
@@ -452,11 +528,45 @@ public class PlantProductionService
                     UPDATE warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
                     WHERE CompanyName = @c AND WarehouseName = 'Roll Material Godown' AND ItemCode = @code
                     """, ct, ("@qty", roll.Net), ("@c", request.Company), ("@code", roll.FgCode));
+                await Exec(conn, tx, """
+                    IF NOT EXISTS (
+                        SELECT 1 FROM Prod_RMD_InOut
+                        WHERE vCompanyName = @c AND vItemCode = @roll AND vType = 'NeedleLoom'
+                    )
+                    INSERT INTO Prod_RMD_InOut
+                        (vCompanyName, iQty, vFromGodown, vToGodown, vItemCode, vItemName, dSysdate,
+                         vUserName, vType, vCategory, vStatus, fPendingQty, FGITEMCODE)
+                    VALUES (@c, ROUND(@net, 2), 'NeedleLoom Godown', 'Roll Material Godown', @roll, @quality, @d,
+                         @user, 'NeedleLoom', 'IN', 'Approved', ROUND(@net, 2), @fg)
+                    """, ct,
+                    ("@c", request.Company), ("@net", roll.Net), ("@roll", rollNo),
+                    ("@quality", roll.Quality ?? ""), ("@d", request.EntryDate.Date),
+                    ("@user", request.UserName ?? ""), ("@fg", roll.FgCode));
+                await ConsumeLoomTapeAsync(conn, tx, request, roll.Net, rollNo, transId, ct);
+                var rollWastage = saved.Count == 0 ? wastage : 0m;
+                await Exec(conn, tx, """
+                    INSERT INTO ConsumptionMaster (ItemName, Consumption, GroupNo, Date, PlantName, Companyname, Username)
+                    VALUES ('Bobin', @qty, @grp, @d, 'Needle Loom', @c, @user)
+                    """, ct,
+                    ("@qty", roll.Net + rollWastage), ("@grp", transId), ("@d", request.EntryDate.Date),
+                    ("@c", request.Company), ("@user", request.UserName ?? ""));
+                if (rollWastage > 0)
+                {
+                    await ConsumeLoomTapeAsync(conn, tx, request, rollWastage, rollNo, transId, ct);
+                    var waste = await PostPlantWastageAsync(conn, tx, request.Company, NeedleTapeDestination, rollWastage, request.EntryDate, ct);
+                    await Exec(conn, tx, """
+                        INSERT INTO ConsumptionMaster (ItemName, Consumption, GroupNo, Date, PlantName, Companyname, Username)
+                        VALUES ('Wastage', @qty, @grp, @d, 'Needle Loom', @c, @user)
+                        """, ct,
+                        ("@qty", rollWastage), ("@grp", transId), ("@d", request.EntryDate.Date),
+                        ("@c", request.Company), ("@user", request.UserName ?? ""));
+                    await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production", waste.name, rollWastage, transId, waste.code, rollNo, "NLoom", ct);
+                }
                 saved.Add(new { transId, rollNo });
                 if (string.IsNullOrWhiteSpace(roll.RollNo)) index++;
             }
             await tx.CommitAsync(ct);
-            return new { rolls = saved, net = rolls.Sum(r => r.Net) };
+            return new { rolls = saved, net = rolls.Sum(r => r.Net), wastage };
         }
         catch
         {
@@ -507,6 +617,23 @@ public class PlantProductionService
         if (rolls.Count == 0) throw new ArgumentException("Tick at least one roll and enter the laminated net weight.");
         if (rolls.Any(r => string.IsNullOrWhiteSpace(r.LamCode))) throw new ArgumentException("A ticked roll needs an FG LAM code.");
         if (rolls.Any(r => string.IsNullOrWhiteSpace(r.LamRoll))) throw new ArgumentException("A ticked roll needs a laminated roll number.");
+        if (rolls.Any(r => r.LamGross - r.LamTare < r.SourceNet))
+            throw new ArgumentException("A laminated roll cannot weigh less than its fabric.");
+        var materials = request.Materials
+            .Where(m => !string.IsNullOrWhiteSpace(m.ItemCode) && m.Qty > 0)
+            .GroupBy(m => m.ItemCode.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (code: g.Key, qty: Math.Round(g.Sum(m => m.Qty), 3)))
+            .ToList();
+        if (request.Materials.Any(m => m.Qty < 0)) throw new ArgumentException("Material quantity cannot be negative.");
+        var wastes = new[] { request.Wastage, request.FabricTrim, request.FabricWaste, request.LumpsWastage };
+        if (wastes.Any(w => w < 0)) throw new ArgumentException("Wastage cannot be negative.");
+        var waste = Math.Round(wastes.Sum(), 3);
+        var coating = Math.Round(rolls.Sum(r => r.LamGross - r.LamTare - r.SourceNet), 3);
+        var used = Math.Round(materials.Sum(m => m.qty), 3);
+        if (materials.Count == 0)
+            throw new ArgumentException($"Enter the material used. The coating is {coating:0.###} kg, plus wastage {waste:0.###} kg.");
+        if (Math.Round(used, 2) != Math.Round(coating + waste, 2))
+            throw new ArgumentException($"Material used is {used:0.###} kg. It must equal the coating {coating:0.###} kg plus wastage {waste:0.###} kg, which is {coating + waste:0.###} kg.");
 
         await using var conn = _db.CreateConnection();
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
@@ -515,6 +642,53 @@ public class PlantProductionService
             await AssertDateOpen(conn, tx, request.Company, request.EntryDate, ct);
             var approved = await IsGodownApprover(conn, tx, request.Company, "Lamination Godown", request.UserName, ct);
             var status = approved ? "Approved" : "Pending";
+            foreach (var source in rolls.GroupBy(r => r.UlCode.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                var onHand = await ScalarDecimal(conn, tx, """
+                    SELECT ROUND(ISNULL(SUM(StkInHand), 0), 2) FROM warehouse WITH (UPDLOCK, HOLDLOCK)
+                    WHERE CompanyName = @c AND WarehouseName = 'Lamination Godown' AND ItemCode = @code
+                    """, ct, ("@c", request.Company), ("@code", source.Key));
+                var need = source.Sum(r => r.SourceNet);
+                if (Math.Round(need, 2) > onHand)
+                    throw new InvalidOperationException($"Only {onHand:0.##} kg of {source.Key} is in Lamination Godown. The rolls need {need:0.##} kg. Move the rolls to Lamination Godown first.");
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    conn, tx, request.Company, "Lamination Godown", source.Key, need, request.EntryDate, ct, source.Key);
+            }
+            var fromGodown = await ScalarString(conn, tx, """
+                SELECT TOP 1 fromwarehouse FROM plantmaster
+                WHERE companyname = @c AND plantname = 'Lamination' AND ISNULL(fromwarehouse, '') <> ''
+                """, ct, ("@c", request.Company));
+            if (string.IsNullOrWhiteSpace(fromGodown)) fromGodown = "Raw Material Godown";
+            var materialRows = new List<(string code, string name, string subGroup, decimal qty)>();
+            foreach (var m in materials)
+            {
+                string name = "", subGroup = "";
+                decimal stock = 0;
+                await using (var cmd = new SqlCommand("""
+                    SELECT TOP 1 ItemName, ISNULL(SubGroupName, ''), ROUND(ISNULL(StkInHand, 0), 3)
+                    FROM warehouse WITH (UPDLOCK, HOLDLOCK)
+                    WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+                    """, conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@c", request.Company);
+                    cmd.Parameters.AddWithValue("@w", fromGodown);
+                    cmd.Parameters.AddWithValue("@code", m.code);
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    if (await reader.ReadAsync(ct))
+                    {
+                        name = Str(reader, 0);
+                        subGroup = Str(reader, 1);
+                        stock = Dec(reader, 2);
+                    }
+                }
+                if (name.Length == 0)
+                    throw new InvalidOperationException($"{m.code} is not in {fromGodown}.");
+                if (stock < m.qty)
+                    throw new InvalidOperationException($"Not enough {name} in {fromGodown}. On hand {stock:0.##}, entered {m.qty:0.##}.");
+                await GodownStockAsOf.EnsureCanIssueAsync(
+                    conn, tx, request.Company, fromGodown, m.code, m.qty, request.EntryDate, ct, name);
+                materialRows.Add((m.code, name, subGroup, m.qty));
+            }
             var index = await ScalarInt(conn, tx, "SELECT ISNULL(MAX(RollIndex), 0) FROM MISLaminationEntry WHERE Companyname = @c", ct, ("@c", request.Company));
             var saved = new List<object>();
             foreach (var roll in rolls)
@@ -543,22 +717,71 @@ public class PlantProductionService
                 var transId = await ScalarInt(conn, tx, "SELECT MAX(transid) FROM MISLaminationEntry", ct);
                 await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption", roll.UlCode, roll.SourceNet, transId, roll.UlCode, roll.SourceRoll, "Lamination", ct);
                 await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production", roll.LamCode, lamNet, transId, roll.LamCode, roll.LamRoll, "Lamination", ct);
-                await Exec(conn, tx, """
-                    UPDATE warehouse SET StkInHand = CASE WHEN ROUND(StkInHand - @qty, 2) < 0 THEN 0 ELSE ROUND(StkInHand - @qty, 2) END
+                if (await ExecRows(conn, tx, """
+                    UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
                     WHERE CompanyName = @c AND WarehouseName = 'Lamination Godown' AND ItemCode = @code
-                    """, ct, ("@qty", roll.SourceNet), ("@c", request.Company), ("@code", roll.UlCode));
+                      AND ROUND(StkInHand - @qty, 2) >= -0.0005
+                    """, ct, ("@qty", roll.SourceNet), ("@c", request.Company), ("@code", roll.UlCode)) != 1)
+                    throw new InvalidOperationException($"{roll.UlCode} in Lamination Godown does not have enough stock for this entry.");
                 await Exec(conn, tx, """
                     UPDATE warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
                     WHERE CompanyName = @c AND WarehouseName = 'Lamination Godown' AND ItemCode = @code
                     """, ct, ("@qty", lamNet), ("@c", request.Company), ("@code", roll.LamCode));
                 saved.Add(new { transId, rollNo = roll.LamRoll });
             }
+
+            var group = await ScalarInt(conn, tx, "SELECT ISNULL(MAX(GroupSrNo), 0) + 1 FROM TapePlantConsumption WITH (UPDLOCK, HOLDLOCK)", ct);
+            var product = await ScalarString(conn, tx, "SELECT TOP 1 ItemName FROM item WHERE CompanyName = @c AND ItemCode = @code", ct,
+                ("@c", request.Company), ("@code", rolls[0].LamCode));
+            var first = true;
+            foreach (var m in materialRows)
+            {
+                var updated = await ExecRows(conn, tx, """
+                    UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 3)
+                    WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+                      AND ROUND(StkInHand - @qty, 3) >= -0.0005
+                    """, ct, ("@qty", m.qty), ("@c", request.Company), ("@w", fromGodown), ("@code", m.code));
+                if (updated != 1)
+                    throw new InvalidOperationException($"{m.name} in {fromGodown} does not have enough stock for this entry.");
+                await Exec(conn, tx, """
+                    INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+                    VALUES (@code, @name, @qty, 0, @d, @c, @w, 'Lamination')
+                    """, ct,
+                    ("@code", m.code), ("@name", m.name), ("@qty", m.qty), ("@d", request.EntryDate.Date),
+                    ("@c", request.Company), ("@w", fromGodown));
+                await Exec(conn, tx, """
+                    INSERT INTO TapePlantConsumption (
+                      sysDate, PlantName, PlantSubName, PlantItemName, Quality, Grade, Shift, Sector, Qty, Wastage,
+                      GroupSrNo, companyname, hodapprove, exciseapprove, exciseapproveDate, itemcode, ProductionType,
+                      fTrimWastage, fSweepingWastage, fTapeLumpsWastage, fTapeOthersWastage,
+                      RateConsumption, RateWastage, RateProduction, fFabricTrim, fFabricwaste, fNewLumpsWs)
+                    VALUES (
+                      @d, 'Lamination', '', @product, @quality, @grade, @shift, '', @qty, @waste,
+                      @group, @c, @status, 'Approved', CAST(GETDATE() AS date), @code, 'Production',
+                      0, 0, 0, 0, 0, 15, 0, @ftrim, @fwaste, @flumps)
+                    """, ct,
+                    ("@d", request.EntryDate.Date), ("@product", product), ("@quality", m.subGroup), ("@grade", m.name),
+                    ("@shift", request.Shift), ("@qty", m.qty), ("@waste", first ? request.Wastage : 0m), ("@group", group),
+                    ("@c", request.Company), ("@status", status), ("@code", m.code),
+                    ("@ftrim", first ? request.FabricTrim : 0m), ("@fwaste", first ? request.FabricWaste : 0m),
+                    ("@flumps", first ? request.LumpsWastage : 0m));
+                await Journal(conn, tx, group, request.EntryDate, request.Company, "Consumption", m.name, m.qty, group, m.code, "..", "Lamination", ct);
+                first = false;
+            }
+            if (waste > 0)
+            {
+                var item = await PostPlantWastageAsync(conn, tx, request.Company, "Lamination", waste, request.EntryDate, ct);
+                await Journal(conn, tx, group, request.EntryDate, request.Company, "Production", item.name, waste, group, item.code, "..", "Lamination", ct);
+            }
+
             await tx.CommitAsync(ct);
             return new
             {
                 rolls = saved,
                 source = rolls.Sum(r => r.SourceNet),
                 laminated = rolls.Sum(r => r.LamGross - r.LamTare),
+                material = used,
+                wastage = waste,
             };
         }
         catch
@@ -781,12 +1004,14 @@ public class PlantProductionService
                         UPDATE Warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
                         WHERE CompanyName = @c AND WarehouseName = @wh AND ItemCode = @code
                         """, ct, ("@qty", isPartial ? line.NetWt : finNet), ("@c", request.Company), ("@wh", warehouse), ("@code", fgCut));
-                    await Exec(conn, tx, """
-                        UPDATE Warehouse SET StkInHand = CASE
-                            WHEN ROUND(StkInHand - @qty, 2) < 0 THEN 0
-                            ELSE ROUND(StkInHand - @qty, 2) END
+                    await GodownStockAsOf.EnsureCanIssueAsync(
+                        conn, tx, request.Company, warehouse, fgItem, line.NetWt, request.EntryDate, ct, fgItem);
+                    if (await ExecRows(conn, tx, """
+                        UPDATE Warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
                         WHERE CompanyName = @c AND WarehouseName = @wh AND ItemCode = @code
-                        """, ct, ("@qty", line.NetWt), ("@c", request.Company), ("@wh", warehouse), ("@code", fgItem));
+                          AND ROUND(StkInHand - @qty, 2) >= -0.0005
+                        """, ct, ("@qty", line.NetWt), ("@c", request.Company), ("@wh", warehouse), ("@code", fgItem)) != 1)
+                        throw new InvalidOperationException($"{fgItem} in {warehouse} does not have enough stock for this cutting.");
 
                     var wastageType = rollType.Equals("NeedleLoom", StringComparison.OrdinalIgnoreCase)
                         ? "Webbing+Tie"
@@ -874,30 +1099,183 @@ public class PlantProductionService
         return rows;
     }
 
+    private const string RollMaterialGodown = "Roll Material Godown";
+    private const string WastageGodown = "Wastage Godown";
+
     private static async Task ReverseLoom(SqlConnection conn, SqlTransaction tx, string company, int recordLogId, CancellationToken ct)
     {
+        var rows = new List<(string code, decimal net, string roll, DateTime date)>();
         await using (var cmd = new SqlCommand("""
-            SELECT FGItemCode, NetWt FROM MISLOOMProductionEntryNew WITH (UPDLOCK, HOLDLOCK)
+            SELECT FGItemCode, NetWt, RollNo, Sysdate FROM MISLOOMProductionEntryNew WITH (UPDLOCK, HOLDLOCK)
             WHERE CompanyName = @c AND RecordLogid = @id
             """, conn, tx))
         {
             cmd.Parameters.AddWithValue("@c", company);
             cmd.Parameters.AddWithValue("@id", recordLogId);
-            var rows = new List<(string code, decimal net)>();
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
-                rows.Add((Str(reader, 0), Dec(reader, 1)));
-            await reader.CloseAsync();
-            foreach (var row in rows)
+                rows.Add((Str(reader, 0), Dec(reader, 1), Str(reader, 2), reader.GetDateTime(3)));
+        }
+        foreach (var row in rows)
+        {
+            var moves = await ScalarInt(conn, tx, """
+                SELECT COUNT(*) FROM Prod_RMD_InOut
+                WHERE vCompanyName = @c AND vItemCode = @roll AND vType = 'Loom'
+                """, ct, ("@c", company), ("@roll", row.roll));
+            if (moves > 1)
+                throw new InvalidOperationException($"Roll {row.roll} has already moved on from Roll Material Godown, so this entry cannot be changed.");
+            var godown = moves == 1 ? RollMaterialGodown : "Loom Godown";
+            if (await ExecRows(conn, tx, """
+                UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
+                WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+                  AND ROUND(StkInHand - @qty, 2) >= -0.0005
+                """, ct, ("@qty", row.net), ("@c", company), ("@w", godown), ("@code", row.code)) != 1)
+                throw new InvalidOperationException($"{row.code} in {godown} does not have enough stock to reverse this roll.");
+            if (moves == 1)
                 await Exec(conn, tx, """
-                    UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
-                    WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
-                    """, ct, ("@qty", row.net), ("@c", company), ("@code", row.code));
+                    DELETE FROM Prod_RMD_InOut WHERE vCompanyName = @c AND vItemCode = @roll AND vType = 'Loom'
+                    """, ct, ("@c", company), ("@roll", row.roll));
+        }
+
+        // TR_SetBackBobinQty puts the bifercation kilograms back on Loom Godown when the rows are deleted.
+
+        var wastage = await ScalarDecimal(conn, tx, """
+            SELECT ISNULL(SUM(Consumption), 0) FROM ConsumptionMaster
+            WHERE Companyname = @c AND RecordLogid = @id AND PlantName = 'Loom' AND ItemName = 'Wastage'
+            """, ct, ("@c", company), ("@id", recordLogId));
+        if (wastage > 0 && rows.Count > 0)
+        {
+            var onDate = rows[0].date.Date;
+            await ReversePlantWastageAsync(conn, tx, company, "Loom", wastage, onDate, ct);
+            await Exec(conn, tx, """
+                DELETE TOP (1) FROM WarehouseStoreoutwards
+                WHERE companyname = @c AND fromwarehouse = 'Loom Godown' AND towarehouse = 'Loom'
+                  AND ABS(ISNULL(qty, 0) - @qty) < 0.05 AND CAST(sysdate AS date) = @d
+                """, ct, ("@c", company), ("@qty", wastage), ("@d", onDate));
         }
         await Exec(conn, tx, "DELETE FROM Prod_ConsumptionMaster_Bifercation WHERE RecordLogid = @id AND vPlantName = 'LOOM'", ct, ("@id", recordLogId));
         await Exec(conn, tx, "DELETE FROM MISLOOMProductionEntryNew WHERE CompanyName = @c AND RecordLogid = @id", ct, ("@c", company), ("@id", recordLogId));
         await Exec(conn, tx, "DELETE FROM ConsumptionMaster WHERE Companyname = @c AND RecordLogid = @id AND PlantName = 'Loom'", ct, ("@c", company), ("@id", recordLogId));
         await Exec(conn, tx, "DELETE FROM stockJournalProd WHERE recordLogId = @id AND plantname = 'Loom' AND company_name = @c", ct, ("@id", recordLogId), ("@c", company));
+    }
+
+    private static async Task<(string code, string name)> PlantWastageItemAsync(
+        SqlConnection conn, SqlTransaction tx, string company, string plant, CancellationToken ct)
+    {
+        var code = await ScalarString(conn, tx, """
+            SELECT TOP 1 wastageItemCode FROM plantmaster
+            WHERE companyname = @c AND plantname = @p AND ISNULL(wastageItemCode, '') <> ''
+            """, ct, ("@c", company), ("@p", plant));
+        if (string.IsNullOrWhiteSpace(code)) code = "WIP00031";
+        var name = await ScalarString(conn, tx, "SELECT TOP 1 ItemName FROM item WHERE CompanyName = @c AND ItemCode = @code", ct, ("@c", company), ("@code", code.Trim()));
+        return (code.Trim(), string.IsNullOrWhiteSpace(name) ? "PP/HD Wastage/Scrap" : name.Trim());
+    }
+
+    // Plant wastage is its own production: it lands in Wastage Godown from the plant,
+    // and the stock report counts it only on the wastage item.
+    private static async Task<(string code, string name)> PostPlantWastageAsync(
+        SqlConnection conn, SqlTransaction tx, string company, string plant, decimal qty, DateTime onDate, CancellationToken ct)
+    {
+        var item = await PlantWastageItemAsync(conn, tx, company, plant, ct);
+        await EnsureWarehouse(conn, tx, company, WastageGodown, item.code, ct);
+        var updated = await ExecRows(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) + @qty, 2)
+            WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+            """, ct, ("@qty", qty), ("@c", company), ("@w", WastageGodown), ("@code", item.code));
+        if (updated < 1)
+            throw new InvalidOperationException($"{item.name} is not in {WastageGodown}.");
+        await Exec(conn, tx, """
+            INSERT INTO WarehouseStoreinwards (Itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+            VALUES (@code, @name, @qty, 0, @d, @c, @plant, @w)
+            """, ct,
+            ("@code", item.code), ("@name", item.name), ("@qty", qty), ("@d", onDate.Date),
+            ("@c", company), ("@plant", plant), ("@w", WastageGodown));
+        return item;
+    }
+
+    private static async Task ReversePlantWastageAsync(
+        SqlConnection conn, SqlTransaction tx, string company, string plant, decimal qty, DateTime onDate, CancellationToken ct)
+    {
+        var item = await PlantWastageItemAsync(conn, tx, company, plant, ct);
+        if (await ExecRows(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(ISNULL(StkInHand, 0) - @qty, 2)
+            WHERE CompanyName = @c AND WarehouseName = @w AND ItemCode = @code
+              AND ROUND(ISNULL(StkInHand, 0) - @qty, 2) >= -0.0005
+            """, ct, ("@qty", qty), ("@c", company), ("@w", WastageGodown), ("@code", item.code)) != 1)
+            throw new InvalidOperationException($"{item.code} in {WastageGodown} does not have enough stock to reverse this wastage.");
+        await Exec(conn, tx, """
+            DELETE TOP (1) FROM WarehouseStoreinwards
+            WHERE companyname = @c AND Itemcode = @code AND fromwarehouse = @plant AND towarehouse = @w
+              AND ABS(ISNULL(qty, 0) - @qty) < 0.05 AND CAST(sysdate AS date) = @d
+            """, ct, ("@c", company), ("@code", item.code), ("@plant", plant), ("@w", WastageGodown), ("@qty", qty), ("@d", onDate.Date));
+    }
+
+    private const string NeedleTapeDestination = "Needle Loom";
+
+    private static async Task<(string code, string name, decimal stock)> LoomTapeAsync(
+        SqlConnection conn, SqlTransaction tx, string company, CancellationToken ct)
+    {
+        string code = "";
+        string name = "";
+        decimal stock = 0;
+        await using var cmd = new SqlCommand("""
+            SELECT TOP 1 ItemCode, ItemName, ROUND(ISNULL(StkInHand, 0), 2)
+            FROM warehouse WITH (UPDLOCK, HOLDLOCK)
+            WHERE CompanyName = @c AND WarehouseName = 'Loom Godown'
+              AND ItemName = 'Loom WIP'
+            ORDER BY StkInHand DESC
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("@c", company);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (await reader.ReadAsync(ct))
+        {
+            code = Str(reader, 0);
+            name = Str(reader, 1);
+            stock = Dec(reader, 2);
+        }
+        if (string.IsNullOrWhiteSpace(code))
+            throw new InvalidOperationException("Loom WIP is not in Loom Godown.");
+        return (code, name, stock);
+    }
+
+    private static async Task ConsumeLoomTapeAsync(
+        SqlConnection conn, SqlTransaction tx, NeedleSaveRequest request, decimal qty, string rollNo, int transId, CancellationToken ct)
+    {
+        var (code, name, stock) = await LoomTapeAsync(conn, tx, request.Company, ct);
+        if (stock < qty)
+            throw new InvalidOperationException($"Not enough {name} in Loom Godown. On hand {stock:0.00}, this roll needs {qty:0.00}.");
+        await GodownStockAsOf.EnsureCanIssueAsync(
+            conn, tx, request.Company, "Loom Godown", code, qty, request.EntryDate, ct, name);
+        var updated = await ExecRows(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
+            WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
+              AND ROUND(StkInHand - @qty, 2) >= -0.0005
+            """, ct, ("@qty", qty), ("@c", request.Company), ("@code", code));
+        if (updated != 1)
+            throw new InvalidOperationException($"{name} in Loom Godown does not have enough stock for this roll.");
+        await Exec(conn, tx, """
+            INSERT INTO WarehouseStoreoutwards (itemcode, itemname, qty, rate, sysdate, companyname, fromwarehouse, towarehouse)
+            VALUES (@code, @name, @qty, 0, @d, @c, 'Loom Godown', @to)
+            """, ct,
+            ("@code", code), ("@name", name), ("@qty", qty), ("@d", request.EntryDate.Date),
+            ("@c", request.Company), ("@to", NeedleTapeDestination));
+        await Journal(conn, tx, transId, request.EntryDate, request.Company, "Consumption", name, qty, transId, code, rollNo, "NLoom", ct);
+    }
+
+    private static async Task RestoreLoomTapeAsync(
+        SqlConnection conn, SqlTransaction tx, NeedleSaveRequest request, decimal qty, CancellationToken ct)
+    {
+        var (code, _, _) = await LoomTapeAsync(conn, tx, request.Company, ct);
+        await Exec(conn, tx, """
+            UPDATE warehouse SET StkInHand = ROUND(StkInHand + @qty, 2)
+            WHERE CompanyName = @c AND WarehouseName = 'Loom Godown' AND ItemCode = @code
+            """, ct, ("@qty", qty), ("@c", request.Company), ("@code", code));
+        await Exec(conn, tx, """
+            DELETE TOP (1) FROM WarehouseStoreoutwards
+            WHERE companyname = @c AND itemcode = @code
+              AND fromwarehouse = 'Loom Godown' AND towarehouse = @to
+              AND ABS(ISNULL(qty, 0) - @qty) < 0.05
+            """, ct, ("@c", request.Company), ("@code", code), ("@to", NeedleTapeDestination), ("@qty", qty));
     }
 
     private static async Task DeleteNeedleRow(SqlConnection conn, SqlTransaction tx, NeedleSaveRequest request, int transId, CancellationToken ct)
@@ -919,10 +1297,29 @@ public class PlantProductionService
             fg = Str(reader, 2);
         }
         await Exec(conn, tx, "DELETE FROM Prod_RMD_InOut WHERE vItemCode = @roll", ct, ("@roll", rollNo));
-        await Exec(conn, tx, """
+        if (await ExecRows(conn, tx, """
             UPDATE warehouse SET StkInHand = ROUND(StkInHand - @qty, 2)
             WHERE CompanyName = @c AND WarehouseName = 'Roll Material Godown' AND ItemCode = @code
-            """, ct, ("@qty", net), ("@c", request.Company), ("@code", fg));
+              AND ROUND(StkInHand - @qty, 2) >= -0.0005
+            """, ct, ("@qty", net), ("@c", request.Company), ("@code", fg)) != 1)
+            throw new InvalidOperationException($"{fg} in Roll Material Godown does not have enough stock to reverse this roll.");
+        await RestoreLoomTapeAsync(conn, tx, request, net, ct);
+        var wastage = await ScalarDecimal(conn, tx, """
+            SELECT ISNULL(SUM(Consumption), 0) FROM ConsumptionMaster
+            WHERE Companyname = @c AND GroupNo = @id AND PlantName = 'Needle Loom' AND ItemName = 'Wastage'
+              AND CAST([Date] AS date) = (SELECT CAST(Sysdate AS date) FROM misneedleloomproductionentry WHERE TRANSID = @id)
+            """, ct, ("@c", request.Company), ("@id", transId));
+        if (wastage > 0)
+        {
+            var onDate = await ScalarString(conn, tx, "SELECT CONVERT(varchar(10), Sysdate, 23) FROM misneedleloomproductionentry WHERE TRANSID = @id", ct, ("@id", transId));
+            await RestoreLoomTapeAsync(conn, tx, request, wastage, ct);
+            await ReversePlantWastageAsync(conn, tx, request.Company, NeedleTapeDestination, wastage,
+                DateTime.TryParse(onDate, out var d) ? d : request.EntryDate, ct);
+        }
+        await Exec(conn, tx, """
+            DELETE FROM ConsumptionMaster WHERE Companyname = @c AND GroupNo = @id AND PlantName = 'Needle Loom' AND ItemName IN ('Bobin', 'Wastage')
+              AND CAST([Date] AS date) = (SELECT CAST(Sysdate AS date) FROM misneedleloomproductionentry WHERE TRANSID = @id)
+            """, ct, ("@c", request.Company), ("@id", transId));
         var name = await ScalarString(conn, tx, "SELECT TOP 1 ItemName FROM item WHERE ItemCode = @code AND CompanyName = @c", ct, ("@code", fg), ("@c", request.Company));
         await Journal(conn, tx, transId, request.EntryDate, request.Company, "Production", string.IsNullOrWhiteSpace(name) ? fg : name, -net, transId, fg, rollNo, "NLoom", ct);
         await Exec(conn, tx, "DELETE FROM misneedleloomproductionentry WHERE TRANSID = @id AND RollNo = @roll", ct, ("@id", transId), ("@roll", rollNo));
@@ -949,7 +1346,9 @@ public class PlantProductionService
 
     private static async Task<(string stem, int index)> NextRollPrefix(SqlConnection conn, SqlTransaction? tx, string company, string kind, DateTime date, CancellationToken ct)
     {
-        var code = await ScalarString(conn, tx, "SELECT TOP 1 ISNULL(IndentCode, '') FROM FactoryInfo WHERE Name = @c", ct, ("@c", company));
+        var code = (await ScalarString(conn, tx, "SELECT TOP 1 ISNULL(IndentCode, '') FROM FactoryInfo WHERE Name = @c", ct, ("@c", company))).Trim();
+        if (code.Length == 0)
+            throw new InvalidOperationException("This factory has no indent code, so a roll number cannot be formed.");
         var month = "ABCDEFGHIJKL"[date.Month - 1];
         var stem = kind == "NeedleLoom"
             ? $"{code}-NL-I{date:yy}{month}"

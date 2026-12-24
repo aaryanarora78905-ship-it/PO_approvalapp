@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Loader2 } from "lucide-react";
@@ -13,6 +13,8 @@ import { usePlantAccess } from "@/lib/plant-access-api";
 import { listLoomRegister } from "@/lib/plant-production-api";
 import { getPlantCompanies } from "@/lib/plant-consumption-api";
 import { cn } from "@/lib/utils";
+import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
 
 export const Route = createFileRoute("/_app/loom-report")({
   beforeLoad: () => {
@@ -56,6 +58,11 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
   const [unit, setUnit] = useState(DEFAULT_UNIT);
   const [entryDate, setEntryDate] = useState(todayIso);
   const [shift, setShift] = useState("A");
+  useWalkApply([11, 114], useCallback(() => {
+    setUnit(WALK_COMPANY);
+    setEntryDate(walkLoadDate());
+    setShift("A");
+  }, []));
   const [registerFrom, setRegisterFrom] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
@@ -100,7 +107,7 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">Loom Entry</h1>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
             Loom allocation from ERP loads when you pick a loom. Rolls save to{" "}
-            <span className="font-medium text-foreground">MISLOOMProductionEntryNew</span> with bobbin consumption.
+            <span className="font-medium text-foreground">MISLOOMProductionEntryNew</span> and consume Loom WIP.
           </p>
         </div>
       ) : null}

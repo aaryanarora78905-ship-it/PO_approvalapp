@@ -36,10 +36,12 @@ BEGIN
 		BranchIn nvarchar(50) NULL,
 		Purchase nvarchar(50) NULL,
 		WhIn nvarchar(50) NULL,
+		XferIn nvarchar(50) NULL,
 		RecdOwn nvarchar(50) NULL,
 		RecdOth nvarchar(50) NULL,
 		Sales nvarchar(50) NULL,
 		BrSent nvarchar(50) NULL,
+		XferOut nvarchar(50) NULL,
 		SentOwn nvarchar(50) NULL,
 		RetOth nvarchar(50) NULL,
 		Prod nvarchar(50) NULL,
@@ -58,7 +60,7 @@ BEGIN
 
 	INSERT INTO #Stock (
 		CompanyName, MainGroup, SubGroupName, ItemName, ItemCode,
-		OpOwned, OpJwOth, OpJwOwn, BranchIn, Purchase, WhIn, RecdOwn, RecdOth, Sales, BrSent,
+		OpOwned, OpJwOth, OpJwOwn, BranchIn, Purchase, WhIn, XferIn, RecdOwn, RecdOth, Sales, BrSent, XferOut,
 		SentOwn, RetOth, Prod, Cons, ProdAt, ConsAt, Pord, ConsOf, Adj, NetProd, NetCons,
 		CloseKg, ClJwOth, ClJwOwn)
 	EXEC dbo.SP_STOCKANALYSIS_RPT_ALL_BOOK
@@ -77,10 +79,12 @@ BEGIN
 		BranchIn nvarchar(50) NULL,
 		Purchase nvarchar(50) NULL,
 		WhIn nvarchar(50) NULL,
+		XferIn nvarchar(50) NULL,
 		RecdOwn nvarchar(50) NULL,
 		RecdOth nvarchar(50) NULL,
 		Sales nvarchar(50) NULL,
 		BrSent nvarchar(50) NULL,
+		XferOut nvarchar(50) NULL,
 		SentOwn nvarchar(50) NULL,
 		RetOth nvarchar(50) NULL,
 		Prod nvarchar(50) NULL,
@@ -99,7 +103,7 @@ BEGIN
 
 	INSERT INTO #Move (
 		CompanyName, MainGroup, SubGroupName, ItemName, ItemCode,
-		OpOwned, OpJwOth, OpJwOwn, BranchIn, Purchase, WhIn, RecdOwn, RecdOth, Sales, BrSent,
+		OpOwned, OpJwOth, OpJwOwn, BranchIn, Purchase, WhIn, XferIn, RecdOwn, RecdOth, Sales, BrSent, XferOut,
 		SentOwn, RetOth, Prod, Cons, ProdAt, ConsAt, Pord, ConsOf, Adj, NetProd, NetCons,
 		CloseKg, ClJwOth, ClJwOwn)
 	EXEC dbo.SP_STOCKANALYSIS_RPT_ALL_BOOK

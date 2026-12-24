@@ -152,15 +152,18 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co) AND RTRIM(Invno) = RTRIM(@inv)
             return (false, "Internal despatch rolls apply only to internal vendors. Use ERP for outside roll entry.");
 
         string company = "", party = "";
+        var billDate = DateTime.Today;
         await using (var cmd = connection.CreateCommand())
         {
-            cmd.CommandText = @"SELECT TOP 1 CompanyName, PartyName FROM Vw_StoreInwards WHERE SrNo = @sr";
+            cmd.CommandText = @"SELECT TOP 1 CompanyName, PartyName, sysdate FROM Vw_StoreInwards WHERE SrNo = @sr";
             cmd.Parameters.Add("@sr", SqlDbType.VarChar, 50).Value = sr;
             await using var r = await cmd.ExecuteReaderAsync(ct);
             if (await r.ReadAsync(ct))
             {
                 company = r.GetString(0).Trim();
                 party = r.GetString(1).Trim();
+                if (!r.IsDBNull(2))
+                    billDate = Convert.ToDateTime(r.GetValue(2)).Date;
             }
         }
         var rolls = (await ListInternalDespatchRollsAsync(company, summary.BillNo, code, lt, ct)).ToList();
@@ -194,7 +197,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co) AND RTRIM(Invno) = RTRIM(@inv)
                 freeze.Parameters.Add("@id", SqlDbType.Int).Value = roll.TransId;
                 await freeze.ExecuteNonQueryAsync(ct);
 
-                await InsertRollMoveAsync(connection, tx, company, roll.RollNo, code, lt, roll.NetWt, user, ct);
+                await InsertRollMoveAsync(connection, tx, company, roll.RollNo, code, lt, roll.NetWt, user, billDate, ct);
                 // Note: full MISOutsideRollEntry card insert still runs in ERP for outside parties; internal freeze + Prod_RMD matches SaveCards move step.
             }
             await tx.CommitAsync(ct);
@@ -216,6 +219,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co) AND RTRIM(Invno) = RTRIM(@inv)
         string loomType,
         decimal netWt,
         string user,
+        DateTime billDate,
         CancellationToken ct)
     {
         await using var ins = connection.CreateCommand();
@@ -223,7 +227,7 @@ WHERE RTRIM(ReceivingCompany) = RTRIM(@co) AND RTRIM(Invno) = RTRIM(@inv)
         ins.CommandText = @"
 INSERT INTO Prod_RMD_InOut (vCompanyName, iQty, vFromGodown, vToGodown, vItemCode, vItemName, dSysdate,
     iActualGSM, iMeter, vUserName, vType, vStatus, fPendingQty, dModifyDate, FGITEMCODE)
-VALUES (@co, @qty, '', @wh, @roll, '', GETDATE(), 0, 0, @user, @lt, 'Approved', @qty, GETDATE(), @fg)";
+VALUES (@co, @qty, '', @wh, @roll, '', @dt, 0, 0, @user, @lt, 'Approved', @qty, @dt, @fg)";
         ins.Parameters.Add("@co", SqlDbType.VarChar, 150).Value = company;
         ins.Parameters.Add("@qty", SqlDbType.Float).Value = (double)netWt;
         ins.Parameters.Add("@wh", SqlDbType.VarChar, 100).Value = RollGodown;
@@ -231,6 +235,7 @@ VALUES (@co, @qty, '', @wh, @roll, '', GETDATE(), 0, 0, @user, @lt, 'Approved', 
         ins.Parameters.Add("@user", SqlDbType.VarChar, 50).Value = user;
         ins.Parameters.Add("@lt", SqlDbType.VarChar, 20).Value = loomType;
         ins.Parameters.Add("@fg", SqlDbType.VarChar, 50).Value = fgItemCode;
+        ins.Parameters.Add("@dt", SqlDbType.DateTime).Value = billDate.Date;
         await ins.ExecuteNonQueryAsync(ct);
     }
 

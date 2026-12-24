@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -8,6 +8,9 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
 import { getApiUrl } from "@/lib/api-config";
 import { getMrnCompanies } from "@/lib/mrn-api";
+import { WALK_COMPANY, walkDate, walkLoadDate } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
+import { EMPTY_LAM_USAGE, LaminationUsage, lamUsageBody, lamUsageTotals, type LamUsage } from "@/components/plant-entry/lamination-usage";
 
 export const Route = createFileRoute("/_app/stock/lamination")({
   head: () => ({ meta: [{ title: "Lamination entry" }] }),
@@ -61,7 +64,8 @@ function lamRollForSplit(sourceRoll: string, index: number) {
 function LaminationPage() {
   const { user } = useAuth();
   const [company, setCompany] = useState("");
-  const [entryDate, setEntryDate] = useState("2026-12-18");
+  const [usage, setUsage] = useState<LamUsage>(EMPTY_LAM_USAGE);
+  const [entryDate, setEntryDate] = useState(walkDate());
   const [shift, setShift] = useState("A");
   const [category, setCategory] = useState("*");
   const [rows, setRows] = useState<RollRow[]>([]);
@@ -69,6 +73,62 @@ function LaminationPage() {
   const [note, setNote] = useState("");
   const companies = useQuery({ queryKey: ["mrn-companies"], queryFn: getMrnCompanies, staleTime: 30 * 60_000 });
   const visible = rows.filter((row) => category === "*" || row.category === category);
+  const ticked = rows.filter((row) => row.tick);
+  const coating = ticked.reduce((sum, row) => sum + Math.max(0, num(row.lamGross) - num(row.lamTare) - num(row.sourceNet)), 0);
+  const fabricNet = ticked.reduce((sum, row) => sum + num(row.sourceNet), 0);
+  const laminatedNet = ticked.reduce((sum, row) => sum + Math.max(0, num(row.lamGross) - num(row.lamTare)), 0);
+  const usageTotals = lamUsageTotals(usage, coating);
+  const loadLamWalk = useCallback(() => {
+    const date = walkLoadDate();
+    setCompany(WALK_COMPANY);
+    setEntryDate(date);
+    setShift("A");
+    setUsage({ ...EMPTY_LAM_USAGE, materials: [{ itemCode: "RAW06298", qty: "100" }, { itemCode: "RAW05270", qty: "50" }], wastage: "25" });
+    void (async () => {
+      const response = await fetch(getApiUrl(`/api/lamination/rolls?companyName=${encodeURIComponent(WALK_COMPANY)}&date=${date}`));
+      const data = (await response.json()) as Array<Record<string, unknown>>;
+      if (!response.ok || !Array.isArray(data)) return;
+      const want = new Map([["ZZT-L-I26L-00005", { gross: "317", tare: "4" }], ["ZZT-L-I26L-00006", { gross: "316", tare: "4" }]]);
+      setRows(data.map((row) => {
+        const quality = String(row.quality ?? "");
+        const parts = quality.split(" ");
+        const rollNo = String(row.rollNo ?? "");
+        const made = want.get(rollNo);
+        const lam = made ? String(Number(made.gross) - Number(made.tare)) : "";
+        const metre = String(row.metre ?? "");
+        const gpm = lam && Number(metre) > 0 ? String(Math.round((Number(lam) / Number(metre)) * 1000 * 100) / 100) : "";
+        return {
+          tick: want.has(rollNo),
+          sourceRoll: rollNo,
+          sourceMetre: metre,
+          sourceGross: String(row.gross ?? ""),
+          sourceTare: String(row.tare ?? ""),
+          sourceNet: String(row.net ?? ""),
+          originalNet: Number(row.originalNet ?? row.net ?? 0),
+          lamRoll: String(row.lamRoll ?? `${rollNo}L`),
+          lamSize: parts.length > 2 ? parts[1] : "",
+          lamGsm: String(row.gsm ?? ""),
+          colour: parts.length > 3 ? parts[3] : "",
+          quality,
+          outsideRoll: String(row.outsideRoll ?? ""),
+          category: String(row.category ?? ""),
+          lamMetre: lam ? metre : "",
+          lamGross: made?.gross ?? "",
+          lamTare: made?.tare ?? "",
+          actualGpm: gpm,
+          actualGsm: lam ? String(row.gsm ?? "") : "",
+          remarks: "",
+          sector: "",
+          internalRoll: "",
+          party: String(row.party ?? ""),
+          orderNo: String(row.order ?? ""),
+          ulCode: String(row.ulCode ?? ""),
+          lamCode: String(row.lamCode ?? ""),
+        } satisfies RollRow;
+      }));
+    })();
+  }, []);
+  useWalkApply([17, 117], loadLamWalk);
 
   function patch(index: number, next: Partial<RollRow>) {
     setRows((current) => current.map((row, i) => (i === index ? { ...row, ...next } : row)));
@@ -150,13 +210,16 @@ function LaminationPage() {
   }
 
   async function save() {
-    const ticked = rows.filter((row) => row.tick);
     if (ticked.length === 0) {
       toast.error("Tick at least one roll.");
       return;
     }
     if (ticked.some((row) => row.lamRoll.trim() === "" || row.actualGpm.trim() === "" || row.actualGsm.trim() === "" || row.lamGross.trim() === "")) {
       toast.error("Pls fill data properly one of the field is blank");
+      return;
+    }
+    if (!usageTotals.balanced) {
+      toast.error(`Material entered is ${usageTotals.used} kg. It must equal the coating ${coating} kg plus wastage ${usageTotals.waste} kg, which is ${usageTotals.required} kg.`);
       return;
     }
     setBusy(true);
@@ -196,11 +259,14 @@ function LaminationPage() {
             ulCode: row.ulCode,
             lamCode: row.lamCode,
           })),
+          ...lamUsageBody(usage),
         }),
       });
-      const data = (await response.json()) as { message?: string; laminated?: number; source?: number };
+      const data = (await response.json()) as { message?: string; laminated?: number; source?: number; material?: number; wastage?: number };
       if (!response.ok) throw new Error(data.message || "Save failed");
-      toast.success(`Lamination saved. ${data.source ?? 0} kg consumed and ${data.laminated ?? 0} kg produced in Lamination Godown.`);
+      toast.success(`Lamination saved. ${data.source ?? 0} kg fabric and ${data.material ?? 0} kg material consumed, ${data.laminated ?? 0} kg laminated produced, ${data.wastage ?? 0} kg to Wastage Godown.`);
+      setUsage(EMPTY_LAM_USAGE);
+      void loadRolls();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Save failed");
     } finally {
@@ -213,7 +279,7 @@ function LaminationPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Lamination Entry</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          FrmMISLaminationEntry_New. Get Roll No lists approved loom rolls whose latest movement is into Lamination Godown. Laminated net weight is gross minus tare and must be at least the unlaminated net weight. Both stock changes stay in Lamination Godown.
+          FrmMISLaminationEntry_New. Get Roll No lists approved loom rolls whose latest movement is into Lamination Godown. Laminated net weight is gross minus tare and must be at least the unlaminated net weight. Material and wastage are entered on this screen; no separate Lamination consumption entry is needed.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-4">
@@ -298,6 +364,9 @@ function LaminationPage() {
             })}
           </tbody>
         </table>
+      </div>
+      <div className="overflow-hidden rounded-lg border border-border">
+        <LaminationUsage company={company} userName={user?.username ?? ""} coating={coating} fabric={fabricNet} produced={laminatedNet} rolls={ticked.length} value={usage} onChange={setUsage} />
       </div>
       <Button type="button" onClick={() => void save()} disabled={busy}>{busy ? "Saving" : "Save lamination"}</Button>
     </div>

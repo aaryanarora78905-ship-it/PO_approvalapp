@@ -144,7 +144,7 @@ export interface DomesticLookups {
   groups: { deptt: string; groupName: string }[];
   subGroups: { deptt: string; groupName: string; subGroupName: string }[];
   commodities: { name: string; deptt: string; tariffHeading: string }[];
-  items: { code: string; name: string; deptt: string; groupName: string }[];
+  items: { code: string; name: string; deptt: string; groupName: string; subGroupName?: string; unit?: string; hsn?: string; commodity?: string }[];
   utBonds: string[];
   vendors: string[];
   factoryState: string;

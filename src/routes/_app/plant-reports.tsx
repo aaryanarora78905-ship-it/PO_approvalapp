@@ -9,6 +9,9 @@ type PlantReportTab = "loom" | "tape";
 
 type PlantReportsSearch = {
   tab?: PlantReportTab;
+  plant?: string;
+  date?: string;
+  company?: string;
 };
 
 export const Route = createFileRoute("/_app/plant-reports")({
@@ -16,6 +19,9 @@ export const Route = createFileRoute("/_app/plant-reports")({
   validateSearch: (search: Record<string, unknown>): PlantReportsSearch => ({
     // Cutting temporarily hidden — ignore ?tab=cutting
     tab: search.tab === "tape" ? "tape" : "loom",
+    plant: typeof search.plant === "string" ? search.plant : undefined,
+    date: typeof search.date === "string" ? search.date : undefined,
+    company: typeof search.company === "string" ? search.company : undefined,
   }),
   component: PlantReportsPage,
 });
@@ -99,7 +105,7 @@ function PlantReportsPage() {
               : "Production admin view — ERP register across all units, plus entry for units you can save."
             : tab === "tape"
               ? "Tape plant consumption from ERP plantmaster allocation — saves to TapePlantConsumption with warehouse and stock journal."
-              : "Loom entry for units you can access — rolls save to MISLOOMProductionEntryNew with bobbin consumption."}
+              : "Loom entry for units you can access — rolls save to MISLOOMProductionEntryNew and consume Loom WIP."}
         </p>
       </div>
 
@@ -131,7 +137,7 @@ function PlantReportsPage() {
       </div>
 
       {tab === "tape" ? (
-        <PlantConsumptionPage embedded lockedPlant="Tape Plant" />
+        <PlantConsumptionPage embedded lockedPlant="Tape Plant" initialPlant={search.plant} initialDate={search.date} initialCompany={search.company} />
       ) : (
         <LoomReportPage embedded />
       )}

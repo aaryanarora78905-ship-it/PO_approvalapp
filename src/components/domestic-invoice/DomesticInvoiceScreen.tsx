@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Calculator, Loader2, Printer, RefreshCw, RotateCcw, Save } from "lucide-react";
+import { Calculator, ChevronDown, Loader2, Printer, RefreshCw, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,6 +17,8 @@ import {
   previewInvoicePdf, saveInvoice, updateEway, updateInvoice, type DomesticInvoice, type InvoiceLine,
 } from "@/lib/domestic-invoice-api";
 import { blankLine, calculateInvoice, FIBCO_COMPANY, OEL_COMPANY } from "@/lib/domestic-invoice-calc";
+import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
+import { useWalkApply } from "@/lib/test-walk-bus";
 
 const card = "rounded-xl border border-border bg-card shadow-md";
 
@@ -28,34 +31,146 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function Combo({ id, value, options, onChange, disabled }: { id: string; value: string; options: string[]; onChange: (v: string) => void; disabled?: boolean }) {
+function Picker({ value, options, onChange, placeholder, disabled, compact }: {
+  value: string;
+  options: string[];
+  onChange: (v: string) => void;
+  placeholder: string;
+  disabled?: boolean;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ top: 0, left: 0, width: 160, maxHeight: 240 });
+  const choices = value && !options.includes(value) ? [value, ...options] : options;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const gap = 4;
+      const measured = menuRef.current?.offsetHeight ?? 0;
+      const below = window.innerHeight - rect.bottom - gap;
+      const above = rect.top - gap;
+      const openUp = measured > below && above > below;
+      const maxHeight = Math.max(80, Math.min(240, openUp ? above : below));
+      const height = Math.min(measured || maxHeight, maxHeight);
+      const width = Math.max(rect.width, 160);
+      let left = rect.left;
+      if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - 8 - width);
+      const top = openUp ? Math.max(8, rect.top - height - gap) : rect.bottom + gap;
+      setBox({ top, left, width, maxHeight });
+    };
+    const close = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (buttonRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const follow = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      place();
+    };
+    place();
+    document.addEventListener("mousedown", close);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", follow, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", follow, true);
+    };
+  }, [open, choices.length]);
+
   return (
     <>
-      <Input id={id} list={`${id}-list`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
-      <datalist id={`${id}-list`}>{options.map((o) => <option key={o} value={o} />)}</datalist>
+      <button
+        ref={buttonRef}
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+        className={`flex w-full items-center justify-between gap-2 rounded-md border border-input bg-background text-left text-sm text-foreground shadow-sm hover:border-primary/40 disabled:opacity-50 ${compact ? "h-8 px-2" : "h-9 px-3"}`}
+      >
+        <span className={`truncate ${value ? "" : "text-muted-foreground"}`}>{value || placeholder}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+      </button>
+      {open && createPortal(
+        <div
+          ref={menuRef}
+          className="fixed z-50 max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
+        >
+          {choices.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nothing to choose</p>}
+          {choices.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={`block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground ${option === value ? "bg-accent/70" : ""}`}
+              onClick={() => {
+                onChange(option);
+                setOpen(false);
+              }}
+            >
+              {option}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
     </>
   );
 }
 
+function applyLine(line: InvoiceLine, partial: Partial<InvoiceLine>): InvoiceLine {
+  const next = { ...line, ...partial };
+  const editingWeights = partial.netWt !== undefined || partial.grossWt !== undefined;
+  const driving = partial.qty !== undefined || partial.uom !== undefined || partial.itemCode !== undefined;
+  if (!editingWeights && driving && next.uom.trim().toLowerCase() === "kgs" && next.qty > 0) {
+    next.netWt = next.qty;
+    next.grossWt = next.qty;
+  }
+  return next;
+}
+
+function Combo({ value, options, onChange, disabled }: { id?: string; value: string; options: string[]; onChange: (v: string) => void; disabled?: boolean }) {
+  return <Picker value={value} options={options} onChange={onChange} placeholder="Select" disabled={disabled} compact />;
+}
+
 function DropDown({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
-  const choices = value && !options.includes(value) ? [value, ...options] : options;
-  const optionStyle = { backgroundColor: "#171717", color: "#fafafa" };
-  return (
-    <select
-      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      style={{ colorScheme: "dark" }}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value="" style={optionStyle}>{placeholder}</option>
-      {choices.map((option) => <option key={option} value={option} style={optionStyle}>{option}</option>)}
-    </select>
-  );
+  return <Picker value={value} options={options} onChange={onChange} placeholder={placeholder} />;
 }
 
 export function DomesticInvoiceScreen() {
   const { user } = useAuth();
   const [invoice, setInvoice] = useState<DomesticInvoice>(() => blankInvoice());
+  const loadSale = useCallback((qty: number, rate: number, deptt: string, lr: string, itemCode: string, itemDesc: string, pkgs: string) => {
+    const date = walkLoadDate();
+    const row: InvoiceLine = {
+      ...blankLine(), noOfPkg: pkgs, itemCode, itemDesc, commodity: "Laminated fabric",
+      deptt, uom: "KGS", hsn: "392690", qty, rate, netWt: qty, grossWt: qty,
+    };
+    const next = calculateInvoice({
+      ...blankInvoice(WALK_COMPANY, "26-27"),
+      typeOfInvoice: "Tax Invoice", buyerName: "ZZ Test Buyer", invDate: date,
+      lrNo: lr, state: "Gujarat", buyerOrderNo: "ZZ-BO-1", buyerOrderDate: date,
+      termsOfPayment: "30 days", department: deptt, transportName: "ZZ Test Transport", lines: [row],
+    });
+    setInvoice(next);
+    void (async () => {
+      try {
+        const rows = await getPackingLists(WALK_COMPANY);
+        const hit = rows.find((item) => Math.abs(item.netWt - qty) < 0.05 && item.partyName === "ZZ Test Buyer");
+        if (!hit) return;
+        const result = await checkPacking(WALK_COMPANY, qty, [hit.packingListNo || hit.invNo], next.lines);
+        setInvoice((current) => ({ ...current, packingListNo: result.packingListNo }));
+      } catch {
+        /* The packing list can still be selected by hand if it is not ready yet. */
+      }
+    })();
+  }, []);
+  useWalkApply([33, 129], useCallback(() => loadSale(1000, 200, "SF", "LR-1", "WIP00023", "PP UL Fabric With UV", "4"), [loadSale]));
+  useWalkApply([36, 132], useCallback(() => loadSale(500, 150, "FG", "LR-2", "WIP00003", "FIBC Bags With UV With Liner", "1"), [loadSale]));
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadNo, setLoadNo] = useState("");
@@ -108,7 +223,7 @@ export function DomesticInvoiceScreen() {
   function patchLine(index: number, partial: Partial<InvoiceLine>) {
     setInvoice((prev) => ({
       ...prev,
-      lines: prev.lines.map((line, i) => (i === index ? { ...line, ...partial } : line)),
+      lines: prev.lines.map((line, i) => (i === index ? applyLine(line, partial) : line)),
     }));
   }
 
@@ -121,7 +236,6 @@ export function DomesticInvoiceScreen() {
       patchLine(index, {
         commodity: name,
         hsn: tax.tariffHeading,
-        deptt: L?.commodities.find((c) => c.name === name)?.deptt ?? "",
         cgstRate: fibco || invoice.merchantExport || !sameState ? 0 : tax.cgst,
         sgstRate: fibco || invoice.merchantExport || !sameState ? 0 : tax.sgst,
         igstRate: fibco || invoice.merchantExport || sameState ? 0 : tax.igst,
@@ -362,7 +476,7 @@ export function DomesticInvoiceScreen() {
       <div className={`${card} grid gap-4 p-5 md:grid-cols-4`}>
         <Field label="Company"><DropDown value={invoice.companyName} options={L?.companies ?? []} placeholder={lookups.isFetching ? "Loading companies" : "Select company"} onChange={onCompany} /></Field>
         <Field label="Year"><DropDown value={invoice.suffix} options={L?.years ?? []} placeholder={lookups.isFetching ? "Loading years" : "Select year"} onChange={onYear} /></Field>
-        <Field label="Type of invoice"><Input readOnly value={invoice.typeOfInvoice} placeholder="Set when you choose the state" /></Field>
+        <Field label="Type of invoice"><DropDown value={invoice.typeOfInvoice} options={["Tax Invoice", "Retail Invoice"]} placeholder="Select type" onChange={(typeOfInvoice) => patch({ typeOfInvoice })} /></Field>
         <Field label="Buyer"><DropDown value={invoice.buyerName} options={L?.buyers ?? []} placeholder={lookups.isFetching ? "Loading buyers" : invoice.companyName ? "Select buyer" : "Company is required first"} onChange={(v) => void onBuyer(v)} /></Field>
         <Field label="Inv no">
           <div className="flex gap-2">
@@ -395,7 +509,7 @@ export function DomesticInvoiceScreen() {
       </div>
 
       <div className={`${card} overflow-x-auto`}>
-        <table className="w-max border-collapse text-sm [&_input]:h-8 [&_input]:!w-auto [&_input]:min-w-full [&_input]:text-center [&_input]:[field-sizing:content] [&_td]:px-1.5 [&_td]:py-1.5 [&_td]:text-center [&_td]:align-middle">
+        <table className="w-max border-collapse text-sm [&_input]:h-8 [&_input]:!w-auto [&_input]:min-w-full [&_input]:text-center [&_input]:[field-sizing:content] [&_select]:h-8 [&_td]:px-1.5 [&_td]:py-1.5 [&_td]:text-center [&_td]:align-middle">
           <colgroup>
             {lineHeads.map((column) => <col key={column.label} style={{ width: column.width }} />)}
           </colgroup>
@@ -421,20 +535,24 @@ export function DomesticInvoiceScreen() {
                 <td><Combo id={`sg${index}`} value={line.subGroup} options={(L?.subGroups ?? []).filter((g) => !line.groupName || g.groupName === line.groupName).map((g) => g.subGroupName)} onChange={(subGroup) => patchLine(index, { subGroup })} /></td>
                 <td><Combo id={`it${index}`} value={L?.items.find((i) => i.code === line.itemCode)?.name ?? line.itemCode} options={(L?.items ?? []).map((i) => i.name)} onChange={(itemName) => {
                   const item = L?.items.find((i) => i.name === itemName);
+                  const uom = item?.unit ? (L?.units ?? []).find((u) => u.toLowerCase() === item.unit!.toLowerCase()) ?? item.unit.toUpperCase() : "";
+                  const commodity = item?.commodity ? (L?.commodities ?? []).find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase())?.name ?? "" : "";
                   setInvoice((prev) => {
-                    const lines = prev.lines.map((row, i) => i === index ? { ...row, itemCode: item?.code ?? "", itemDesc: item?.name ?? row.itemDesc, mainGroup: item?.deptt ?? row.mainGroup, groupName: item?.groupName ?? row.groupName } : row);
+                    const lines = prev.lines.map((row, i) => i === index ? applyLine(row, {
+                      itemCode: item?.code ?? "", itemDesc: item?.name ?? row.itemDesc, mainGroup: item?.deptt || row.mainGroup,
+                      deptt: item?.deptt || row.deptt, groupName: item?.groupName || row.groupName,
+                      subGroup: item?.subGroupName || row.subGroup, uom: uom || row.uom, hsn: row.hsn || item?.hsn || "",
+                    }) : row);
                     return { ...prev, lines: index === prev.lines.length - 1 ? [...lines, blankLine()] : lines };
                   });
+                  if (commodity && !line.commodity) void onCommodity(index, commodity);
                 }} /></td>
                 <td><Combo id={`cm${index}`} value={line.commodity} options={(L?.commodities ?? []).map((c) => c.name)} onChange={(v) => void onCommodity(index, v)} /></td>
                 <td><Input value={line.itemDesc} onChange={(e) => patchLine(index, { itemDesc: e.target.value })} /></td>
                 <td><Combo id={`dp${index}`} value={line.deptt} options={L?.departments ?? []} onChange={(deptt) => patchLine(index, { deptt })} /></td>
-                <td><Combo id={`u${index}`} value={line.uom} options={L?.units ?? []} onChange={(uom) => patchLine(index, uom.trim().toLowerCase() === "kgs" ? { uom, netWt: line.qty, grossWt: line.qty } : { uom })} /></td>
+                <td><Combo id={`u${index}`} value={line.uom} options={L?.units ?? []} onChange={(uom) => patchLine(index, { uom })} /></td>
                 <td><Input value={line.hsn} onChange={(e) => patchLine(index, { hsn: e.target.value })} /></td>
-                <td><Input type="number" value={line.qty || ""} onChange={(e) => {
-                  const qty = Number(e.target.value);
-                  patchLine(index, line.uom.trim().toLowerCase() === "kgs" ? { qty, netWt: qty, grossWt: qty } : { qty });
-                }} /></td>
+                <td><Input type="number" value={line.qty || ""} onChange={(e) => patchLine(index, { qty: Number(e.target.value) })} /></td>
                 <td><Input type="number" value={line.rate || ""} onChange={(e) => patchLine(index, { rate: Number(e.target.value) })} /></td>
                 <td className="whitespace-nowrap px-2 text-center font-medium tabular-nums">{priced.lines[index]?.amount.toFixed(2)}</td>
                 {fibco ? <>
