@@ -323,7 +323,7 @@ public class GstBillRecoController : ControllerBase
             return StatusCode(403, new { message = "GST Bill Reconciliation is only available to Prakash." });
         try
         {
-            var step = await _portal.SubmitCaptchaAsync(request.SessionId, request.Captcha);
+            var step = await _portal.SubmitCaptchaAsync(request.SessionId, request.Captcha, ct);
             return await PortalStepResult(step, ct);
         }
         catch (Exception ex)
@@ -341,7 +341,7 @@ public class GstBillRecoController : ControllerBase
             return StatusCode(403, new { message = "GST Bill Reconciliation is only available to Prakash." });
         try
         {
-            var step = await _portal.SubmitOtpAsync(request.SessionId, request.Otp);
+            var step = await _portal.SubmitOtpAsync(request.SessionId, request.Otp, ct);
             return await PortalStepResult(step, ct);
         }
         catch (Exception ex)
