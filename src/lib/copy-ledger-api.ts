@@ -1,5 +1,5 @@
 import { getApiUrl } from "@/lib/api-config";
-import { apiFetch, formatApiError, readApiJson } from "@/lib/api-fetch";
+import { apiFetch, formatApiError, isHtmlResponse, readApiJson } from "@/lib/api-fetch";
 
 /**
  * ERP Account → Master → Ledger → Bulk Copy Ledger (ERP.FrmCopyLedger).
@@ -240,10 +240,41 @@ export type UpdateLedgerResult = {
   message: string;
 };
 
+/** Gateway / proxy statuses (incl. Cloudflare 520–524) that mean the API did not answer in time. */
+const SLOW_SERVER_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
+
+function jsonMessage(raw: string): string | null {
+  try {
+    const parsed = JSON.parse(raw);
+    const msg =
+      (typeof parsed?.message === "string" && parsed.message.trim()) ||
+      (typeof parsed?.error === "string" && parsed.error.trim()) ||
+      (typeof parsed?.title === "string" && parsed.title.trim());
+    return msg && !isHtmlResponse(msg) ? msg : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the API's `{ message }`; otherwise names the HTTP status so failures are not silent. */
+function ledgerApiError(status: number, body: string, fallback: string): string {
+  const raw = body.trim();
+  const msg = raw && !isHtmlResponse(raw) ? jsonMessage(raw) : null;
+  if (msg) return msg;
+
+  const base = fallback.replace(/\.\s*$/, "");
+  if (SLOW_SERVER_STATUSES.has(status)) {
+    return `${base} (HTTP ${status}): the server took too long to respond. Please retry.`;
+  }
+  const withStatus = `${base} (HTTP ${status}). Please retry.`;
+  if (!raw || isHtmlResponse(raw)) return withStatus;
+  return formatApiError(status, raw, withStatus);
+}
+
 async function readOrThrow<T>(res: Response, fallback: string): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(formatApiError(res.status, text, fallback));
+    throw new Error(ledgerApiError(res.status, text, fallback));
   }
   return readApiJson<T>(res, fallback);
 }
