@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Check, ChevronDown, ListChecks } from "lucide-react";
 import { toast } from "sonner";
-import { getApiUrl } from "@/lib/api-config";
+import { getApiBaseUrl, getApiUrl, isTestApiBase } from "@/lib/api-config";
+import { useAuth } from "@/lib/auth-context";
 import { activeWalkSteps, setWalkBaseDate, walkStepDate, type WalkStep } from "@/lib/test-walk";
 import { ackStep, beginWalkLoad, readAcks, readWalkMode, useWalkRegistry, walkApply, walkCanApply, writeWalkMode, type WalkMode } from "@/lib/test-walk-bus";
 
@@ -17,14 +18,30 @@ function done(step: WalkStep, proofs: string[], acks: number[]) {
 export function TestWalkDock() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const [apiBase, setApiBase] = useState(() => getApiBaseUrl());
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<WalkMode>(() => readWalkMode());
   const [proofs, setProofs] = useState<string[] | null>(null);
   const [acks, setAcks] = useState<number[]>(() => readAcks());
   useWalkRegistry();
   const steps = activeWalkSteps();
+  const showWalk = (user?.username ?? "").trim().toLowerCase() === "tester" && isTestApiBase(apiBase);
 
   useEffect(() => {
+    const sync = () => setApiBase(getApiBaseUrl());
+    window.addEventListener("focus", sync);
+    window.addEventListener("storage", sync);
+    const timer = window.setInterval(sync, 2000);
+    return () => {
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("storage", sync);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showWalk) return;
     let stop = false;
     async function load() {
       try {
@@ -46,7 +63,7 @@ export function TestWalkDock() {
     void load();
     const timer = window.setInterval(() => void load(), 8000);
     return () => { stop = true; window.clearInterval(timer); };
-  }, [path, open, mode]);
+  }, [path, open, mode, showWalk]);
 
   const known = proofs ?? [];
   const pending = steps.find((step) => !done(step, known, acks));
@@ -101,6 +118,8 @@ export function TestWalkDock() {
       toast.error(error instanceof Error ? error.message : "The refusal is not confirmed yet.");
     }
   }
+
+  if (!showWalk) return null;
 
   return (
     <div className="pointer-events-none fixed bottom-4 right-4 z-[70] flex flex-col items-end gap-2">

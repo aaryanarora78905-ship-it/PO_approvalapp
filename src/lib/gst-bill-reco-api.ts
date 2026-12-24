@@ -375,6 +375,23 @@ export async function runGstBillRecoStored(input: {
   return resultFrom((await response.json()) as Record<string, unknown>);
 }
 
+export async function exportStoredGst2B(input: {
+  companyName: string;
+  dateFrom: string;
+  dateTo: string;
+  username: string;
+}): Promise<Blob> {
+  const query = new URLSearchParams({
+    username: input.username,
+    companyName: input.companyName,
+    from: input.dateFrom,
+    to: input.dateTo,
+  });
+  const response = await fetch(getApiUrl(`/api/gst-bill-reco/2b/export?${query}`));
+  if (!response.ok) throw new Error(await readError(response));
+  return response.blob();
+}
+
 export async function exportGstBillReco(rows: GstBillRecoRow[], username: string): Promise<Blob> {
   const response = await fetch(getApiUrl("/api/gst-bill-reco/export"), {
     method: "POST",

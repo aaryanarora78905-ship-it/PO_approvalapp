@@ -70,6 +70,7 @@ POApprovalAPI/Data/FibcBuyers/raw/
 
 # Local GST portal credentials (plaintext; never commit)
 gst login credential.xls.xlsx
+password_new.xlsx
 
 # SQL Server installer media accidentally copied into the API folder
 POApprovalAPI/SQLServer2025-STDDEV-x64-ENU/

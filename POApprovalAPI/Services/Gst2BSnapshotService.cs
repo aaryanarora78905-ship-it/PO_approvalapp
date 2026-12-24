@@ -287,7 +287,11 @@ VALUES (@Buyer, @Group, @Period, @Rows, @File)";
         var missing = new List<DateTime>();
         var unavailable = new List<DateTime>();
         var inRange = new List<DateTime>();
-        for (var month = new DateTime(from.Year, from.Month, 1); month <= new DateTime(to.Year, to.Month, 1); month = month.AddMonths(1))
+        // Reco matches bills booked in the selected months to 2B from the previous financial year
+        // through October of the next financial year, because filing and booking continue after the range.
+        var downloadFrom = PreviousFinancialYearStart(from);
+        var downloadTo = LaterMatchEnd(to);
+        for (var month = new DateTime(downloadFrom.Year, downloadFrom.Month, 1); month <= new DateTime(downloadTo.Year, downloadTo.Month, 1); month = month.AddMonths(1))
         {
             inRange.Add(month);
             if (!IsPeriodAvailable(month))
@@ -316,6 +320,90 @@ VALUES (@Buyer, @Group, @Period, @Rows, @File)";
         else
             coverage.Message = $"Fetch {FormatMonthSpan(missing)} from GST. Those months are not stored yet.";
         return coverage;
+    }
+
+    public static DateTime PreviousFinancialYearStart(DateTime date)
+    {
+        var startYear = date.Month >= 4 ? date.Year : date.Year - 1;
+        return new DateTime(startYear - 1, 4, 1);
+    }
+
+    /// <summary>
+    /// Last 2B month used for a selected range. Filing and booking for that financial year
+    /// continue through October of the next financial year.
+    /// </summary>
+    public static DateTime LaterMatchEnd(DateTime to)
+    {
+        var financialYearEnd = to.Month >= 4 ? to.Year + 1 : to.Year;
+        var october = new DateTime(financialYearEnd, 10, 31);
+        return to.Date > october ? to.Date : october;
+    }
+
+    public async Task<byte[]> ExportStoredAsync(string groupName, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (to.Date < from.Date)
+            throw new ArgumentException("Date to is before date from.");
+
+        var downloadFrom = PreviousFinancialYearStart(from);
+        var documents = await GetDocumentsAsync(groupName, downloadFrom, LaterMatchEnd(to), purchaseOnly: false, ct);
+        if (documents.Count == 0)
+            throw new ArgumentException("No GSTR-2B is stored for this group in those months. Fetch from GST first.");
+
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.Worksheets.Add("GSTR-2B");
+        var headers = new[]
+        {
+            "Return period", "Section", "Supplier GSTIN", "Supplier name", "Document type", "Invoice type",
+            "Document number", "Document date", "Original document number", "Original document date",
+            "Place of supply", "Reverse charge", "Document value", "Taxable", "IGST", "CGST", "SGST", "Cess",
+            "ITC availability", "ITC reason", "Buyer GSTIN"
+        };
+        for (var c = 0; c < headers.Length; c++)
+        {
+            var cell = sheet.Cell(1, c + 1);
+            cell.Value = headers[c];
+            cell.Style.Font.Bold = true;
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
+            cell.Style.Font.FontColor = XLColor.White;
+        }
+
+        for (var i = 0; i < documents.Count; i++)
+        {
+            var document = documents[i];
+            var line = i + 2;
+            sheet.Cell(line, 1).Value = document.ReturnPeriod.ToString("MMM yyyy", CultureInfo.InvariantCulture);
+            sheet.Cell(line, 2).Value = document.Section;
+            sheet.Cell(line, 3).Value = document.SupplierGstin;
+            sheet.Cell(line, 4).Value = document.SupplierName;
+            sheet.Cell(line, 5).Value = document.DocumentType;
+            sheet.Cell(line, 6).Value = document.InvoiceType;
+            sheet.Cell(line, 7).Value = document.DocumentNumber;
+            sheet.Cell(line, 8).Value = document.DocumentDate;
+            sheet.Cell(line, 8).Style.DateFormat.Format = "dd-MMM-yyyy";
+            sheet.Cell(line, 9).Value = document.OriginalDocumentNumber;
+            if (document.OriginalDocumentDate is DateTime originalDate)
+            {
+                sheet.Cell(line, 10).Value = originalDate;
+                sheet.Cell(line, 10).Style.DateFormat.Format = "dd-MMM-yyyy";
+            }
+            sheet.Cell(line, 11).Value = document.PlaceOfSupply;
+            sheet.Cell(line, 12).Value = document.ReverseCharge;
+            sheet.Cell(line, 13).Value = document.DocumentValue;
+            sheet.Cell(line, 14).Value = document.Taxable;
+            sheet.Cell(line, 15).Value = document.Igst;
+            sheet.Cell(line, 16).Value = document.Cgst;
+            sheet.Cell(line, 17).Value = document.Sgst;
+            sheet.Cell(line, 18).Value = document.Cess;
+            sheet.Cell(line, 19).Value = document.ItcAvailability;
+            sheet.Cell(line, 20).Value = document.ItcReason;
+            sheet.Cell(line, 21).Value = document.BuyerGstin;
+        }
+
+        sheet.SheetView.FreezeRows(1);
+        sheet.Columns().AdjustToContents(1, 40);
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        return stream.ToArray();
     }
 
     public static bool IsPeriodAvailable(DateTime month)

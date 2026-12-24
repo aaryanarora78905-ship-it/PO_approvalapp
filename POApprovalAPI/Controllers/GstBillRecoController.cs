@@ -235,6 +235,28 @@ public class GstBillRecoController : ControllerBase
         }
     }
 
+    [HttpGet("2b/export")]
+    public async Task<IActionResult> ExportTwoB(
+        [FromQuery] string username,
+        [FromQuery] string companyName,
+        [FromQuery] DateTime from,
+        [FromQuery] DateTime to,
+        CancellationToken ct)
+    {
+        if (!IsAllowed(username))
+            return StatusCode(403, new { message = "GST Bill Reconciliation is only available to Prakash." });
+        try
+        {
+            var bytes = await _snapshots.ExportStoredAsync(companyName, from, to, ct);
+            var name = $"gstr-2b-{from:yyyyMMdd}-{to:yyyyMMdd}.xlsx";
+            return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [HttpPost("export")]
     public IActionResult Export([FromBody] GstBillRecoExportRequest request)
     {

@@ -70,22 +70,98 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         var session = GetSession(sessionId);
         var page = session.Page!;
         var credential = session.Credential ?? throw new InvalidOperationException("GST login is not ready.");
-        await page.Locator("#username").FillAsync(credential.Login);
-        await page.Locator("#user_pass").FillAsync(credential.Password);
-        await TypeLikeUserAsync(page.Locator("#captcha"), captcha);
-        await page.Locator("button.btn-primary").First.ClickAsync();
-        await page.WaitForTimeoutAsync(2_500);
 
-        if (await IsVisibleAsync(page.Locator("#captcha")))
+        // GST clears the password after a rejected login. The next CAPTCHA cannot be submitted until it is filled again.
+        var passwordWasEmpty = string.IsNullOrEmpty(await page.Locator("#user_pass").InputValueAsync());
+        await EnsureLoginFieldsAsync(page, credential);
+        var captchaSrc = await page.Locator("#imgCaptcha").GetAttributeAsync("src") ?? "";
+        if (passwordWasEmpty
+            && !string.IsNullOrEmpty(session.CaptchaSrc)
+            && !string.Equals(captchaSrc, session.CaptchaSrc, StringComparison.Ordinal))
         {
+            var changed = await CaptureCaptchaAsync(page);
+            session.CaptchaSrc = await page.Locator("#imgCaptcha").GetAttributeAsync("src") ?? "";
+            return Step(session, "captcha", "The GST picture changed after the password was restored. Enter the new picture.", changed);
+        }
+
+        var captchaBox = page.Locator("#captcha");
+        await captchaBox.ClickAsync();
+        await captchaBox.PressAsync("Control+A");
+        await captchaBox.PressSequentiallyAsync(captcha.Trim(), new LocatorPressSequentiallyOptions { Delay = 40 });
+        var typed = (await captchaBox.InputValueAsync()).Trim();
+        if (!string.Equals(typed, captcha.Trim(), StringComparison.Ordinal))
+            throw new InvalidOperationException($"The CAPTCHA box did not keep what was typed (it shows '{typed}').");
+
+        var login = page.Locator("form[name='loginform'] button[type='submit']");
+        if (await login.CountAsync() == 0)
+            login = page.Locator("button.btn-primary");
+
+        _logger.LogInformation(
+            "GST captcha submit for {Gstin}: typed {Captcha}, password length {PasswordLength}, captcha src {CaptchaSrc}",
+            session.Gstin,
+            typed,
+            (await page.Locator("#user_pass").InputValueAsync()).Length,
+            await page.Locator("#imgCaptcha").GetAttributeAsync("src"));
+
+        string authBody = "";
+        try
+        {
+            var authResponse = await page.RunAndWaitForResponseAsync(
+                async () => await login.First.ClickAsync(),
+                response => response.Url.Contains("/services/authenticate", StringComparison.OrdinalIgnoreCase),
+                new PageRunAndWaitForResponseOptions { Timeout = 15_000 });
+            authBody = await authResponse.TextAsync();
+        }
+        catch (Exception ex) when (ex is TimeoutException or PlaywrightException)
+        {
+            // A successful login leaves the login page, and Playwright then cannot read that response body.
+            authBody = "";
+        }
+
+        _logger.LogInformation("GST authenticate response for {Gstin}: {AuthBody}", session.Gstin, authBody);
+
+        for (var i = 0; i < 16; i++)
+        {
+            await page.WaitForTimeoutAsync(500);
+            if (!page.Url.Contains("/services/login", StringComparison.OrdinalIgnoreCase))
+                break;
+            if (await FindOtpInputAsync(page) is not null)
+                break;
+        }
+
+        if (await IsVisibleAsync(page.Locator("#captcha"))
+            && page.Url.Contains("/services/login", StringComparison.OrdinalIgnoreCase)
+            && await FindOtpInputAsync(page) is null)
+        {
+            var errorCode = ReadAuthErrorCode(authBody);
+            if (errorCode is "AUTH_9002" or "SWEB_9014" or "SWEB_8001")
+            {
+                return Step(
+                    session,
+                    "error",
+                    errorCode == "SWEB_9014"
+                        ? "GST locked this login after wrong passwords. Unlock it on the GST portal, then start again."
+                        : "GST rejected the username or password for this GSTIN. Check the saved GST login, then start again.");
+            }
+
+            // A rejected login clears the password. Put it back before showing the next picture.
+            await EnsureLoginFieldsAsync(page, credential);
             var image = await CaptureCaptchaAsync(page);
-            return Step(session, "captcha", "GST rejected the login or CAPTCHA. Enter the refreshed CAPTCHA.", image);
+            session.CaptchaSrc = await page.Locator("#imgCaptcha").GetAttributeAsync("src") ?? "";
+            var portalError = await ReadGstLoginErrorAsync(page);
+            var message = string.IsNullOrWhiteSpace(authBody)
+                ? "GST did not accept the login form. Enter the new picture."
+                : string.IsNullOrWhiteSpace(portalError)
+                    ? "GST rejected that CAPTCHA. Enter the new picture."
+                    : portalError + " Enter the new picture.";
+            return Step(session, "captcha", message, image);
         }
 
         var otp = await FindOtpInputAsync(page);
         if (otp is not null)
             return Step(session, "otp", "GST requested an OTP. Enter the OTP sent by the portal.");
 
+        await DismissGstPopupsAsync(page);
         if (session.Request.ExploreOnly)
             return Step(session, "authenticated", "GST login succeeded. The diagnostic session is ready.");
         return await DownloadAsync(session);
@@ -235,7 +311,9 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         });
         await session.Page.Locator("#username").FillAsync(credential.Login);
         await session.Page.Locator("#user_pass").FillAsync(credential.Password);
+        await session.Page.WaitForTimeoutAsync(600);
         var captchaImage = await CaptureCaptchaAsync(session.Page);
+        session.CaptchaSrc = await session.Page.Locator("#imgCaptcha").GetAttributeAsync("src") ?? "";
         var months = Gst2BSnapshotService.FormatMonthSpan(session.MonthsToDownload);
         var remaining = session.RemainingCredentials.Count;
         var message = remaining == 0
@@ -249,6 +327,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         try
         {
             var page = session.Page!;
+            await DismissGstPopupsAsync(page);
             var months = session.MonthsToDownload.Count > 0
                 ? session.MonthsToDownload
                 : Months(session.Request.DateFrom, session.Request.DateTo).ToList();
@@ -405,6 +484,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
 
     private static async Task<IPage> EnsureReturnsDashboardAsync(IPage page)
     {
+        await DismissGstPopupsAsync(page);
         var offline = await FirstVisibleRoleAsync(page, AriaRole.Button, "GENERATE\\s+EXCEL\\s+FILE\\s+TO\\s+DOWNLOAD");
         var back = await FirstVisibleRoleAsync(page, AriaRole.Button, "^BACK$");
         if (offline is not null && back is not null)
@@ -520,36 +600,37 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
 
     private static async Task<IPage> NavigateToReturnsDashboardAsync(IPage page)
     {
-        if (await TryOpenReturnsDashboardAsync(page))
+        await DismissGstPopupsAsync(page);
+        if (await DashboardReadyAsync(page, 2))
             return page;
 
-        if (!page.Url.Contains("/services/auth/fowelcome", StringComparison.OrdinalIgnoreCase))
-        {
-            await page.GotoAsync("https://services.gst.gov.in/services/auth/dashboard", new PageGotoOptions
-            {
-                WaitUntil = WaitUntilState.DOMContentLoaded,
-                Timeout = 60_000
-            });
-        }
-        await page.WaitForTimeoutAsync(1_500);
+        // A direct jump to return.gst.gov.in lands on Access Denied. Open Returns from the logged-in welcome page.
+        page = await OpenServicesWelcomeAsync(page);
 
-        var quick = await FirstVisibleAsync(page, "button, a, span", "Return Dashboard");
+        var quick = await FirstVisibleAsync(page, "button, a", "Return Dashboard");
         if (quick is not null)
         {
-            var opened = await ClickAndFollowAsync(page, quick);
-            if (!opened.Url.Contains("accessdenied", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                await WaitForReturnsDashboardAsync(opened);
-                return opened;
+                var opened = await ClickAndFollowAsync(page, quick);
+                if (await DashboardReadyAsync(opened, 20))
+                    return opened;
+                if (opened != page && !opened.IsClosed)
+                    await opened.CloseAsync();
             }
-            if (opened != page)
-                await opened.CloseAsync();
-            else
-                await page.GoBackAsync(new PageGoBackOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+            catch (PlaywrightException)
+            {
+                await DismissGstPopupsAsync(page);
+            }
         }
 
         for (var attempt = 0; attempt < 3; attempt++)
         {
+            await DismissGstPopupsAsync(page);
+            if (page.Url.Contains("accessdenied", StringComparison.OrdinalIgnoreCase) ||
+                !page.Url.Contains("services.gst.gov.in", StringComparison.OrdinalIgnoreCase))
+                page = await OpenServicesWelcomeAsync(page);
+
             var services = await VisibleTextAsync(page, "Services");
             if (services is not null)
                 await services.ClickAsync();
@@ -564,13 +645,33 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
 
             var target = await ClickAndFollowAsync(page, dashboard);
             if (target.Url.Contains("accessdenied", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("GST opened Access Denied instead of the Returns Dashboard.");
+            {
+                if (target != page && !target.IsClosed)
+                    await target.CloseAsync();
+                page = await OpenServicesWelcomeAsync(page);
+                continue;
+            }
             if (await DashboardReadyAsync(target, 25))
                 return target;
             page = target;
         }
 
         throw new InvalidOperationException("Returns Dashboard did not open. Fetch from GST again.");
+    }
+
+    private static async Task<IPage> OpenServicesWelcomeAsync(IPage page)
+    {
+        if (!page.Url.Contains("/services/auth/fowelcome", StringComparison.OrdinalIgnoreCase))
+        {
+            await page.GotoAsync("https://services.gst.gov.in/services/auth/fowelcome", new PageGotoOptions
+            {
+                WaitUntil = WaitUntilState.DOMContentLoaded,
+                Timeout = 60_000
+            });
+        }
+        await page.WaitForTimeoutAsync(1_000);
+        await DismissGstPopupsAsync(page);
+        return page;
     }
 
     private static async Task<bool> TryOpenReturnsDashboardAsync(IPage page)
@@ -713,8 +814,12 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
             if (page.Url.Contains("accessdenied", StringComparison.OrdinalIgnoreCase))
                 return false;
             var selects = page.Locator("select");
-            if (await selects.CountAsync() > 0 && await IsVisibleAsync(selects.First))
-                return true;
+            var selectCount = await selects.CountAsync();
+            for (var index = 0; index < selectCount; index++)
+            {
+                if (await IsVisibleAsync(selects.Nth(index)))
+                    return true;
+            }
             await page.WaitForTimeoutAsync(500);
         }
         return false;
@@ -887,16 +992,28 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             throw new ArgumentException($"No GSTIN is configured for company group {groupLabel}.");
 
         var matches = new List<PortalCredential>();
-        var workbookPath = CredentialWorkbookPath();
-        if (!File.Exists(workbookPath))
+        foreach (var workbookPath in CredentialWorkbookPaths())
+            matches.AddRange(ReadCredentialWorkbook(workbookPath, gstins));
+
+        if (matches.Count == 0)
         {
             matches.AddRange(GstPortalCredentials.All
                 .Where(item => gstins.Contains(item.Gstin))
                 .Select(item => new PortalCredential(item.Gstin, item.Login, item.Password)));
-            return matches.Count > 0
-                ? matches
-                : throw new ArgumentException($"No GST portal credential matches the GSTINs in {groupLabel}.");
         }
+
+        var distinct = matches.GroupBy(item => item.Gstin, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First()).ToList();
+        if (distinct.Count == 0)
+            throw new ArgumentException($"No GST portal credential matches the GSTINs in {groupLabel}.");
+        return distinct;
+    }
+
+    private static List<PortalCredential> ReadCredentialWorkbook(string workbookPath, HashSet<string> gstins)
+    {
+        var matches = new List<PortalCredential>();
+        if (!File.Exists(workbookPath))
+            return matches;
 
         using var file = new FileStream(workbookPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var workbook = new XLWorkbook(file);
@@ -919,24 +1036,28 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
                 matches.Add(new PortalCredential(gstin, login, password));
         }
 
-        var distinct = matches.GroupBy(item => item.Gstin, StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First()).ToList();
-        if (distinct.Count == 0)
-            throw new ArgumentException($"No GST portal credential matches the GSTINs in {groupLabel}.");
-        return distinct;
+        return matches;
     }
 
-    private string CredentialWorkbookPath()
+    private IEnumerable<string> CredentialWorkbookPaths()
     {
         var configured = _configuration["GstPortal:CredentialWorkbook"];
         if (!string.IsNullOrWhiteSpace(configured))
-            return Path.GetFullPath(configured);
+        {
+            yield return Path.GetFullPath(configured);
+            yield break;
+        }
+
         var folder = Path.GetFullPath(Path.Combine(_environment.ContentRootPath, ".."));
+        var updated = Path.Combine(folder, "password_new.xlsx");
+        if (File.Exists(updated))
+            yield return updated;
+
         var match = Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*.xlsx")
                 .FirstOrDefault(path => string.Equals(Path.GetFileName(path), "gst login credential.xls.xlsx", StringComparison.OrdinalIgnoreCase))
             : null;
-        return match ?? Path.Combine(folder, "gst login credential.xls.xlsx");
+        yield return match ?? Path.Combine(folder, "gst login credential.xls.xlsx");
     }
 
     private async Task<IBrowser> GetBrowserAsync()
@@ -980,7 +1101,13 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
 
     private static IEnumerable<BrowserTypeLaunchOptions> GstBrowserLaunchAttempts()
     {
-        var windowsArgs = new[] { "--disable-blink-features=AutomationControlled" };
+        // Headed, but parked off the screen. GST rejects a headless login, and a normal window covers the user's screen.
+        var windowsArgs = new[]
+        {
+            "--disable-blink-features=AutomationControlled",
+            "--window-position=-32000,0",
+            "--window-size=1280,900"
+        };
         var linuxArgs = new[]
         {
             "--disable-blink-features=AutomationControlled",
@@ -1107,6 +1234,134 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         return "data:image/png;base64," + Convert.ToBase64String(bytes);
     }
 
+    private static async Task DismissGstPopupsAsync(IPage page)
+    {
+        // The Aadhaar prompt uses an anchor, not a button, and it can appear a moment after login.
+        var modal = page.Locator("#adhrtableV");
+        if (await modal.CountAsync() > 0 && !await GstModalOpenAsync(page))
+            return;
+        if (!await GstModalOpenAsync(page))
+        {
+            if (!page.Url.Contains("/services/auth/fowelcome", StringComparison.OrdinalIgnoreCase))
+                return;
+            try
+            {
+                await modal.WaitForAsync(new LocatorWaitForOptions
+                {
+                    State = WaitForSelectorState.Visible,
+                    Timeout = 8_000
+                });
+            }
+            catch (TimeoutException)
+            {
+                return;
+            }
+            catch (PlaywrightException)
+            {
+                return;
+            }
+        }
+
+        var remind = modal.Locator("a, button").Filter(new LocatorFilterOptions
+        {
+            HasTextRegex = new Regex("remind me later", RegexOptions.IgnoreCase)
+        });
+        if (await remind.CountAsync() > 0)
+        {
+            try
+            {
+                await remind.First.ClickAsync(new LocatorClickOptions { Timeout = 5_000 });
+            }
+            catch (PlaywrightException)
+            {
+                // The script click below is the fallback when the overlay ignores the first click.
+            }
+        }
+
+        if (await GstModalOpenAsync(page))
+        {
+            await page.EvaluateAsync(@"() => {
+                const prompt = document.querySelector('#adhrtableV');
+                const link = prompt && [...prompt.querySelectorAll('a, button')]
+                    .find((el) => /remind me later/i.test(el.innerText || ''));
+                if (link) link.click();
+            }");
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && await GstModalOpenAsync(page))
+            await page.WaitForTimeoutAsync(200);
+    }
+
+    private static async Task<bool> GstModalOpenAsync(IPage page)
+    {
+        try
+        {
+            return await page.EvaluateAsync<bool>(@"() => {
+                const modal = document.querySelector('#adhrtableV');
+                if (!modal) return false;
+                const style = getComputedStyle(modal);
+                return modal.classList.contains('in') || style.display === 'block';
+            }");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task EnsureLoginFieldsAsync(IPage page, PortalCredential credential)
+    {
+        var username = page.Locator("#username");
+        var password = page.Locator("#user_pass");
+        if (await username.CountAsync() > 0 && string.IsNullOrWhiteSpace(await username.InputValueAsync()))
+            await username.FillAsync(credential.Login);
+        if (await password.CountAsync() > 0 && string.IsNullOrEmpty(await password.InputValueAsync()))
+            await password.FillAsync(credential.Password);
+        if (await page.Locator("#imgCaptcha").CountAsync() > 0)
+        {
+            await page.Locator("#imgCaptcha").WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = 15_000
+            });
+        }
+    }
+
+    private static string ReadAuthErrorCode(string authBody)
+    {
+        if (string.IsNullOrWhiteSpace(authBody))
+            return "";
+        var match = Regex.Match(authBody, "\"errorCode\"\\s*:\\s*\"([^\"]+)\"");
+        return match.Success ? match.Groups[1].Value : "";
+    }
+
+    private static async Task<string> ReadGstLoginErrorAsync(IPage page)
+    {
+        try
+        {
+            var text = await page.Locator("body").InnerTextAsync();
+            foreach (var line in text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.Contains("invalid", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("incorrect", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("wrong", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("expired", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("locked", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("does not match", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("letters shown", StringComparison.OrdinalIgnoreCase)
+                    || line.Contains("enter valid", StringComparison.OrdinalIgnoreCase))
+                    return line.Length > 180 ? line[..180] : line;
+            }
+        }
+        catch
+        {
+            // The login page text is only a hint.
+        }
+
+        return "";
+    }
+
     // The portal clears its "invalid CAPTCHA" flag only on keydown, so a plain fill leaves the form blocked after one rejection.
     private static async Task TypeLikeUserAsync(ILocator input, string? value)
     {
@@ -1204,6 +1459,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         public GstPortalStartRequest Request { get; set; } = new();
         public string Gstin { get; set; } = "";
         public PortalCredential? Credential { get; set; }
+        public string CaptchaSrc { get; set; } = "";
         public List<DateTime> MonthsToDownload { get; set; } = [];
         public Queue<PortalCredential> RemainingCredentials { get; set; } = new();
         public DateTimeOffset CreatedAt { get; set; }

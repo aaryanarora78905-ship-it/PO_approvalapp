@@ -133,9 +133,13 @@ ORDER BY GroupLabel";
 
         var billFrom = PreviousFinancialYearStart(from);
         var earlierTask = LoadEarlierPortalAsync(company, billFrom, from, inRange, ct);
+        var laterTask = LoadLaterPortalAsync(company, billFrom, from, to, inRange, ct);
         var erpTask = Task.WhenAll(matchingMembers.Select(member => LoadErpAsync(member.Name, from, to, billFrom, ct)));
-        await Task.WhenAll(earlierTask, erpTask);
-        var earlier = earlierTask.Result;
+        await Task.WhenAll(earlierTask, laterTask, erpTask);
+        var later = laterTask.Result;
+        RenumberAfter(later.InRange.Concat(later.Earlier), inRange.Concat(earlierTask.Result));
+        var earlier = earlierTask.Result.Concat(later.Earlier).ToList();
+        var portalRows = inRange.Concat(later.InRange).ToList();
         var erpRows = erpTask.Result.SelectMany(part => part).ToList();
 
         var result = new GstBillRecoResult
@@ -146,7 +150,7 @@ ORDER BY GroupLabel";
             AmountTolerance = amountTolerance,
             BuyerGstin = parsed.BuyerGstin,
             CompanyGstin = buyerGstin,
-            TwoBRows = inRange.Count,
+            TwoBRows = portalRows.Count,
             SavedRows = saved,
             ErpRows = erpRows.Count,
         };
@@ -154,14 +158,21 @@ ORDER BY GroupLabel";
         if (matchingMembers.Count > 1)
             result.Warning = $"Combined {matchingMembers.Count} ERP units in {company} that use GSTIN {buyerGstin}.";
 
-        result.Rows = BuildRows(company, erpRows, inRange, amountTolerance, earlier);
-        await FinishAsync(result, from, ct);
+        result.Rows = BuildRows(company, erpRows, portalRows, amountTolerance, earlier);
+        await FinishAsync(result, matchingMembers, from, to, ct);
         return result;
     }
 
-    private async Task FinishAsync(GstBillRecoResult result, DateTime from, CancellationToken ct)
+    private async Task FinishAsync(
+        GstBillRecoResult result,
+        IReadOnlyList<CompanyMember> members,
+        DateTime from,
+        DateTime to,
+        CancellationToken ct)
     {
         NoteEarlierMatches(result, from);
+        NoteLaterMatches(result, to);
+        await NoteLaterBookingsAsync(result, members, from, to, ct);
         result.Rows = (await _decisions.ApplyAsync(result.CompanyName, result.Rows))
             .OrderBy(r => StatusOrder(r.Status))
             .ThenBy(r => r.BillDate)
@@ -193,8 +204,9 @@ ORDER BY GroupLabel";
         if (amountTolerance < 0)
             amountTolerance = 0;
 
+        var windowEnd = Gst2BSnapshotService.LaterMatchEnd(to);
         var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, from, to, ct);
-        var laterTask = _snapshots.GetAmendmentsAfterAsync(company, to, ct);
+        var laterTask = _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
         var membersTask = LoadGroupMembersAsync(company, ct);
         await Task.WhenAll(documentsTask, laterTask, membersTask);
         var documents = Gst2BSnapshotService.WithAmendmentsFrom(documentsTask.Result, laterTask.Result);
@@ -212,9 +224,13 @@ ORDER BY GroupLabel";
 
         var billFrom = PreviousFinancialYearStart(from);
         var earlierTask = LoadEarlierPortalAsync(company, billFrom, from, parsed.Rows, ct);
+        var laterPortalTask = LoadLaterPortalAsync(company, billFrom, from, to, parsed.Rows, ct);
         var erpTask = Task.WhenAll(matchingMembers.Select(member => LoadErpAsync(member.Name, from, to, billFrom, ct)));
-        await Task.WhenAll(earlierTask, erpTask);
-        var earlier = earlierTask.Result;
+        await Task.WhenAll(earlierTask, laterPortalTask, erpTask);
+        var later = laterPortalTask.Result;
+        RenumberAfter(later.InRange.Concat(later.Earlier), parsed.Rows.Concat(earlierTask.Result));
+        var earlier = earlierTask.Result.Concat(later.Earlier).ToList();
+        var portalRows = parsed.Rows.Concat(later.InRange).ToList();
         var erpRows = erpTask.Result.SelectMany(part => part).ToList();
         var result = new GstBillRecoResult
         {
@@ -224,14 +240,14 @@ ORDER BY GroupLabel";
             AmountTolerance = amountTolerance,
             BuyerGstin = string.Join(", ", buyerGstins),
             CompanyGstin = string.Join(", ", buyerGstins),
-            TwoBRows = parsed.Rows.Count,
+            TwoBRows = portalRows.Count,
             SavedRows = parsed.Rows.Count,
             ErpRows = erpRows.Count,
         };
         if (matchingMembers.Count > 1)
             result.Warning = $"Combined {matchingMembers.Count} ERP units in {company} that use the stored GSTIN.";
-        result.Rows = BuildRows(company, erpRows, parsed.Rows, amountTolerance, earlier);
-        await FinishAsync(result, from, ct);
+        result.Rows = BuildRows(company, erpRows, portalRows, amountTolerance, earlier);
+        await FinishAsync(result, matchingMembers, from, to, ct);
         return result;
     }
 
@@ -562,6 +578,41 @@ END
         return rows;
     }
 
+    /// <summary>
+    /// 2B filed after the selected range, through October of the next financial year.
+    /// Invoices dated inside the range can match a bill booked in the range. Earlier invoice
+    /// dates can match too, and an unmatched invoice from those later months is not listed.
+    /// </summary>
+    private async Task<(List<TwoBLine> InRange, List<TwoBLine> Earlier)> LoadLaterPortalAsync(
+        string company,
+        DateTime billFrom,
+        DateTime from,
+        DateTime to,
+        IReadOnlyList<TwoBLine> current,
+        CancellationToken ct)
+    {
+        var windowEnd = Gst2BSnapshotService.LaterMatchEnd(to);
+        var laterFrom = new DateTime(to.Year, to.Month, 1).AddMonths(1);
+        if (laterFrom > windowEnd)
+            return ([], []);
+
+        var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, laterFrom, windowEnd, ct);
+        var amendmentsTask = _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
+        await Task.WhenAll(documentsTask, amendmentsTask);
+        var documents = Gst2BSnapshotService.WithAmendmentsFrom(documentsTask.Result, amendmentsTask.Result);
+        var currentKeys = current.Select(row => MatchDateKey(row.BillNo, row.BillDate, row.GstNo)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rows = FromDocuments(documents).Rows
+            .Where(row => row.BillDate.Date >= billFrom.Date && row.BillDate.Date <= to.Date)
+            .Where(row => !currentKeys.Contains(MatchDateKey(row.BillNo, row.BillDate, row.GstNo)))
+            .ToList();
+        var nextId = current.Count == 0 ? 1 : current.Max(row => row.Id) + 1;
+        foreach (var row in rows)
+            row.Id = nextId++;
+        return (
+            rows.Where(row => row.BillDate.Date >= from.Date).ToList(),
+            rows.Where(row => row.BillDate.Date < from.Date).ToList());
+    }
+
     private static void NoteEarlierMatches(GstBillRecoResult result, DateTime from)
     {
         var monthStart = new DateTime(from.Year, from.Month, 1);
@@ -572,6 +623,165 @@ END
             return;
         var note = $"{used} bill(s) booked in this range matched GSTR-2B from the previous financial year. Unmatched invoices from those months are not listed as missing in ERP.";
         result.Warning = string.IsNullOrEmpty(result.Warning) ? note : result.Warning + " " + note;
+    }
+
+    private static void NoteLaterMatches(GstBillRecoResult result, DateTime to)
+    {
+        var monthEnd = new DateTime(to.Year, to.Month, 1);
+        var used = result.Rows.Count(row =>
+            row.Status is "Matched" or "Potential match" or "Mismatch"
+            && PeriodAfter(row.TwoBPeriod, monthEnd));
+        if (used == 0)
+            return;
+        var note = $"{used} bill(s) booked in this range matched GSTR-2B filed after the selected period. Unmatched invoices dated after the range are not listed as missing in ERP.";
+        result.Warning = string.IsNullOrEmpty(result.Warning) ? note : result.Warning + " " + note;
+    }
+
+    private static bool PeriodAfter(string period, DateTime monthStart)
+    {
+        if (string.IsNullOrWhiteSpace(period))
+            return false;
+        foreach (var part in period.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (TryPeriodMonth(part, out var month) && month > monthStart)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// A 2B invoice dated in the selected range can be booked after that range. The row stays
+    /// Missing in ERP, and the later booking date is shown on it.
+    /// </summary>
+    private async Task NoteLaterBookingsAsync(
+        GstBillRecoResult result,
+        IReadOnlyList<CompanyMember> members,
+        DateTime from,
+        DateTime to,
+        CancellationToken ct)
+    {
+        var open = result.Rows
+            .Where(row => row.Status == "Missing in ERP" && row.BillDate != null
+                && row.BillDate.Value.Date >= from.Date && row.BillDate.Value.Date <= to.Date)
+            .ToList();
+        if (open.Count == 0)
+            return;
+
+        var windowEnd = Gst2BSnapshotService.LaterMatchEnd(to);
+        if (windowEnd.Date <= to.Date)
+            return;
+
+        var bookings = new Dictionary<string, LaterBooking>(StringComparer.OrdinalIgnoreCase);
+        foreach (var member in members)
+        {
+            foreach (var booking in await LoadLaterBookingsAsync(member.Name, to, windowEnd, ct))
+            {
+                var key = MatchDateKey(booking.BillNo, booking.BillDate, booking.GstNo);
+                if (!bookings.TryGetValue(key, out var existing) || booking.Booked < existing.Booked)
+                    bookings[key] = booking;
+            }
+        }
+
+        var found = 0;
+        foreach (var row in open)
+        {
+            if (row.BillDate == null)
+                continue;
+            if (!bookings.TryGetValue(MatchDateKey(row.BillNo, row.BillDate.Value, row.GstNo), out var booking))
+                continue;
+            row.CompanyName = booking.CompanyName;
+            row.VoucherType = booking.VoucherType;
+            row.VoucherNo = booking.VoucherNo;
+            row.VoucherDate = booking.Booked;
+            row.RefNo = booking.RefNo;
+            row.ErpSource = SourcePurchase;
+            row.ErpVouchers =
+            [
+                new GstErpVoucherRef
+                {
+                    Source = SourcePurchase,
+                    CompanyName = booking.CompanyName,
+                    VoucherType = booking.VoucherType,
+                    VoucherNo = booking.VoucherNo,
+                    VoucherDate = booking.Booked,
+                    RefNo = booking.RefNo,
+                }
+            ];
+            found++;
+        }
+
+        if (found == 0)
+            return;
+        var note = $"{found} bill(s) missing in ERP for this range were booked after {to:dd MMM yyyy}. The booking date is on the row.";
+        result.Warning = string.IsNullOrEmpty(result.Warning) ? note : result.Warning + " " + note;
+    }
+
+    private async Task<List<LaterBooking>> LoadLaterBookingsAsync(
+        string company,
+        DateTime to,
+        DateTime windowEnd,
+        CancellationToken ct)
+    {
+        await using var connection = _database.CreateConnection();
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = TimeoutSeconds;
+        cmd.CommandText = """
+SELECT
+    LTRIM(RTRIM(sv.CompanyName)) AS CompanyName,
+    sv.VoucherType,
+    CONVERT(varchar(40), sv.GeneralPurchaseNo) AS VoucherNo,
+    sv.SysDate,
+    CONVERT(varchar(40), sv.StoreInwardNo) AS RefNo,
+    LTRIM(RTRIM(ISNULL(sv.SupplierInvNo, ''))) AS BillNo,
+    CONVERT(date, sv.SupplierInvDate) AS BillDate,
+    LTRIM(RTRIM(ISNULL(l.NewGSTNo, ''))) AS Gstin
+FROM purchasevoucher sv WITH (NOLOCK)
+INNER JOIN LedgerMaster l WITH (NOLOCK)
+    ON l.CompanyName = sv.CompanyName AND l.LedgerName = sv.SupplierName
+WHERE sv.CompanyName = @Company
+  AND sv.SysDate > @To
+  AND sv.SysDate < @WindowEndExclusive
+  AND sv.SupplierInvDate IS NOT NULL
+  AND LTRIM(RTRIM(ISNULL(sv.SupplierInvNo, ''))) <> ''
+  AND LTRIM(RTRIM(ISNULL(l.NewGSTNo, ''))) <> ''
+""";
+        cmd.Parameters.Add("@Company", SqlDbType.VarChar, 100).Value = company;
+        cmd.Parameters.Add("@To", SqlDbType.DateTime).Value = to.Date;
+        cmd.Parameters.Add("@WindowEndExclusive", SqlDbType.DateTime).Value = windowEnd.Date.AddDays(1);
+
+        var rows = new List<LaterBooking>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var billNo = Convert.ToString(reader["BillNo"])?.Trim() ?? "";
+            var gst = NormGst(Convert.ToString(reader["Gstin"]));
+            if (billNo.Length == 0 || gst.Length == 0 || reader["BillDate"] is DBNull || reader["SysDate"] is DBNull)
+                continue;
+            rows.Add(new LaterBooking
+            {
+                CompanyName = Convert.ToString(reader["CompanyName"])?.Trim() ?? company,
+                VoucherType = Convert.ToString(reader["VoucherType"])?.Trim() ?? "",
+                VoucherNo = Convert.ToString(reader["VoucherNo"])?.Trim() ?? "",
+                Booked = Convert.ToDateTime(reader["SysDate"]).Date,
+                RefNo = Convert.ToString(reader["RefNo"])?.Trim() ?? "",
+                BillNo = billNo,
+                BillDate = Convert.ToDateTime(reader["BillDate"]).Date,
+                GstNo = gst,
+            });
+        }
+        return rows;
+    }
+
+    private sealed class LaterBooking
+    {
+        public string CompanyName { get; set; } = "";
+        public string VoucherType { get; set; } = "";
+        public string VoucherNo { get; set; } = "";
+        public DateTime Booked { get; set; }
+        public string RefNo { get; set; } = "";
+        public string BillNo { get; set; } = "";
+        public DateTime BillDate { get; set; }
+        public string GstNo { get; set; } = "";
     }
 
     private static bool PeriodBefore(string period, DateTime monthStart)
@@ -1722,6 +1932,13 @@ WHERE d.CompanyName = @Company
 
     private static bool InRange(DateTime billDate, DateTime from, DateTime to)
         => billDate.Date >= from.Date && billDate.Date <= to.Date;
+
+    private static void RenumberAfter(IEnumerable<TwoBLine> rows, IEnumerable<TwoBLine> existing)
+    {
+        var nextId = existing.Select(row => row.Id).DefaultIfEmpty(0).Max() + 1;
+        foreach (var row in rows)
+            row.Id = nextId++;
+    }
 
     private static bool TryPeriodMonth(string period, out DateTime monthStart)
     {

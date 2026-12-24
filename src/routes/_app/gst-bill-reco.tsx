@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import {
   changeGstJournalBillNo,
   exportGstBillReco,
+  exportStoredGst2B,
   formatIsoDate,
   formatMoney,
   getGstBillCompanies,
@@ -52,6 +53,7 @@ type StatusFilter =
   | "Potential match"
   | "Mismatch"
   | "Missing in ERP"
+  | "Missing in ERP, booked later"
   | "Missing in 2B"
   | "Related bill number"
   | "Asset voucher"
@@ -67,8 +69,15 @@ const PIE_COLORS = {
   "Potential match": "#2563eb",
   Mismatch: "#ea580c",
   "Missing in ERP": "#dc2626",
+  "Missing in ERP, booked later": "#0369a1",
   "Missing in 2B": "#7c3aed",
 } as const;
+
+function nextFinancialYear(isoDate: string) {
+  const date = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
+  const startYear = date.getMonth() >= 3 ? date.getFullYear() + 1 : date.getFullYear();
+  return `${startYear}-${String(startYear + 1).slice(-2)}`;
+}
 
 function todayIso() {
   const date = new Date();
@@ -91,7 +100,16 @@ function statusClass(status: string) {
   if (status === "Matched") return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
   if (status === "Potential match") return "bg-blue-500/15 text-blue-700 dark:text-blue-300";
   if (status === "Mismatch") return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+  if (status.startsWith("Missing in ERP, booked after")) return "bg-sky-500/15 text-sky-800 dark:text-sky-200";
   return "bg-rose-500/15 text-rose-700 dark:text-rose-300";
+}
+
+function bookedAfterRange(row: GstBillRecoRow, dateTo: string) {
+  return row.status === "Missing in ERP" && !!row.voucherDate && row.voucherDate.slice(0, 10) > dateTo.slice(0, 10);
+}
+
+function bookedLaterLabel(dateTo: string) {
+  return `Missing in ERP, booked after ${nextFinancialYear(dateTo)}`;
 }
 
 function GstBillRecoPage() {
@@ -120,6 +138,7 @@ function GstBillRecoPage() {
   const [gstFilter, setGstFilter] = useState("");
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
+  const [exportingTwoB, setExportingTwoB] = useState(false);
   const [selected, setSelected] = useState<GstBillRecoRow | null>(null);
   const [voucherRow, setVoucherRow] = useState<GstBillRecoRow | null>(null);
   const [portalStep, setPortalStep] = useState<GstPortalStep | null>(null);
@@ -144,12 +163,14 @@ function GstBillRecoPage() {
   });
 
   const result = portalResult ?? recoQuery.data;
-  const filtered = useMemo(() => filterRows(result?.rows ?? [], statusFilter, billFilter, partyFilter, gstFilter), [
+  const laterLabel = bookedLaterLabel(result?.dateTo ?? dateTo);
+  const filtered = useMemo(() => filterRows(result?.rows ?? [], statusFilter, billFilter, partyFilter, gstFilter, result?.dateTo ?? dateTo), [
     result,
     statusFilter,
     billFilter,
     partyFilter,
     gstFilter,
+    dateTo,
   ]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
@@ -251,6 +272,32 @@ function GstBillRecoPage() {
     }
   }
 
+  async function downloadTwoB() {
+    if (!company.trim()) {
+      toast.error("Select a company group.");
+      return;
+    }
+    setExportingTwoB(true);
+    try {
+      const blob = await exportStoredGst2B({
+        companyName: company.trim(),
+        dateFrom,
+        dateTo,
+        username: user?.username ?? "",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `gstr-2b-${dateFrom}-${dateTo}.xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "2B export failed.");
+    } finally {
+      setExportingTwoB(false);
+    }
+  }
+
   async function download(current: GstBillRecoResult) {
     setExporting(true);
     try {
@@ -289,8 +336,8 @@ function GstBillRecoPage() {
         <div>
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">GST Bill Reconciliation</h1>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Upload the monthly GSTR-2B workbook and compare it with the ERP GST summary. A bill matches when the bill
-          number and GSTIN agree. Slashes and dashes in the bill number are ignored, and the nearest date is used when the tax agrees. A related bill number, an asset voucher, an asset voucher on the same date, the same taxable value, or a reversal journal can also be paired, and the row says which rule was used. Bills booked in these months with an invoice date in the previous financial year are matched to the stored 2B for that year. Unmatched invoices from those earlier months are left off this list. The portal taxable value is compared with either ERP Other All value plus freight and C&amp;F. A matching GST amount is shown as a potential match when taxable differs. Each upload is saved. The summary can take a few minutes.
+          Fetch GSTR-2B from the GST portal, or upload the monthly workbook, and compare it with the ERP GST summary. Fetch from GST also stores the previous financial year, and the next financial year through October, because a bill booked in these months can have an invoice date in the earlier year and can appear in 2B after the range. ERP stays in the selected dates. Export 2B downloads the stored bills for that wider 2B window. A bill matches when the bill
+          number and GSTIN agree. Slashes and dashes in the bill number are ignored, and the nearest date is used when the tax agrees. A related bill number, an asset voucher, an asset voucher on the same date, the same taxable value, or a reversal journal can also be paired, and the row says which rule was used. Bills booked in these months with an invoice date in the previous financial year are matched to the stored 2B for that year. Unmatched invoices from those earlier months, and unmatched invoices dated after the range, are left off this list. A 2B invoice dated in the range that was booked after the range stays Missing in ERP and shows that later booking date. The portal taxable value is compared with either ERP Other All value plus freight and C&amp;F. A matching GST amount is shown as a potential match when taxable differs. Each upload is saved. The summary can take a few minutes.
         </p>
         </div>
         <button
@@ -337,7 +384,7 @@ function GstBillRecoPage() {
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           />
         </div>
-        <div className="flex items-end gap-2 xl:col-span-2">
+        <div className="flex flex-wrap items-end gap-2 xl:col-span-2">
           <Button type="button" onClick={run} disabled={loading}>
             {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
             Upload &amp; reconcile
@@ -345,6 +392,10 @@ function GstBillRecoPage() {
           <Button type="button" variant="outline" onClick={() => void startPortalFetch()} disabled={loading}>
             {portalBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Globe2 className="mr-2 h-4 w-4" />}
             Fetch from GST
+          </Button>
+          <Button type="button" variant="outline" onClick={() => void downloadTwoB()} disabled={loading || exportingTwoB}>
+            {exportingTwoB ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+            Export 2B
           </Button>
           {recoQuery.isFetching && (
             <Button type="button" variant="outline" onClick={abort}>
@@ -426,7 +477,7 @@ function GstBillRecoPage() {
                 setStatusFilter(event.target.value as StatusFilter);
                 setPage(1);
               }}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm md:w-64"
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm md:w-[28rem]"
             >
               <option value="issues">Problems only</option>
               <option value="all">All results</option>
@@ -441,6 +492,7 @@ function GstBillRecoPage() {
               <option value="Potential match">Potential match</option>
               <option value="Mismatch">Mismatch</option>
               <option value="Missing in ERP">Missing in ERP</option>
+              <option value="Missing in ERP, booked later">{laterLabel}</option>
               <option value="Missing in 2B">Missing in 2B</option>
             </select>
             <Button type="button" variant="outline" disabled={exporting} onClick={() => download(result)}>
@@ -494,7 +546,7 @@ function GstBillRecoPage() {
                   >
                     <td className="whitespace-nowrap px-4 py-3">
                       <div className="flex flex-col items-start gap-1">
-                        <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${statusClass(row.status)}`}>{row.status}</span>
+                        <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${statusClass(bookedAfterRange(row, result.dateTo) ? laterLabel : row.status)}`}>{bookedAfterRange(row, result.dateTo) ? laterLabel : row.status}</span>
                         {row.dateDiffers && (
                           <span className="inline-flex whitespace-nowrap rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-200">Date differs</span>
                         )}
@@ -518,6 +570,9 @@ function GstBillRecoPage() {
                       <div>{formatIsoDate(row.billDate)}</div>
                       {row.dateDiffers && (
                         <div className="text-xs font-medium text-amber-800 dark:text-amber-200">2B {formatIsoDate(row.twoBBillDate)}</div>
+                      )}
+                      {row.status === "Missing in ERP" && row.voucherDate && (
+                        <div className="text-xs font-medium text-sky-800 dark:text-sky-200">Booked {formatIsoDate(row.voucherDate)}</div>
                       )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">{row.gstNo}</td>
@@ -588,6 +643,7 @@ function GstBillRecoPage() {
           {selected && (
             <BillSheet
               row={selected}
+              dateTo={result.dateTo}
               groupName={result.companyName}
               username={user?.username ?? ""}
               onClose={() => setSelected(null)}
@@ -613,18 +669,23 @@ function GstBillRecoPage() {
   );
 }
 
-function filterRows(rows: GstBillRecoRow[], status: StatusFilter, bill: string, party: string, gst: string) {
+function filterRows(rows: GstBillRecoRow[], status: StatusFilter, bill: string, party: string, gst: string, dateTo: string) {
   const billText = bill.trim().toLowerCase();
   const partyText = party.trim().toLowerCase();
   const gstText = gst.trim().toLowerCase();
+  const rangeEnd = dateTo.slice(0, 10);
   return rows.filter((row) => {
     if (status === "issues" && row.status === "Matched") return false;
     if (status === "Date difference" && !(row.status === "Matched" && row.dateDiffers)) return false;
+    if (status === "Missing in ERP" && (row.status !== "Missing in ERP" || bookedAfterRange(row, rangeEnd))) return false;
+    if (status === "Missing in ERP, booked later" && !bookedAfterRange(row, rangeEnd)) return false;
     if ((REASON_FILTERS as readonly string[]).includes(status) && row.matchReason !== status) return false;
     if (
       status !== "issues" &&
       status !== "all" &&
       status !== "Date difference" &&
+      status !== "Missing in ERP" &&
+      status !== "Missing in ERP, booked later" &&
       !(REASON_FILTERS as readonly string[]).includes(status) &&
       row.status !== status
     ) return false;
@@ -644,11 +705,15 @@ function Overview({
   statusFilter: StatusFilter;
   onFilter: (next: StatusFilter) => void;
 }) {
+  const bookedLater = result.rows.filter((row) => bookedAfterRange(row, result.dateTo)).length;
+  const missingInErp = result.missingInErp - bookedLater;
+  const laterLabel = bookedLaterLabel(result.dateTo);
   const slices = [
     { key: "Matched" as const, name: "Matched", value: result.matched, filter: "Matched" as StatusFilter, tone: "success" as const, icon: CheckCircle2, hint: "Bill number and GSTIN agree" },
     { key: "Potential match" as const, name: "Potential match", value: result.potentialMatch, filter: "Potential match" as StatusFilter, tone: "primary" as const, icon: Search, hint: "Bill and GST agree; taxable differs" },
     { key: "Mismatch" as const, name: "Mismatch", value: result.mismatch, filter: "Mismatch" as StatusFilter, tone: "warning" as const, icon: AlertTriangle, hint: "Same bill. Taxable differs." },
-    { key: "Missing in ERP" as const, name: "Missing in ERP", value: result.missingInErp, filter: "Missing in ERP" as StatusFilter, tone: "danger" as const, icon: XCircle, hint: "On the 2B file only" },
+    { key: "Missing in ERP" as const, name: "Missing in ERP", value: missingInErp, filter: "Missing in ERP" as StatusFilter, tone: "danger" as const, icon: XCircle, hint: "On the 2B file only" },
+    { key: "Missing in ERP, booked later" as const, name: laterLabel, value: bookedLater, filter: "Missing in ERP, booked later" as StatusFilter, tone: "primary" as const, icon: Search, hint: "Booked after the selected range" },
     { key: "Missing in 2B" as const, name: "Missing in 2B", value: result.missingIn2B, filter: "Missing in 2B" as StatusFilter, tone: "muted" as const, icon: FileSpreadsheet, hint: "In the ERP summary only" },
   ];
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
@@ -804,7 +869,8 @@ function Overview({
         </div>
         <div className="space-y-3">
           <StatCard label="ERP rows" value={result.erpRows} description="GST summary rows in this search" icon={FileSpreadsheet} />
-          <StatCard label="Missing in ERP" value={result.missingInErp} description="On the 2B file only" tone="danger" icon={XCircle} active={statusFilter === "Missing in ERP"} onClick={() => apply("Missing in ERP")} />
+          <StatCard label="Missing in ERP" value={missingInErp} description="On the 2B file only" tone="danger" icon={XCircle} active={statusFilter === "Missing in ERP"} onClick={() => apply("Missing in ERP")} />
+          <StatCard label={laterLabel} value={bookedLater} description="Booked after the selected range" tone="primary" icon={Search} active={statusFilter === "Missing in ERP, booked later"} onClick={() => apply("Missing in ERP, booked later")} />
           <StatCard label="Missing in 2B" value={result.missingIn2B} description="In the ERP summary only" tone="muted" icon={FileSpreadsheet} active={statusFilter === "Missing in 2B"} onClick={() => apply("Missing in 2B")} />
         </div>
       </div>
@@ -947,6 +1013,7 @@ function decisionLabel(row: GstBillRecoRow) {
 
 function BillSheet({
   row,
+  dateTo,
   groupName,
   username,
   onClose,
@@ -954,6 +1021,7 @@ function BillSheet({
   onDecided,
 }: {
   row: GstBillRecoRow;
+  dateTo: string;
   groupName: string;
   username: string;
   onClose: () => void;
@@ -1016,7 +1084,7 @@ function BillSheet({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusClass(row.status)}`}>{row.status}</span>
+              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusClass(bookedAfterRange(row, dateTo) ? bookedLaterLabel(dateTo) : row.status)}`}>{bookedAfterRange(row, dateTo) ? bookedLaterLabel(dateTo) : row.status}</span>
               {row.dateDiffers && (
                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">Date differs</span>
               )}
@@ -1385,6 +1453,7 @@ function HelpDrawer({ onClose }: { onClose: () => void }) {
               <li><b className="text-foreground">Bill number and supplier GSTIN first.</b> Slashes, dashes, and spaces are ignored.</li>
               <li>The nearest date is used when the taxable value or the GST amount agrees.</li>
               <li>A bill booked in the selected months whose invoice date is in the previous financial year is matched to the stored 2B for that year. Other invoices from those months stay off this list.</li>
+              <li>2B filed after the selected range, through October of the next financial year, is also used for matching. An invoice dated in the range that was booked after the range stays Missing in ERP and shows that booking date.</li>
               <li>The supplier GSTIN has to agree. The same short bill number from two suppliers is never paired.</li>
             </ul>
           </section>
@@ -1427,7 +1496,7 @@ function HelpDrawer({ onClose }: { onClose: () => void }) {
               <li><b className="text-foreground">Date differs.</b> The row is matched and the portal date is not the ERP bill date. Filter these from the overview.</li>
               <li><b className="text-foreground">Potential match.</b> The GST amount agrees while taxable differs, the related bill is within 5%, or the same amount was paired for review.</li>
               <li><b className="text-foreground">Mismatch.</b> The bill number agrees and the taxable value does not.</li>
-              <li><b className="text-foreground">Missing in ERP / Missing in 2B.</b> No counterpart was found. Transporter invoices with no ERP bill, and credit notes with no matching note, stay here.</li>
+              <li><b className="text-foreground">Missing in ERP / Missing in 2B.</b> No counterpart was found. Transporter invoices with no ERP bill, and credit notes with no matching note, stay here. If the 2B invoice is dated in the selected range and was booked later, the row shows that booking date.</li>
             </ul>
           </section>
           <section className="space-y-2">

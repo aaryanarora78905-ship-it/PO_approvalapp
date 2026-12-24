@@ -26,3 +26,14 @@ export function setApiBaseUrl(url: string) {
     }
   }
 }
+
+/** Test walk talks only to the SQLTEST API on port 6004. */
+export function isTestApiBase(base = getApiBaseUrl()): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const url = new URL(base || window.location.origin, window.location.origin);
+    return url.port === "6004";
+  } catch {
+    return false;
+  }
+}
