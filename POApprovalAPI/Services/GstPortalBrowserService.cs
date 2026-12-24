@@ -14,7 +14,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
     private const string LoginUrl = "https://services.gst.gov.in/services/login";
     private const string DashboardUrl = "https://return.gst.gov.in/returns/auth/dashboard";
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(15);
-    private static readonly TimeSpan BrowserLaunchTimeout = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan BrowserLaunchTimeout = TimeSpan.FromSeconds(60);
     private const float CaptchaClickTimeoutMs = 8_000;
 
     private readonly DatabaseService _database;
@@ -1207,6 +1207,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
                     errors.Add("Chrome started but disconnected.");
                     await _browser.DisposeAsync();
                     _browser = null;
+                    break;
                 }
                 catch (TimeoutException)
                 {
@@ -1214,12 +1215,15 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
                     _browser = null;
                     try { _playwright?.Dispose(); }
                     catch (PlaywrightException) { }
-                    _playwright = await Playwright.CreateAsync();
+                    _playwright = null;
+                    break;
                 }
                 catch (PlaywrightException ex)
                 {
                     errors.Add(TrimLaunchError(ex.Message));
                     _browser = null;
+                    if (OperatingSystem.IsLinux())
+                        break;
                 }
             }
 
@@ -1276,15 +1280,13 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             yield break;
         }
 
-        // Headed Chrome on the Xvfb display, then the same binary headless if that display is down.
-        yield return LinuxChromeLaunch(headless: false, channel: "chrome", executablePath: null, linuxArgs);
-        foreach (var path in new[] { "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/google/chrome/chrome" })
-        {
-            if (File.Exists(path))
-                yield return LinuxChromeLaunch(headless: false, channel: null, executablePath: path, linuxArgs);
-        }
-
-        yield return LinuxChromeLaunch(headless: true, channel: "chrome", executablePath: null, linuxArgs);
+        // One headed Chrome start on the Xvfb display. A second launch in the same request can take the live host down.
+        var chromePath = new[] { "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/google/chrome/chrome" }
+            .FirstOrDefault(File.Exists);
+        if (chromePath is not null)
+            yield return LinuxChromeLaunch(headless: false, channel: null, executablePath: chromePath, linuxArgs);
+        else
+            yield return LinuxChromeLaunch(headless: false, channel: "chrome", executablePath: null, linuxArgs);
     }
 
     private static BrowserTypeLaunchOptions LinuxChromeLaunch(bool headless, string? channel, string? executablePath, string[] args)
