@@ -95,6 +95,7 @@ type AppPath =
   | "/company-inventory"
   | "/pending-payment"
   | "/domestic-invoice"
+  | "/sales-invoices"
   | "/invoice/"
   | "/invoice/export"
   | "/invoice/export-order"
@@ -107,6 +108,7 @@ type AppPath =
   | "/daily-production"
   | "/plant-consumption"
   | "/plant-reports"
+  | "/loom-allocation"
   | "/gate"
   | "/gate-register"
   | "/daily-reports"
@@ -141,7 +143,8 @@ export function AppShell() {
     (plantAccess.data?.canAccessPlantReports ?? false) ||
     (plantAccess.data?.canViewAllUnits ?? false) ||
     (plantAccess.data?.canAccessLoomEntry ?? false) ||
-    (plantAccess.data?.canAccessTapePlant ?? false);
+    (plantAccess.data?.canAccessTapePlant ?? false) ||
+    (plantAccess.data?.canAccessLoomAllocation ?? false);
   const hrOnly = isHrPortalOnlyUser(user?.username);
   const exhibitionOnly = isExhibitionOnlyUser(user?.username);
   const quoteOnly = isBagQuoteOnlyUser(user?.username);
@@ -436,6 +439,7 @@ export function AppShell() {
             match: (p: string) =>
               p.startsWith("/plant-reports") ||
               p.startsWith("/loom-report") ||
+              p.startsWith("/loom-allocation") ||
               p.startsWith("/cutting-report"),
           },
         ]
@@ -490,6 +494,13 @@ export function AppShell() {
       label: "Invoice home",
       exact: true,
       match: (p) => p === "/invoice" || p === "/invoice/",
+    },
+    {
+      to: "/sales-invoices",
+      icon: ReceiptText,
+      label: "Export / Domestic Invoices",
+      shortLabel: "Sales invoices",
+      match: (p) => p.startsWith("/sales-invoices"),
     },
     {
       to: "/domestic-invoice",

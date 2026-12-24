@@ -144,7 +144,8 @@ public class SalesDashboardController : ControllerBase
         try
         {
             var (from, to) = ResolveQueryDates(dateFrom, dateTo);
-            var totals = await _salesDashboard.GetSalesTotalsAsync(company, from, to, refresh, includeIntercompany);
+            var totals = await _salesDashboard.GetSalesTotalsAsync(
+                company, from, to, refresh, includeIntercompany, includeCompanyExportSplit: true);
 
             return Ok(new
             {
@@ -153,6 +154,7 @@ public class SalesDashboardController : ControllerBase
                 averageRate = totals.AverageRate,
                 byGroup = totals.ByGroup,
                 bySubGroup = totals.BySubGroup,
+                byCompany = totals.ByCompany,
                 company,
                 includeIntercompany,
                 dateFrom = from.ToString("yyyy-MM-dd"),
@@ -200,6 +202,7 @@ public class SalesDashboardController : ControllerBase
                 averageRate = totals.AverageRate,
                 byGroup = totals.ByGroup,
                 bySubGroup = totals.BySubGroup,
+                byCompany = totals.ByCompany,
                 company,
                 includeIntercompany,
                 dateFrom = from.ToString("yyyy-MM-dd"),

@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { SalesFilters } from "@/components/sales/SalesFilters";
 import { SalesKpiCards } from "@/components/sales/SalesKpiCards";
+import { SalesCompanySplitDialog } from "@/components/sales/SalesCompanySplitDialog";
 import { SalesCharts } from "@/components/sales/SalesCharts";
 import { SalesSummaryTables } from "@/components/sales/SalesSummaryTables";
 import { SalesExportAnalysis } from "@/components/sales/SalesExportAnalysis";
@@ -72,6 +73,7 @@ function SalesDashboardPage() {
   const [filters, setFilters] = useState<SalesDashboardFilters>(DEFAULT_SALES_FILTERS);
   const [salesPage, setSalesPage] = useState<SalesDashboardSalesPage>("overview");
   const [refreshToken, setRefreshToken] = useState(0);
+  const [companySplitOpen, setCompanySplitOpen] = useState(false);
   const bypassCacheRef = useRef(false);
   const isPurchase = filters.category === "Purchase";
   const isFibcSection = filters.section === "FIBC Production";
@@ -788,6 +790,19 @@ function SalesDashboardPage() {
               <SalesKpiCards
                 summary={summary}
                 isPurchase={isPurchase}
+                loading={kpisQuery.isFetching && !kpis}
+                onTotalClick={() => setCompanySplitOpen(true)}
+              />
+
+              <SalesCompanySplitDialog
+                open={companySplitOpen}
+                onOpenChange={setCompanySplitOpen}
+                items={kpis?.byCompany ?? []}
+                totalAmount={isPurchase ? summary.totalPurchase : summary.totalSales}
+                totalQuantity={summary.totalQuantity}
+                isPurchase={isPurchase}
+                includeIntercompany={includeIntercompany}
+                periodLabel={`${companyFilter} · ${filters.dateFrom} to ${filters.dateTo}`}
                 loading={kpisQuery.isFetching && !kpis}
               />
 

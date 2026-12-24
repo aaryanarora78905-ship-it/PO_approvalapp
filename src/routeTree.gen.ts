@@ -16,6 +16,7 @@ import { Route as ExhibitionDealerRouteImport } from './routes/exhibition.dealer
 import { Route as AppWovenQuoteRouteImport } from './routes/_app/woven-quote'
 import { Route as AppWorkordersRouteImport } from './routes/_app/workorders'
 import { Route as AppTdsRouteImport } from './routes/_app/tds'
+import { Route as AppSalesInvoicesRouteImport } from './routes/_app/sales-invoices'
 import { Route as AppSalesDashboardRouteImport } from './routes/_app/sales-dashboard'
 import { Route as AppRmReportsRouteImport } from './routes/_app/rm-reports'
 import { Route as AppReconciliationRouteImport } from './routes/_app/reconciliation'
@@ -29,6 +30,7 @@ import { Route as AppPendingRouteImport } from './routes/_app/pending'
 import { Route as AppPaymentsRouteImport } from './routes/_app/payments'
 import { Route as AppOrderBookSummaryRouteImport } from './routes/_app/order-book-summary'
 import { Route as AppLoomReportRouteImport } from './routes/_app/loom-report'
+import { Route as AppLoomAllocationRouteImport } from './routes/_app/loom-allocation'
 import { Route as AppLedgersRouteImport } from './routes/_app/ledgers'
 import { Route as AppLedgerSummaryRouteImport } from './routes/_app/ledger-summary'
 import { Route as AppItemStockRouteImport } from './routes/_app/item-stock'
@@ -51,6 +53,7 @@ import { Route as AppDailyReportsRouteImport } from './routes/_app/daily-reports
 import { Route as AppDailyProductionRouteImport } from './routes/_app/daily-production'
 import { Route as AppCuttingReportRouteImport } from './routes/_app/cutting-report'
 import { Route as AppCustomReportRouteImport } from './routes/_app/custom-report'
+import { Route as AppCopyLedgerRouteImport } from './routes/_app/copy-ledger'
 import { Route as AppCompanyInventoryRouteImport } from './routes/_app/company-inventory'
 import { Route as AppCmaRouteImport } from './routes/_app/cma'
 import { Route as AppBomRouteImport } from './routes/_app/bom'
@@ -149,6 +152,11 @@ const AppTdsRoute = AppTdsRouteImport.update({
   path: '/tds',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSalesInvoicesRoute = AppSalesInvoicesRouteImport.update({
+  id: '/sales-invoices',
+  path: '/sales-invoices',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSalesDashboardRoute = AppSalesDashboardRouteImport.update({
   id: '/sales-dashboard',
   path: '/sales-dashboard',
@@ -212,6 +220,11 @@ const AppOrderBookSummaryRoute = AppOrderBookSummaryRouteImport.update({
 const AppLoomReportRoute = AppLoomReportRouteImport.update({
   id: '/loom-report',
   path: '/loom-report',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppLoomAllocationRoute = AppLoomAllocationRouteImport.update({
+  id: '/loom-allocation',
+  path: '/loom-allocation',
   getParentRoute: () => AppRoute,
 } as any)
 const AppLedgersRoute = AppLedgersRouteImport.update({
@@ -322,6 +335,11 @@ const AppCuttingReportRoute = AppCuttingReportRouteImport.update({
 const AppCustomReportRoute = AppCustomReportRouteImport.update({
   id: '/custom-report',
   path: '/custom-report',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCopyLedgerRoute = AppCopyLedgerRouteImport.update({
+  id: '/copy-ledger',
+  path: '/copy-ledger',
   getParentRoute: () => AppRoute,
 } as any)
 const AppCompanyInventoryRoute = AppCompanyInventoryRouteImport.update({
@@ -663,6 +681,7 @@ export interface FileRoutesByFullPath {
   '/bom': typeof AppBomRouteWithChildren
   '/cma': typeof AppCmaRoute
   '/company-inventory': typeof AppCompanyInventoryRoute
+  '/copy-ledger': typeof AppCopyLedgerRoute
   '/custom-report': typeof AppCustomReportRoute
   '/cutting-report': typeof AppCuttingReportRoute
   '/daily-production': typeof AppDailyProductionRoute
@@ -685,6 +704,7 @@ export interface FileRoutesByFullPath {
   '/item-stock': typeof AppItemStockRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
   '/ledgers': typeof AppLedgersRoute
+  '/loom-allocation': typeof AppLoomAllocationRoute
   '/loom-report': typeof AppLoomReportRoute
   '/order-book-summary': typeof AppOrderBookSummaryRoute
   '/payments': typeof AppPaymentsRoute
@@ -698,6 +718,7 @@ export interface FileRoutesByFullPath {
   '/reconciliation': typeof AppReconciliationRoute
   '/rm-reports': typeof AppRmReportsRoute
   '/sales-dashboard': typeof AppSalesDashboardRoute
+  '/sales-invoices': typeof AppSalesInvoicesRoute
   '/tds': typeof AppTdsRouteWithChildren
   '/workorders': typeof AppWorkordersRoute
   '/woven-quote': typeof AppWovenQuoteRoute
@@ -768,6 +789,7 @@ export interface FileRoutesByTo {
   '/bank-statement-import': typeof AppBankStatementImportRoute
   '/cma': typeof AppCmaRoute
   '/company-inventory': typeof AppCompanyInventoryRoute
+  '/copy-ledger': typeof AppCopyLedgerRoute
   '/custom-report': typeof AppCustomReportRoute
   '/cutting-report': typeof AppCuttingReportRoute
   '/daily-production': typeof AppDailyProductionRoute
@@ -790,6 +812,7 @@ export interface FileRoutesByTo {
   '/item-stock': typeof AppItemStockRoute
   '/ledger-summary': typeof AppLedgerSummaryRoute
   '/ledgers': typeof AppLedgersRoute
+  '/loom-allocation': typeof AppLoomAllocationRoute
   '/loom-report': typeof AppLoomReportRoute
   '/order-book-summary': typeof AppOrderBookSummaryRoute
   '/payments': typeof AppPaymentsRoute
@@ -803,6 +826,7 @@ export interface FileRoutesByTo {
   '/reconciliation': typeof AppReconciliationRoute
   '/rm-reports': typeof AppRmReportsRoute
   '/sales-dashboard': typeof AppSalesDashboardRoute
+  '/sales-invoices': typeof AppSalesInvoicesRoute
   '/tds': typeof AppTdsRouteWithChildren
   '/workorders': typeof AppWorkordersRoute
   '/woven-quote': typeof AppWovenQuoteRoute
@@ -876,6 +900,7 @@ export interface FileRoutesById {
   '/_app/bom': typeof AppBomRouteWithChildren
   '/_app/cma': typeof AppCmaRoute
   '/_app/company-inventory': typeof AppCompanyInventoryRoute
+  '/_app/copy-ledger': typeof AppCopyLedgerRoute
   '/_app/custom-report': typeof AppCustomReportRoute
   '/_app/cutting-report': typeof AppCuttingReportRoute
   '/_app/daily-production': typeof AppDailyProductionRoute
@@ -898,6 +923,7 @@ export interface FileRoutesById {
   '/_app/item-stock': typeof AppItemStockRoute
   '/_app/ledger-summary': typeof AppLedgerSummaryRoute
   '/_app/ledgers': typeof AppLedgersRoute
+  '/_app/loom-allocation': typeof AppLoomAllocationRoute
   '/_app/loom-report': typeof AppLoomReportRoute
   '/_app/order-book-summary': typeof AppOrderBookSummaryRoute
   '/_app/payments': typeof AppPaymentsRoute
@@ -911,6 +937,7 @@ export interface FileRoutesById {
   '/_app/reconciliation': typeof AppReconciliationRoute
   '/_app/rm-reports': typeof AppRmReportsRoute
   '/_app/sales-dashboard': typeof AppSalesDashboardRoute
+  '/_app/sales-invoices': typeof AppSalesInvoicesRoute
   '/_app/tds': typeof AppTdsRouteWithChildren
   '/_app/workorders': typeof AppWorkordersRoute
   '/_app/woven-quote': typeof AppWovenQuoteRoute
@@ -984,6 +1011,7 @@ export interface FileRouteTypes {
     | '/bom'
     | '/cma'
     | '/company-inventory'
+    | '/copy-ledger'
     | '/custom-report'
     | '/cutting-report'
     | '/daily-production'
@@ -1006,6 +1034,7 @@ export interface FileRouteTypes {
     | '/item-stock'
     | '/ledger-summary'
     | '/ledgers'
+    | '/loom-allocation'
     | '/loom-report'
     | '/order-book-summary'
     | '/payments'
@@ -1019,6 +1048,7 @@ export interface FileRouteTypes {
     | '/reconciliation'
     | '/rm-reports'
     | '/sales-dashboard'
+    | '/sales-invoices'
     | '/tds'
     | '/workorders'
     | '/woven-quote'
@@ -1089,6 +1119,7 @@ export interface FileRouteTypes {
     | '/bank-statement-import'
     | '/cma'
     | '/company-inventory'
+    | '/copy-ledger'
     | '/custom-report'
     | '/cutting-report'
     | '/daily-production'
@@ -1111,6 +1142,7 @@ export interface FileRouteTypes {
     | '/item-stock'
     | '/ledger-summary'
     | '/ledgers'
+    | '/loom-allocation'
     | '/loom-report'
     | '/order-book-summary'
     | '/payments'
@@ -1124,6 +1156,7 @@ export interface FileRouteTypes {
     | '/reconciliation'
     | '/rm-reports'
     | '/sales-dashboard'
+    | '/sales-invoices'
     | '/tds'
     | '/workorders'
     | '/woven-quote'
@@ -1196,6 +1229,7 @@ export interface FileRouteTypes {
     | '/_app/bom'
     | '/_app/cma'
     | '/_app/company-inventory'
+    | '/_app/copy-ledger'
     | '/_app/custom-report'
     | '/_app/cutting-report'
     | '/_app/daily-production'
@@ -1218,6 +1252,7 @@ export interface FileRouteTypes {
     | '/_app/item-stock'
     | '/_app/ledger-summary'
     | '/_app/ledgers'
+    | '/_app/loom-allocation'
     | '/_app/loom-report'
     | '/_app/order-book-summary'
     | '/_app/payments'
@@ -1231,6 +1266,7 @@ export interface FileRouteTypes {
     | '/_app/reconciliation'
     | '/_app/rm-reports'
     | '/_app/sales-dashboard'
+    | '/_app/sales-invoices'
     | '/_app/tds'
     | '/_app/workorders'
     | '/_app/woven-quote'
@@ -1350,6 +1386,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTdsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/sales-invoices': {
+      id: '/_app/sales-invoices'
+      path: '/sales-invoices'
+      fullPath: '/sales-invoices'
+      preLoaderRoute: typeof AppSalesInvoicesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/sales-dashboard': {
       id: '/_app/sales-dashboard'
       path: '/sales-dashboard'
@@ -1439,6 +1482,13 @@ declare module '@tanstack/react-router' {
       path: '/loom-report'
       fullPath: '/loom-report'
       preLoaderRoute: typeof AppLoomReportRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/loom-allocation': {
+      id: '/_app/loom-allocation'
+      path: '/loom-allocation'
+      fullPath: '/loom-allocation'
+      preLoaderRoute: typeof AppLoomAllocationRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/ledgers': {
@@ -1593,6 +1643,13 @@ declare module '@tanstack/react-router' {
       path: '/custom-report'
       fullPath: '/custom-report'
       preLoaderRoute: typeof AppCustomReportRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/copy-ledger': {
+      id: '/_app/copy-ledger'
+      path: '/copy-ledger'
+      fullPath: '/copy-ledger'
+      preLoaderRoute: typeof AppCopyLedgerRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/company-inventory': {
@@ -2117,6 +2174,7 @@ interface AppRouteChildren {
   AppBomRoute: typeof AppBomRouteWithChildren
   AppCmaRoute: typeof AppCmaRoute
   AppCompanyInventoryRoute: typeof AppCompanyInventoryRoute
+  AppCopyLedgerRoute: typeof AppCopyLedgerRoute
   AppCustomReportRoute: typeof AppCustomReportRoute
   AppCuttingReportRoute: typeof AppCuttingReportRoute
   AppDailyProductionRoute: typeof AppDailyProductionRoute
@@ -2139,6 +2197,7 @@ interface AppRouteChildren {
   AppItemStockRoute: typeof AppItemStockRoute
   AppLedgerSummaryRoute: typeof AppLedgerSummaryRoute
   AppLedgersRoute: typeof AppLedgersRoute
+  AppLoomAllocationRoute: typeof AppLoomAllocationRoute
   AppLoomReportRoute: typeof AppLoomReportRoute
   AppOrderBookSummaryRoute: typeof AppOrderBookSummaryRoute
   AppPaymentsRoute: typeof AppPaymentsRoute
@@ -2152,6 +2211,7 @@ interface AppRouteChildren {
   AppReconciliationRoute: typeof AppReconciliationRoute
   AppRmReportsRoute: typeof AppRmReportsRoute
   AppSalesDashboardRoute: typeof AppSalesDashboardRoute
+  AppSalesInvoicesRoute: typeof AppSalesInvoicesRoute
   AppTdsRoute: typeof AppTdsRouteWithChildren
   AppWorkordersRoute: typeof AppWorkordersRoute
   AppWovenQuoteRoute: typeof AppWovenQuoteRoute
@@ -2206,6 +2266,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppBomRoute: AppBomRouteWithChildren,
   AppCmaRoute: AppCmaRoute,
   AppCompanyInventoryRoute: AppCompanyInventoryRoute,
+  AppCopyLedgerRoute: AppCopyLedgerRoute,
   AppCustomReportRoute: AppCustomReportRoute,
   AppCuttingReportRoute: AppCuttingReportRoute,
   AppDailyProductionRoute: AppDailyProductionRoute,
@@ -2228,6 +2289,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppItemStockRoute: AppItemStockRoute,
   AppLedgerSummaryRoute: AppLedgerSummaryRoute,
   AppLedgersRoute: AppLedgersRoute,
+  AppLoomAllocationRoute: AppLoomAllocationRoute,
   AppLoomReportRoute: AppLoomReportRoute,
   AppOrderBookSummaryRoute: AppOrderBookSummaryRoute,
   AppPaymentsRoute: AppPaymentsRoute,
@@ -2241,6 +2303,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppReconciliationRoute: AppReconciliationRoute,
   AppRmReportsRoute: AppRmReportsRoute,
   AppSalesDashboardRoute: AppSalesDashboardRoute,
+  AppSalesInvoicesRoute: AppSalesInvoicesRoute,
   AppTdsRoute: AppTdsRouteWithChildren,
   AppWorkordersRoute: AppWorkordersRoute,
   AppWovenQuoteRoute: AppWovenQuoteRoute,

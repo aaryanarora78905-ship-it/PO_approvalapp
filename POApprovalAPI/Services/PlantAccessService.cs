@@ -8,6 +8,7 @@ namespace POApprovalAPI.Services;
 ///
 /// Mapping (ERPMenu FrmMenu + frmDisplay UpdateRightsNewAlgorithm):
 ///   Loom Entry (FrmMISLOOMProductionEntryNew)     → LoginRights.CrLoomEntry / access_name CrLoomEntry
+///   Loom Allocation (Prod_LoomAlocationMaster)    → LoginRights.CrLoomMaster / UpLoomMaster / DelLoomMaster / DisLoomMaster
 ///   Cutting Entry (FrmCuttingEntry)               → LoginRights.DisRoll / access_name DisRoll
 ///   Plant Consumption (FrmConsumptionMaster etc.) → LoginRights.CrPlantConsumption / CrPlantConsumption
 ///   View-all units / warehouses (IsProductionadmin)→ LoginRights.isproductionadmin / isproductionadmin
@@ -48,6 +49,10 @@ public class PlantAccessService
         var disPlant = Flag(flags, "DisPlantConsumption");
         var crRoll = Flag(flags, "CrRoll");
         var disRoll = Flag(flags, "DisRoll");
+        var crLoomMaster = Flag(flags, "CrLoomMaster");
+        var upLoomMaster = Flag(flags, "UpLoomMaster");
+        var delLoomMaster = Flag(flags, "DelLoomMaster");
+        var disLoomMaster = Flag(flags, "DisLoomMaster");
         var prodAdmin = Flag(flags, "isproductionadmin");
         var viewAllConfig = IsViewAllAllowlisted(user);
         var viewAll = prodAdmin || viewAllConfig;
@@ -77,6 +82,12 @@ public class PlantAccessService
             CanDisplayRoll = disRoll,
             CanAccessPlantConsumption = canConsumption,
             CanCreatePlantConsumption = crPlant,
+            // ERP FrmMenu opens Allocation Master on CrLoomEntry; buttons follow the LoomMaster rights.
+            // Production-admin may act; the Prakash view-all allow-list may not.
+            CanAccessLoomAllocation = disLoomMaster || crLoomMaster || upLoomMaster || delLoomMaster || crLoom || prodAdmin,
+            CanCreateLoomAllocation = crLoomMaster || prodAdmin,
+            CanUpdateLoomAllocation = upLoomMaster || prodAdmin,
+            CanDeleteLoomAllocation = delLoomMaster || prodAdmin,
             IsProductionAdmin = prodAdmin,
             CanViewAllUnits = viewAll,
             CanAccessPlantReports = canReports,
@@ -86,6 +97,23 @@ public class PlantAccessService
             SourceNotes =
                 "LoginRights + plantmaster entryuser/approvalauth + erp_security DISPLAY + LoomReport:ViewAllUsers",
         };
+    }
+
+    public async Task EnsureCanLoomAllocationAsync(string? username, LoomAllocationAction action, CancellationToken ct = default)
+    {
+        var access = await ResolveAsync(username, ct);
+        var (allowed, message) = action switch
+        {
+            LoomAllocationAction.Create => (access.CanCreateLoomAllocation,
+                "No ERP right to allocate looms (CrLoomMaster)."),
+            LoomAllocationAction.Update => (access.CanUpdateLoomAllocation,
+                "No ERP right to edit loom allocation (UpLoomMaster)."),
+            LoomAllocationAction.Delete => (access.CanDeleteLoomAllocation,
+                "No ERP right to delete loom allocation (DelLoomMaster)."),
+            _ => (access.CanAccessLoomAllocation,
+                "No ERP right to open Loom Allocation (DisLoomMaster / CrLoomMaster / CrLoomEntry)."),
+        };
+        if (!allowed) throw new UnauthorizedAccessException(message);
     }
 
     /// <summary>Same plantmaster entryuser/approvalauth filter ERP GetPlantList_userWise uses.</summary>
@@ -252,7 +280,8 @@ public class PlantAccessService
                     CrLoomEntry, UpLoomEntry, DelLoomEntry, DisLoomEntry,
                     CrPlantConsumption, DisPlantConsumption,
                     CrRoll, DisRoll,
-                    isproductionadmin
+                    isproductionadmin,
+                    CrLoomMaster, UpLoomMaster, DelLoomMaster, DisLoomMaster
                 FROM dbo.LoginRights WITH (NOLOCK)
                 WHERE LOWER(LTRIM(RTRIM(Name))) = LOWER(@u)
                 """, conn);
@@ -269,6 +298,10 @@ public class PlantAccessService
             SetYes(flags, "CrRoll", reader, 6);
             SetYes(flags, "DisRoll", reader, 7);
             SetYes(flags, "isproductionadmin", reader, 8);
+            SetYes(flags, "CrLoomMaster", reader, 9);
+            SetYes(flags, "UpLoomMaster", reader, 10);
+            SetYes(flags, "DelLoomMaster", reader, 11);
+            SetYes(flags, "DisLoomMaster", reader, 12);
         }
         catch
         {
@@ -298,6 +331,7 @@ public class PlantAccessService
                 WHERE LOWER(LTRIM(RTRIM(u.[user_name]))) = LOWER(@u)
                   AND ean.access_name IN (
                       'CrLoomEntry','UpLoomEntry','DelLoomEntry','DisLoomEntry',
+                      'CrLoomMaster','UpLoomMaster','DelLoomMaster','DisLoomMaster',
                       'CrPlantConsumption','DisPlantConsumption',
                       'CrRoll','DisRoll','isproductionadmin')
                 GROUP BY ean.access_name
@@ -344,6 +378,14 @@ public class PlantAccessDto
     public bool CanDisplayRoll { get; set; }
     public bool CanAccessPlantConsumption { get; set; }
     public bool CanCreatePlantConsumption { get; set; }
+    /// <summary>Any LoomMaster right, CrLoomEntry (ERP menu gate) or production-admin.</summary>
+    public bool CanAccessLoomAllocation { get; set; }
+    /// <summary>CrLoomMaster or production-admin (allocate / re-allocate).</summary>
+    public bool CanCreateLoomAllocation { get; set; }
+    /// <summary>UpLoomMaster or production-admin.</summary>
+    public bool CanUpdateLoomAllocation { get; set; }
+    /// <summary>DelLoomMaster or production-admin.</summary>
+    public bool CanDeleteLoomAllocation { get; set; }
     public bool IsProductionAdmin { get; set; }
     public bool CanViewAllUnits { get; set; }
     public bool CanAccessPlantReports { get; set; }
@@ -354,3 +396,5 @@ public class PlantAccessDto
     public List<string> AllocatedPlants { get; set; } = new();
     public string SourceNotes { get; set; } = "";
 }
+
+public enum LoomAllocationAction { View, Create, Update, Delete }

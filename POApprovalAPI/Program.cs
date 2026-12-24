@@ -114,9 +114,11 @@ builder.Services.Configure<OrderBookSummaryOptions>(
     builder.Configuration.GetSection(OrderBookSummaryOptions.SectionName));
 builder.Services.AddScoped<OrderBookSummaryService>();
 builder.Services.AddScoped<ExportBillOverdueService>();
+builder.Services.AddScoped<OnAccountOutstandingService>();
 builder.Services.AddScoped<ExcelLedgerService>();
 builder.Services.AddScoped<BillWiseTransactionService>();
 builder.Services.AddScoped<LedgerSummaryService>();
+builder.Services.AddScoped<CopyLedgerService>();
 builder.Services.AddScoped<ItemStockService>();
 builder.Services.AddScoped<StockAnalysisService>();
 builder.Services.AddScoped<TestInstanceService>();
@@ -135,9 +137,11 @@ builder.Services.AddScoped<InvoiceDocumentService>();
 builder.Services.AddScoped<FibcDespatchService>();
 builder.Services.AddScoped<SmallBagDespatchService>();
 builder.Services.AddScoped<DomesticInvoiceService>();
+builder.Services.AddScoped<SalesInvoiceViewerService>();
 builder.Services.AddScoped<PlantConsumptionService>();
 builder.Services.AddScoped<PlantProductionService>();
 builder.Services.AddScoped<PlantAccessService>();
+builder.Services.AddScoped<LoomAllocationService>();
 builder.Services.AddScoped<Gst2BSnapshotService>();
 builder.Services.AddScoped<GstRecoDecisionService>();
 builder.Services.AddScoped<GstBillRecoService>();
@@ -219,7 +223,7 @@ builder.Services.AddCors(options =>
         policy.AllowAnyOrigin()
               .AllowAnyHeader()
               .AllowAnyMethod()
-              .WithExposedHeaders("X-Row-Count", "X-Truncated", "X-Total-Count");
+              .WithExposedHeaders("X-Row-Count", "X-Truncated", "X-Total-Count", "Content-Disposition");
     });
 });
 
