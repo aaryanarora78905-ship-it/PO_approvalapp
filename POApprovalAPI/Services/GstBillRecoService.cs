@@ -340,7 +340,7 @@ ORDER BY GroupLabel";
 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Bill Reco");
-        var headers = new List<string> { "Status", "How matched", "2B bill no", "Date differs", "2B bill date", "Taxable difference", "2B taxable", "2B IGST", "2B CGST + SGST", "Document type" };
+        var headers = new List<string> { "Status", "How matched", "Review", "Review reason", "2B bill no", "Date differs", "2B bill date", "Taxable difference", "2B taxable", "2B IGST", "2B CGST + SGST", "Document type" };
         headers.AddRange(FormatColumns);
 
         for (var c = 0; c < headers.Count; c++)
@@ -360,6 +360,8 @@ ORDER BY GroupLabel";
             {
                 row.Status,
                 row.MatchReason,
+                ReviewLabel(row),
+                row.DecisionReason,
                 row.TwoBBillNo,
                 row.DateDiffers ? "Yes" : "",
                 row.TwoBBillDate,
@@ -2841,6 +2843,14 @@ WHERE d.CompanyName = @Company
         "Missing in ERP" => 2,
         "Missing in 2B" => 3,
         _ => 3,
+    };
+
+    private static string ReviewLabel(GstBillRecoRow row) => row.Decision switch
+    {
+        GstRecoDecisionService.Matched => "Matched after review",
+        GstRecoDecisionService.Mismatch => "Mismatch after review",
+        GstRecoDecisionService.Missing => "Split after review",
+        _ => "",
     };
 
     private sealed class TwoBParse

@@ -38,6 +38,7 @@ export type GstBillRecoRow = {
   decisionKey: string;
   decision: "" | GstRecoDecision;
   decisionBy: string;
+  decisionReason: string;
 };
 
 export type GstRecoDecision = "Matched" | "Mismatch" | "Missing";
@@ -145,6 +146,7 @@ function rowFrom(raw: Record<string, unknown>): GstBillRecoRow {
     decisionKey: str(raw.decisionKey),
     decision: (["Matched", "Mismatch", "Missing"].includes(str(raw.decision)) ? str(raw.decision) : "") as GstBillRecoRow["decision"],
     decisionBy: str(raw.decisionBy),
+    decisionReason: str(raw.decisionReason),
     erpVouchers: Array.isArray(raw.erpVouchers)
       ? (raw.erpVouchers as Record<string, unknown>[]).map((voucher) => ({
           source: str(voucher.source),

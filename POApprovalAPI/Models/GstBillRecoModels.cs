@@ -68,6 +68,8 @@ public class GstBillRecoRow
     /// <summary>Matched, Mismatch, or Missing when the user decided this potential match.</summary>
     public string Decision { get; set; } = "";
     public string DecisionBy { get; set; } = "";
+    /// <summary>Reason saved with the review decision, shown again on later runs.</summary>
+    public string DecisionReason { get; set; } = "";
 }
 
 public class GstRecoDecisionRequest

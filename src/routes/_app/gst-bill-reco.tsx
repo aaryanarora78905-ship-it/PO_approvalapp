@@ -554,7 +554,10 @@ function GstBillRecoPage() {
                           <span className="inline-flex whitespace-nowrap rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-800 dark:text-sky-200">{row.matchReason}</span>
                         )}
                         {row.decision && (
-                          <span className="inline-flex whitespace-nowrap rounded-full bg-violet-500/15 px-2.5 py-1 text-xs font-medium text-violet-800 dark:text-violet-200">
+                          <span
+                            className="inline-flex whitespace-nowrap rounded-full bg-violet-500/15 px-2.5 py-1 text-xs font-medium text-violet-800 dark:text-violet-200"
+                            title={reviewTitle(row)}
+                          >
                             {decisionLabel(row)}
                           </span>
                         )}
@@ -1007,8 +1010,16 @@ function StatCard({
 }
 
 function decisionLabel(row: GstBillRecoRow) {
+  if (row.decision === "Matched") return "Matched after review";
+  if (row.decision === "Mismatch") return "Mismatch after review";
+  if (row.decision === "Missing") return "Split after review";
+  return "Reviewed";
+}
+
+function reviewTitle(row: GstBillRecoRow) {
   const by = row.decisionBy ? ` by ${row.decisionBy}` : "";
-  return row.decision === "Missing" ? `Split${by}` : `Set${by}`;
+  const reason = row.decisionReason ? ` Reason: ${row.decisionReason}` : "";
+  return `${decisionLabel(row)}${by}.${reason}`.trim();
 }
 
 function BillSheet({
@@ -1092,7 +1103,9 @@ function BillSheet({
                 <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-800 dark:text-sky-200">{row.matchReason}</span>
               )}
               {row.decision && (
-                <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-800 dark:text-violet-200">{decisionLabel(row)}</span>
+                <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-800 dark:text-violet-200" title={reviewTitle(row)}>
+                  {decisionLabel(row)}
+                </span>
               )}
             </div>
             <h2 className="mt-2 text-lg font-semibold">{row.billNo || "Bill"}</h2>
@@ -1146,8 +1159,9 @@ function BillSheet({
         {row.decision && row.decisionKey && (
           <section className="mt-5 flex items-center gap-3 rounded-lg border border-violet-500/40 bg-violet-500/5 p-3 text-sm">
             <span className="mr-auto">
-              {row.decision === "Missing" ? "Split from a potential match" : `Marked ${row.decision}`}
+              {decisionLabel(row)}
               {row.decisionBy ? ` by ${row.decisionBy}` : ""}.
+              {row.decisionReason ? ` Reason: ${row.decisionReason}` : ""}
             </span>
             <Button size="sm" variant="outline" onClick={() => decide(null)} disabled={deciding}>
               {deciding && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
@@ -1502,7 +1516,7 @@ function HelpDrawer({ onClose }: { onClose: () => void }) {
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">4. How a handled row is marked</h3>
             <p className="text-sm text-muted-foreground">
-              The status pill stays Matched or Potential match. A second pill names the rule. The bill sheet shows the ERP number and the 2B number on the same row, and the Excel export has a “How matched” column.
+              The status pill stays Matched or Potential match. A second pill names the rule. A reviewed potential match keeps Matched or Mismatch and adds Matched after review or Mismatch after review, with the saved reason. The bill sheet shows the ERP number and the 2B number on the same row, and the Excel export has “How matched”, “Review”, and “Review reason” columns.
             </p>
           </section>
         </div>
