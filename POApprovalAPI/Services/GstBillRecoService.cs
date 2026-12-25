@@ -34,16 +34,26 @@ public class GstBillRecoService
     private static int _billProcedureReady;
     private static readonly SemaphoreSlim BillProcedureLock = new(1, 1);
 
+    private static readonly SemaphoreSlim RecoLock = new(1, 1);
+
     private readonly DatabaseService _database;
     private readonly Gst2BSnapshotService _snapshots;
     private readonly GstRecoDecisionService _decisions;
+    private readonly IConfiguration _configuration;
 
-    public GstBillRecoService(DatabaseService database, Gst2BSnapshotService snapshots, GstRecoDecisionService decisions)
+    public GstBillRecoService(
+        DatabaseService database,
+        Gst2BSnapshotService snapshots,
+        GstRecoDecisionService decisions,
+        IConfiguration configuration)
     {
         _database = database;
         _snapshots = snapshots;
         _decisions = decisions;
+        _configuration = configuration;
     }
+
+    private bool ParallelMatchLoad => _configuration.GetValue("GstBillReco:ParallelMatchLoad", false);
 
     public async Task<IReadOnlyList<string>> GetCompaniesAsync(CancellationToken ct = default)
     {
@@ -69,6 +79,26 @@ ORDER BY GroupLabel";
         DateTime dateTo,
         decimal amountTolerance,
         CancellationToken ct = default)
+    {
+        if (!await RecoLock.WaitAsync(TimeSpan.Zero, ct))
+            throw new InvalidOperationException("GST bill reconciliation is already running.");
+        try
+        {
+            return await ReconcileCoreAsync(twoBFile, companyName, dateFrom, dateTo, amountTolerance, ct);
+        }
+        finally
+        {
+            RecoLock.Release();
+        }
+    }
+
+    private async Task<GstBillRecoResult> ReconcileCoreAsync(
+        Stream twoBFile,
+        string companyName,
+        DateTime dateFrom,
+        DateTime dateTo,
+        decimal amountTolerance,
+        CancellationToken ct)
     {
         var company = (companyName ?? "").Trim();
         if (company.Length == 0)
@@ -132,15 +162,12 @@ ORDER BY GroupLabel";
             throw new ArgumentException($"Saved {saved} portal bills. None of them fall in the selected dates.");
 
         var billFrom = PreviousFinancialYearStart(from);
-        var earlierTask = LoadEarlierPortalAsync(company, billFrom, from, inRange, ct);
-        var laterTask = LoadLaterPortalAsync(company, billFrom, from, to, inRange, ct);
-        var erpTask = Task.WhenAll(matchingMembers.Select(member => LoadErpAsync(member.Name, from, to, billFrom, ct)));
-        await Task.WhenAll(earlierTask, laterTask, erpTask);
-        var later = laterTask.Result;
-        RenumberAfter(later.InRange.Concat(later.Earlier), inRange.Concat(earlierTask.Result));
-        var earlier = earlierTask.Result.Concat(later.Earlier).ToList();
+        var match = await LoadMatchInputsAsync(company, matchingMembers, billFrom, from, to, inRange, ct);
+        var later = match.Later;
+        RenumberAfter(later.InRange.Concat(later.Earlier), inRange.Concat(match.Earlier));
+        var earlier = match.Earlier.Concat(later.Earlier).ToList();
         var portalRows = inRange.Concat(later.InRange).ToList();
-        var erpRows = erpTask.Result.SelectMany(part => part).ToList();
+        var erpRows = match.Erp;
 
         var result = new GstBillRecoResult
         {
@@ -194,6 +221,25 @@ ORDER BY GroupLabel";
         decimal amountTolerance,
         CancellationToken ct = default)
     {
+        if (!await RecoLock.WaitAsync(TimeSpan.Zero, ct))
+            throw new InvalidOperationException("GST bill reconciliation is already running.");
+        try
+        {
+            return await ReconcileStoredCoreAsync(companyName, dateFrom, dateTo, amountTolerance, ct);
+        }
+        finally
+        {
+            RecoLock.Release();
+        }
+    }
+
+    private async Task<GstBillRecoResult> ReconcileStoredCoreAsync(
+        string companyName,
+        DateTime dateFrom,
+        DateTime dateTo,
+        decimal amountTolerance,
+        CancellationToken ct)
+    {
         var company = (companyName ?? "").Trim();
         if (company.Length == 0)
             throw new ArgumentException("Company is required.");
@@ -205,17 +251,19 @@ ORDER BY GroupLabel";
             amountTolerance = 0;
 
         var windowEnd = Gst2BSnapshotService.LaterMatchEnd(to);
-        var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, from, to, ct);
-        var laterTask = _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
-        var membersTask = LoadGroupMembersAsync(company, ct);
-        await Task.WhenAll(documentsTask, laterTask, membersTask);
-        var documents = Gst2BSnapshotService.WithAmendmentsFrom(documentsTask.Result, laterTask.Result);
-        var parsed = FromDocuments(documents);
+        var members = await LoadGroupMembersAsync(company, ct);
+        TwoBParse parsed;
+        List<string> buyerGstins;
+        {
+            var documents = await _snapshots.GetMatchingDocumentsAsync(company, from, to, ct);
+            var laterAmendments = await _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
+            var merged = Gst2BSnapshotService.WithAmendmentsFrom(documents, laterAmendments);
+            buyerGstins = merged.Select(document => document.BuyerGstin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            parsed = FromDocuments(merged);
+        }
         if (parsed.Rows.Count == 0)
             throw new ArgumentException("No frozen GSTR-2B purchase documents are stored for this group in those months.");
 
-        var members = membersTask.Result;
-        var buyerGstins = documents.Select(document => document.BuyerGstin).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var matchingMembers = members
             .Where(member => buyerGstins.Contains(member.Gstin, StringComparer.OrdinalIgnoreCase))
             .ToList();
@@ -223,15 +271,12 @@ ORDER BY GroupLabel";
             throw new ArgumentException($"No ERP units in {company} use the stored GSTIN.");
 
         var billFrom = PreviousFinancialYearStart(from);
-        var earlierTask = LoadEarlierPortalAsync(company, billFrom, from, parsed.Rows, ct);
-        var laterPortalTask = LoadLaterPortalAsync(company, billFrom, from, to, parsed.Rows, ct);
-        var erpTask = Task.WhenAll(matchingMembers.Select(member => LoadErpAsync(member.Name, from, to, billFrom, ct)));
-        await Task.WhenAll(earlierTask, laterPortalTask, erpTask);
-        var later = laterPortalTask.Result;
-        RenumberAfter(later.InRange.Concat(later.Earlier), parsed.Rows.Concat(earlierTask.Result));
-        var earlier = earlierTask.Result.Concat(later.Earlier).ToList();
+        var match = await LoadMatchInputsAsync(company, matchingMembers, billFrom, from, to, parsed.Rows, ct);
+        var later = match.Later;
+        RenumberAfter(later.InRange.Concat(later.Earlier), parsed.Rows.Concat(match.Earlier));
+        var earlier = match.Earlier.Concat(later.Earlier).ToList();
         var portalRows = parsed.Rows.Concat(later.InRange).ToList();
-        var erpRows = erpTask.Result.SelectMany(part => part).ToList();
+        var erpRows = match.Erp;
         var result = new GstBillRecoResult
         {
             CompanyName = company,
@@ -552,6 +597,37 @@ END
     }
 
     /// <summary>
+    /// Earlier 2B, later 2B, and ERP for the match. Live 512MB hosts load these one after another.
+    /// After a Render upgrade, set GstBillReco:ParallelMatchLoad to true to load them together again.
+    /// See GST_BILL_RECO_LIVE_MEMORY.md.
+    /// </summary>
+    private async Task<(List<TwoBLine> Earlier, (List<TwoBLine> InRange, List<TwoBLine> Earlier) Later, List<ErpLine> Erp)> LoadMatchInputsAsync(
+        string company,
+        IReadOnlyList<CompanyMember> matchingMembers,
+        DateTime billFrom,
+        DateTime from,
+        DateTime to,
+        IReadOnlyList<TwoBLine> current,
+        CancellationToken ct)
+    {
+        if (ParallelMatchLoad)
+        {
+            var earlierTask = LoadEarlierPortalAsync(company, billFrom, from, current, ct);
+            var laterTask = LoadLaterPortalAsync(company, billFrom, from, to, current, ct);
+            var erpTask = Task.WhenAll(matchingMembers.Select(member => LoadErpAsync(member.Name, from, to, billFrom, ct)));
+            await Task.WhenAll(earlierTask, laterTask, erpTask);
+            return (earlierTask.Result, laterTask.Result, erpTask.Result.SelectMany(part => part).ToList());
+        }
+
+        var earlier = await LoadEarlierPortalAsync(company, billFrom, from, current, ct);
+        var later = await LoadLaterPortalAsync(company, billFrom, from, to, current, ct);
+        var erp = new List<ErpLine>();
+        foreach (var member in matchingMembers)
+            erp.AddRange(await LoadErpAsync(member.Name, from, to, billFrom, ct));
+        return (earlier, later, erp);
+    }
+
+    /// <summary>
     /// Stored 2B from the previous financial year. It can match a bill booked in the selected
     /// months, and an unmatched invoice from those earlier months is not reported as missing.
     /// </summary>
@@ -564,10 +640,22 @@ END
     {
         if (billFrom.Date >= from.Date)
             return [];
-        var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, billFrom, from.AddDays(-1), ct);
-        var amendmentsTask = _snapshots.GetAmendmentsAfterAsync(company, from.AddMonths(-1), ct);
-        await Task.WhenAll(documentsTask, amendmentsTask);
-        var documents = Gst2BSnapshotService.WithAmendmentsFrom(documentsTask.Result, amendmentsTask.Result);
+        IReadOnlyList<Gst2BDocumentRow> documents;
+        IReadOnlyList<Gst2BDocumentRow> amendments;
+        if (ParallelMatchLoad)
+        {
+            var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, billFrom, from.AddDays(-1), ct);
+            var amendmentsTask = _snapshots.GetAmendmentsAfterAsync(company, from.AddMonths(-1), ct);
+            await Task.WhenAll(documentsTask, amendmentsTask);
+            documents = documentsTask.Result;
+            amendments = amendmentsTask.Result;
+        }
+        else
+        {
+            documents = await _snapshots.GetMatchingDocumentsAsync(company, billFrom, from.AddDays(-1), ct);
+            amendments = await _snapshots.GetAmendmentsAfterAsync(company, from.AddMonths(-1), ct);
+        }
+        documents = Gst2BSnapshotService.WithAmendmentsFrom(documents, amendments);
         var currentKeys = current.Select(existing => existing.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rows = FromDocuments(documents).Rows
             .Where(row => !currentKeys.Contains(row.Key))
@@ -596,10 +684,22 @@ END
         if (laterFrom > windowEnd)
             return ([], []);
 
-        var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, laterFrom, windowEnd, ct);
-        var amendmentsTask = _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
-        await Task.WhenAll(documentsTask, amendmentsTask);
-        var documents = Gst2BSnapshotService.WithAmendmentsFrom(documentsTask.Result, amendmentsTask.Result);
+        IReadOnlyList<Gst2BDocumentRow> documents;
+        IReadOnlyList<Gst2BDocumentRow> amendments;
+        if (ParallelMatchLoad)
+        {
+            var documentsTask = _snapshots.GetMatchingDocumentsAsync(company, laterFrom, windowEnd, ct);
+            var amendmentsTask = _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
+            await Task.WhenAll(documentsTask, amendmentsTask);
+            documents = documentsTask.Result;
+            amendments = amendmentsTask.Result;
+        }
+        else
+        {
+            documents = await _snapshots.GetMatchingDocumentsAsync(company, laterFrom, windowEnd, ct);
+            amendments = await _snapshots.GetAmendmentsAfterAsync(company, windowEnd, ct);
+        }
+        documents = Gst2BSnapshotService.WithAmendmentsFrom(documents, amendments);
         var currentKeys = current.Select(row => MatchDateKey(row.BillNo, row.BillDate, row.GstNo)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rows = FromDocuments(documents).Rows
             .Where(row => row.BillDate.Date >= billFrom.Date && row.BillDate.Date <= to.Date)

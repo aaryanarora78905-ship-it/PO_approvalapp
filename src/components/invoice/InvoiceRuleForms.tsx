@@ -12,6 +12,7 @@ import { getSubsidiaryLookups, saveChallanDocument, saveExportDocument, savePack
 import { WALK_COMPANY, walkLoadDate, walkLoadSourceDate } from "@/lib/test-walk";
 import { withResetOnSave, type SavedProps } from "@/lib/reset-on-save";
 import { useWalkApply } from "@/lib/test-walk-bus";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 
 const fieldClass =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -504,6 +505,51 @@ function Challan5AFormBody({ onSaved }: SavedProps) {
         <Field label="Value" value={value} onChange={setValue} />
         <Field label="Remarks" value={remarks} onChange={setRemarks} />
       </div>
+      <PhoneOnly className="space-y-3">
+        {lines.map((line, index) => (
+          <PhoneStrip key={index} title={`Line ${index + 1}`}>
+            <PhoneField label="Main group" wide>
+              <Choice value={line.mainGroup} options={L?.departments ?? []} placeholder="Group" onChange={(mainGroup) => patchLine(index, { mainGroup })} />
+            </PhoneField>
+            <PhoneField label="Item" wide>
+              <Choice value={itemName(line.itemCode)} options={(L?.items ?? []).filter((item) => !line.mainGroup || item.deptt === line.mainGroup).map((item) => item.name)} placeholder="Item" onChange={(name) => {
+                const item = L?.items.find((row) => row.name === name);
+                const commodity = item?.commodity ? L?.commodities.find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase()) : undefined;
+                patchLine(index, {
+                  itemCode: item?.code ?? "",
+                  mainGroup: item?.deptt || line.mainGroup,
+                  unit: item?.unit ? item.unit.toUpperCase() : line.unit,
+                  description: line.description || commodity?.name || "",
+                  hsn: line.hsn || commodity?.tariffHeading || item?.hsn || "",
+                });
+              }} />
+            </PhoneField>
+            <PhoneField label="Commodity" wide>
+              <Choice value={line.description} options={(L?.commodities ?? []).map((c) => c.name)} placeholder="Commodity" onChange={(name) => {
+                const tax = L?.commodities.find((c) => c.name === name);
+                patchLine(index, { description: name, hsn: tax?.tariffHeading || line.hsn });
+              }} />
+            </PhoneField>
+            <PhoneField label="Qty">
+              <Input placeholder="Qty" value={line.qty} onChange={(e) => patchLine(index, { qty: e.target.value })} className="bg-background" />
+            </PhoneField>
+            <PhoneField label="Unit">
+              <Choice value={line.unit} options={L?.units ?? []} placeholder="Unit" onChange={(next) => patchLine(index, { unit: next })} />
+            </PhoneField>
+            <PhoneField label="Rate">
+              <Input placeholder="Rate" value={line.rate} onChange={(e) => patchLine(index, { rate: e.target.value })} className="bg-background" />
+            </PhoneField>
+            <PhoneField label="Value">
+              <Input placeholder="Value" value={line.value} onChange={(e) => patchLine(index, { value: e.target.value })} className="bg-background" />
+            </PhoneField>
+            <PhoneField label="Packages">
+              <Input placeholder="Packages" value={line.qtyDesc} onChange={(e) => patchLine(index, { qtyDesc: e.target.value })} className="bg-background" />
+            </PhoneField>
+          </PhoneStrip>
+        ))}
+        <Button type="button" variant="outline" onClick={() => setLines([...lines, emptyChallanLine()])}>Add line</Button>
+      </PhoneOnly>
+      <DesktopOnly>
       <div className="space-y-2 overflow-x-auto">
         <div className="grid min-w-[92rem] grid-cols-[10rem_14rem_12rem_8rem_6rem_7rem_6rem_5rem_6rem_7rem_5rem] gap-2 text-xs text-muted-foreground">
           <span>Main group</span><span>Item</span><span>Description of goods</span><span>Identification</span><span>Qty</span><span>No of pkg</span><span>Unit</span><span>Rate</span><span>Value</span><span>Tariff</span><span>Sub code</span>
@@ -538,7 +584,14 @@ function Challan5AFormBody({ onSaved }: SavedProps) {
         ))}
         <Button type="button" variant="outline" size="sm" onClick={() => setLines([...lines, emptyChallanLine()])}>Add line</Button>
       </div>
-      <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </DesktopOnly>
+      <div className="hidden md:block">
+        <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <Button type="button" className="w-full" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
     </div>
   );
 }
@@ -766,6 +819,52 @@ function SubsidiaryChallanFormBody({ onSaved }: SavedProps) {
         <div className="space-y-1.5"><Label>Nature of transaction</Label><Choice value={transaction} options={transactionNatures} placeholder="Select nature" onChange={setTransaction} /></div>
         <div className="space-y-1.5"><Label>Place of origin</Label><Choice value={origin} options={L?.states ?? []} placeholder="Select place" onChange={setOrigin} /></div>
       </div>
+      <PhoneOnly className="space-y-3">
+        {lines.map((line, index) => (
+          <PhoneStrip key={index} title={`Line ${index + 1}`}>
+            <PhoneField label="Main group" wide>
+              <Choice value={line.mainGroup} options={L?.departments ?? []} placeholder="Group" onChange={(mainGroup) => patchLine(index, { mainGroup })} />
+            </PhoneField>
+            <PhoneField label="Item" wide>
+              <Choice value={line.itemCode ? itemName(line.itemCode) : ""} options={(L?.items ?? []).filter((item) => !line.mainGroup || item.deptt === line.mainGroup).map((item) => item.name)} placeholder="Item" onChange={(name) => {
+                const item = L?.items.find((row) => row.name === name);
+                const commodity = item?.commodity ? L?.commodities.find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase()) : undefined;
+                patchLine(index, {
+                  itemCode: item?.code ?? "",
+                  mainGroup: item?.deptt || line.mainGroup,
+                  unit: line.unit || (item?.unit ? item.unit.toUpperCase() : ""),
+                  commodity: line.commodity || commodity?.name || "",
+                  hsn: line.hsn || commodity?.tariffHeading || item?.hsn || "",
+                });
+              }} />
+            </PhoneField>
+            <PhoneField label="Main challan" wide>
+              <Choice value={line.mainChallanNo} options={[...new Set(challans.map((c) => c.no))]} placeholder={buyer ? "Main challan" : "Buyer first"} onChange={(no) => pickChallan(index, no)} />
+            </PhoneField>
+            <PhoneField label="Commodity" wide>
+              <Choice value={line.commodity} options={(L?.commodities ?? []).map((c) => c.name)} placeholder="Commodity" onChange={(name) => {
+                const tax = L?.commodities.find((c) => c.name === name);
+                patchLine(index, { commodity: name, hsn: tax?.tariffHeading || line.hsn });
+              }} />
+            </PhoneField>
+            <PhoneField label="Packages">
+              <Input inputMode="numeric" value={line.packages} onChange={(e) => patchLine(index, { packages: e.target.value.replace(/\D/g, "") })} className="bg-background text-right" />
+            </PhoneField>
+            <PhoneField label="Dispatch qty">
+              <Input inputMode="decimal" value={line.qty} onChange={(e) => patchLine(index, { qty: e.target.value.replace(/[^\d.]/g, "") })} className="bg-background text-right" />
+            </PhoneField>
+            <PhoneField label="Unit">
+              <Choice value={line.unit} options={L?.units ?? []} placeholder="Unit" onChange={(unit) => patchLine(index, { unit })} />
+            </PhoneField>
+            <PhoneField label="Balance">
+              <p className="phone-read">{line.balanceQty || "—"}</p>
+            </PhoneField>
+          </PhoneStrip>
+        ))}
+        <Button type="button" variant="outline" onClick={() => setLines([...lines, emptySubsidiaryLine()])}>Add line</Button>
+        <p className="text-sm">Total dispatch qty <strong className="tabular-nums">{totalQty.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</strong></p>
+      </PhoneOnly>
+      <DesktopOnly>
       <div className="space-y-2 overflow-x-auto">
         <div className={`${subsidiaryColumns} text-xs font-medium text-muted-foreground`}>
           <span>Year</span><span>Main group</span><span>Item name</span><span>Main challan no.</span><span>Main challan date</span><span>Commodity name</span><span>T-heading</span><span>No. of pkgs</span><span>Dispatch qty</span><span>Qty unit</span><span>Balanced qty</span>
@@ -803,7 +902,14 @@ function SubsidiaryChallanFormBody({ onSaved }: SavedProps) {
           <span className="ml-auto text-sm">Total dispatch qty <strong className="tabular-nums">{totalQty.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</strong></span>
         </div>
       </div>
-      <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </DesktopOnly>
+      <div className="hidden md:block">
+        <Button type="button" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <Button type="button" className="w-full" disabled={busy} onClick={() => void save()}>Save challan</Button>
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
     </div>
   );
 }

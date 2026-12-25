@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { getMrnCompanies, getMrnInternalRolls, getMrnLookups, getMrnYears, postMrn, type MrnFormKind } from "@/lib/mrn-api";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip, uniqueLabels } from "@/components/phone-entry";
 
 const fieldClass =
   "flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -653,7 +654,7 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
       </Link>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{copy.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{copy.blurb}</p>
+        <p className="phone-hide-help mt-1 text-sm text-muted-foreground">{copy.blurb}</p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -832,7 +833,7 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
       </div>
 
       {vendor && copy.lineGodown && (
-        <p className="text-sm text-muted-foreground">
+        <p className="phone-hide-help text-sm text-muted-foreground">
           {vendor.isInternal
             ? "Internal vendor. A Roll Material line opens Show rolls. Tick the despatch rolls. Ticked kg must equal that line."
             : "Outside vendor. A Roll Material line opens the entry grid. Type each roll, or import the sheet. Entered kg must equal that line."}
@@ -915,6 +916,37 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
             Add line
           </Button>
         </div>
+        <PhoneOnly className="space-y-3">
+          {lines.map((line, index) => (
+            <PhoneStrip key={index} title={`Line ${index + 1}`}>
+              {columns.map((col) => (
+                <PhoneField key={col.key} label={col.label} wide={col.key === "itemDesc" || col.key === "itemCode"} check={col.key === "check"}>
+                  {col.key === "check" ? (
+                    <input type="checkbox" checked={line.check === "1"} onChange={(e) => setLine(index, { check: e.target.checked ? "1" : "" })} />
+                  ) : col.key === "itemCode" ? (
+                    <select className={fieldClass} value={line.itemCode} onChange={(e) => setLine(index, itemPatch(line, e.target.value))}>
+                      <option value="">Item</option>
+                      {items.map((item) => <option key={item.itemCode} value={item.itemCode}>{item.itemCode}</option>)}
+                    </select>
+                  ) : col.key === "itemDesc" && !col.locked ? (
+                    <Input list="mrn-item-names" value={line.itemDesc} onChange={(e) => {
+                      const match = items.find((item) => item.itemName.toLowerCase() === e.target.value.trim().toLowerCase());
+                      setLine(index, match ? { ...itemPatch(line, match.itemCode), itemDesc: e.target.value } : { itemDesc: e.target.value });
+                    }} />
+                  ) : col.key === "godown" ? (
+                    <select className={fieldClass} value={line.godown} onChange={(e) => setLine(index, { godown: e.target.value })}>
+                      <option value="">Godown</option>
+                      {godowns.map((name) => <option key={name}>{name}</option>)}
+                    </select>
+                  ) : (
+                    <Input value={line[col.key]} readOnly={col.locked} onChange={(e) => setLine(index, { [col.key]: e.target.value })} />
+                  )}
+                </PhoneField>
+              ))}
+            </PhoneStrip>
+          ))}
+        </PhoneOnly>
+        <DesktopOnly>
         <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -957,6 +989,7 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
             {items.map((item) => <option key={item.itemCode} value={item.itemName} />)}
           </datalist>
         </div>
+        </DesktopOnly>
       </div>
 
       {showHost && (
@@ -975,7 +1008,7 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
             return (
               <div key={box.id} className="rounded-md border border-border">
                 <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-                  <Button type="button" size="sm" variant="ghost" onClick={() => patchBox(box.id, (current) => ({ ...current, open: !current.open }))}>
+                  <Button type="button" size="sm" variant="ghost" className="desktop-only" onClick={() => patchBox(box.id, (current) => ({ ...current, open: !current.open }))}>
                     {box.open ? "v" : ">"}
                   </Button>
                   <select
@@ -1001,8 +1034,70 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
                     x
                   </Button>
                 </div>
+                {outside && (
+                  <PhoneOnly className="space-y-3 p-3">
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => { importBox.current = box.id; fileRef.current?.click(); }}>
+                        Import Excel
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => patchBox(box.id, (current) => ({ ...current, rows: [...current.rows, blankRow()] }))}>
+                        Add roll
+                      </Button>
+                    </div>
+                    {box.rows.map((row, index) => {
+                      const qualities = uniqueLabels([
+                        "PP UL Fabric With UV",
+                        ...items.map((item) => item.itemName),
+                        ...boxes.flatMap((entry) => entry.rows.map((roll) => roll.quality)),
+                      ]);
+                      return (
+                        <PhoneStrip key={index} title={row.rollNo || `Roll ${index + 1}`}>
+                          <PhoneField label="Material">
+                            <select className={fieldClass} value={row.material} onChange={(e) => setRow(box.id, index, { material: e.target.value })}>
+                              <option value="" />
+                              {MATERIALS.map((name) => <option key={name}>{name}</option>)}
+                            </select>
+                          </PhoneField>
+                          <PhoneField label="Party roll">
+                            <Input value={row.partyRollNo} onChange={(e) => setRow(box.id, index, { partyRollNo: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Roll no">
+                            <Input value={row.rollNo} onChange={(e) => setRow(box.id, index, { rollNo: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Size">
+                            <Input value={row.size} onChange={(e) => setRow(box.id, index, { size: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Type">
+                            <select className={fieldClass} value={row.type} onChange={(e) => setRow(box.id, index, { type: e.target.value })}>
+                              <option value="" />
+                              {FABRIC_TYPES.map((name) => <option key={name}>{name}</option>)}
+                            </select>
+                          </PhoneField>
+                          <PhoneField label="Quality" wide>
+                            <select className={fieldClass} value={row.quality} onChange={(e) => setRow(box.id, index, { quality: e.target.value })}>
+                              <option value="">Quality</option>
+                              {qualities.map((name) => <option key={name}>{name}</option>)}
+                            </select>
+                          </PhoneField>
+                          <PhoneField label="Metre">
+                            <Input value={row.metre} onChange={(e) => setRow(box.id, index, { metre: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Gross">
+                            <Input value={row.gross} onChange={(e) => setRow(box.id, index, { gross: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Tare">
+                            <Input value={row.tare} onChange={(e) => setRow(box.id, index, { tare: e.target.value })} />
+                          </PhoneField>
+                          <PhoneField label="Net">
+                            <Input value={row.net} onChange={(e) => setRow(box.id, index, { net: e.target.value })} />
+                          </PhoneField>
+                        </PhoneStrip>
+                      );
+                    })}
+                  </PhoneOnly>
+                )}
                 {box.open && outside && (
-                  <div className="space-y-2 p-3">
+                  <div className="desktop-only space-y-2 p-3">
                     <div className="flex flex-wrap gap-2">
                       <Button type="button" size="sm" variant="outline" onClick={() => { importBox.current = box.id; fileRef.current?.click(); }}>
                         Import Excel
@@ -1011,7 +1106,7 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
                       <Button type="button" size="sm" variant="outline" onClick={() => patchBox(box.id, (current) => ({ ...current, rows: [blankRow()], copied: -1 }))}>
                         Clear
                       </Button>
-                      <span className="self-center text-xs text-muted-foreground">F6 copies the row above. F8 copies. F9 pastes a new row. Net = gross − tare.</span>
+                      <span className="phone-hide-help self-center text-xs text-muted-foreground">F6 copies the row above. F8 copies. F9 pastes a new row. Net = gross − tare.</span>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[980px] border-collapse text-sm">
@@ -1040,7 +1135,12 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
                                   {FABRIC_TYPES.map((name) => <option key={name}>{name}</option>)}
                                 </select>
                               </td>
-                              <td className="p-1"><Input value={row.quality} onChange={(e) => setRow(box.id, index, { quality: e.target.value })} /></td>
+                              <td className="p-1">
+                                <select className={fieldClass} value={row.quality} onChange={(e) => setRow(box.id, index, { quality: e.target.value })}>
+                                  <option value="">Quality</option>
+                                  {uniqueLabels(["PP UL Fabric With UV", ...items.map((item) => item.itemName), ...boxes.flatMap((entry) => entry.rows.map((roll) => roll.quality))]).map((name) => <option key={name}>{name}</option>)}
+                                </select>
+                              </td>
                               <td className="p-1"><Input value={row.metre} onChange={(e) => setRow(box.id, index, { metre: e.target.value })} /></td>
                               <td className="p-1"><Input value={row.gross} onChange={(e) => setRow(box.id, index, { gross: e.target.value })} /></td>
                               <td className="p-1"><Input value={row.tare} onChange={(e) => setRow(box.id, index, { tare: e.target.value })} /></td>
@@ -1072,8 +1172,29 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
                     </Button>
                   </div>
                 )}
+                {!outside && (
+                  <PhoneOnly className="space-y-2 p-3">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void showRolls(box)}>Show rolls</Button>
+                    {box.ticks.map((tick, index) => (
+                      <label key={tick.rollNo} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={tick.ticked}
+                            onChange={(e) => patchBox(box.id, (current) => ({
+                              ...current,
+                              ticks: current.ticks.map((row, i) => (i === index ? { ...row, ticked: e.target.checked } : row)),
+                            }))}
+                          />
+                          {tick.rollNo}
+                        </span>
+                        <span className="tabular-nums">{tick.netWt}</span>
+                      </label>
+                    ))}
+                  </PhoneOnly>
+                )}
                 {box.open && !outside && (
-                  <div className="space-y-2 p-3">
+                  <div className="desktop-only space-y-2 p-3">
                     <Button type="button" size="sm" variant="outline" onClick={() => void showRolls(box)}>Show rolls</Button>
                     {box.ticks.length > 0 && (
                       <div className="overflow-x-auto">
@@ -1125,9 +1246,17 @@ function MrnEntryFormBody({ kind, onSaved, lastSaved }: { kind: MrnFormKind } & 
         </div>
       )}
 
-      <Button type="button" onClick={() => void save()} disabled={busy || (copy.needsDocument && documentNo.trim().length === 0)}>
-        {busy ? "Saving" : "Save inward"}
-      </Button>
+      <div className="hidden md:block">
+        <Button type="button" onClick={() => void save()} disabled={busy || (copy.needsDocument && documentNo.trim().length === 0)}>
+          {busy ? "Saving" : "Save inward"}
+        </Button>
+      </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <Button type="button" className="w-full" onClick={() => void save()} disabled={busy || (copy.needsDocument && documentNo.trim().length === 0)}>
+          {busy ? "Saving" : "Save inward"}
+        </Button>
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
       {lastSaved && <p className="text-sm">Saved inward {lastSaved}. Run Stock Analysis for this company to see the kilograms.</p>}
     </div>
   );

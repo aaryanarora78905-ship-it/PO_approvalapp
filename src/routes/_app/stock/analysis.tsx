@@ -22,6 +22,7 @@ import {
   queryStockAnalysisReport,
   type StockAnalysisReportType,
 } from "@/lib/stock-analysis-api";
+import { DesktopOnly, PhoneOnly } from "@/components/phone-entry";
 
 export const Route = createFileRoute("/_app/stock/analysis")({
   head: () => ({ meta: [{ title: "Stock Analysis — PO Portal" }] }),
@@ -417,7 +418,7 @@ function StockAnalysisPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Stock analysis</h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+          <p className="phone-hide-help mt-1 max-w-3xl text-sm text-muted-foreground">
             Production stock book (RM, SF, FG). Closing is factory-owned warehouse stock. Item wise: expand a row for
             godown book and roll cards (transfer-screen rolls; Despatch until invoice).
           </p>
@@ -660,6 +661,63 @@ function StockAnalysisPage() {
             )}
           </div>
 
+          <PhoneOnly className="space-y-2">
+            {visibleRows.map((row, idx) => {
+              const expand = isItemRow(row, submitted.reportType);
+              const total = isTotalRow(row);
+              const company = row.CompanyName ?? "";
+              const item = row.ItemCode ?? "";
+              const key = `${company}\t${item}`;
+              const isOpen = expanded === key;
+              const closingCol = displayColumns.find((col) => col.toLowerCase() === "cl.factory owned") ?? displayColumns.find((col) => col.toLowerCase().startsWith("cl."));
+              const closing = closingCol ? (row[closingCol] ?? "") : "";
+              return (
+                <div key={`${idx}-${company}-${item}`} className={cn("rounded-xl border border-border bg-card px-3 py-3", total && "bg-muted font-medium")}>
+                  <button
+                    type="button"
+                    className="flex w-full items-start justify-between gap-3 text-left"
+                    onClick={() => expand && toggleExpand(row)}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">{row.ItemName || row.Date || company || "Row"}</span>
+                      <span className="block font-mono text-xs text-muted-foreground">{item || row.MainGroup || ""}</span>
+                    </span>
+                    <span
+                      className="shrink-0 text-right text-sm font-semibold tabular-nums"
+                      onClick={(event) => {
+                        if (!closingCol || !isNumberCell(closingCol, closing)) return;
+                        event.stopPropagation();
+                        setCellPick({
+                          company: !company || company.includes("Total") ? (submitted.companyNames[0] || "") : company,
+                          itemCode: item,
+                          itemName: row.ItemName ?? "",
+                          column: closingCol,
+                          value: closing,
+                          rowDate: isoRowDate(row.Date ?? ""),
+                        });
+                      }}
+                    >
+                      {closing || "—"}
+                      <span className="mt-0.5 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Closing</span>
+                    </span>
+                  </button>
+                  {expand && isOpen && (
+                    <div className="mt-3 border-t border-border pt-3">
+                      <ItemBookDetail
+                        company={company}
+                        itemCode={item}
+                        itemName={row.ItemName ?? ""}
+                        loading={detailQuery.isFetching}
+                        error={detailQuery.error}
+                        data={detailQuery.data}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </PhoneOnly>
+          <DesktopOnly>
           <div className="max-h-[75vh] overflow-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="w-full min-w-[720px] border-collapse text-sm">
               <thead>
@@ -782,6 +840,7 @@ function StockAnalysisPage() {
               </tbody>
             </table>
           </div>
+          </DesktopOnly>
         </div>
       )}
 

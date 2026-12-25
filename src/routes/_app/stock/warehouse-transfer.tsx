@@ -15,6 +15,7 @@ import {
   listWarehouseTransferRolls,
   getWarehouseTransferGodowns,
 } from "@/lib/warehouse-transfer-api";
+import { DesktopOnly, PhoneOnly } from "@/components/phone-entry";
 
 export const Route = createFileRoute("/_app/stock/warehouse-transfer")({
   head: () => ({ meta: [{ title: "Roll transfer — PO Portal" }] }),
@@ -213,7 +214,7 @@ function WarehouseTransferPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Roll Transfer</h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+        <p className="phone-hide-help mt-1 max-w-3xl text-sm text-muted-foreground">
           FrmWareHouseTransferNew. Search rolls between two dates, tick them, and transfer. A move onto Despatch adds the same kilograms there. The roll card stays. Raw material quantity uses Raw material transfer.
         </p>
       </div>
@@ -341,6 +342,28 @@ function WarehouseTransferPage() {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
+          <PhoneOnly className="space-y-2">
+            {rows.map((r) => (
+              <label key={r.rollNo} className="flex items-start gap-3 rounded-xl border border-border bg-card px-3 py-3">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-5 w-5"
+                  checked={selected.has(r.rollNo)}
+                  onChange={() => toggleRoll(r.rollNo)}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-xs">{r.rollNo}</span>
+                  <span className="block text-sm font-medium">{r.itemName || r.itemCode}</span>
+                  <span className="block text-xs text-muted-foreground">{r.quality}</span>
+                </span>
+                <span className="text-right text-sm tabular-nums">
+                  <span className="block font-medium">{r.netWt.toFixed(3)} kg</span>
+                  <span className="block text-xs text-muted-foreground">{r.metre.toFixed(1)} m</span>
+                </span>
+              </label>
+            ))}
+          </PhoneOnly>
+          <DesktopOnly>
           <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="w-full min-w-[720px] border-collapse text-sm">
               <thead>
@@ -376,6 +399,7 @@ function WarehouseTransferPage() {
               </tbody>
             </table>
           </div>
+          </DesktopOnly>
           {rollsQuery.data?.hasMore && (
             <Button type="button" variant="outline" size="sm" onClick={() => setPage((p) => p + 1)}>
               Load more

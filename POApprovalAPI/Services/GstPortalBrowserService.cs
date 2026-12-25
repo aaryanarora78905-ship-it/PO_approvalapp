@@ -1331,15 +1331,23 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
 
     private async Task RemoveSessionAsync(string id)
     {
-        if (!_sessions.TryRemove(id, out var session) || session.Context is null)
+        if (!_sessions.TryRemove(id, out var session))
             return;
-        try
+        if (session.Context is not null)
         {
-            await session.Context.DisposeAsync();
+            try
+            {
+                await session.Context.DisposeAsync();
+            }
+            catch (PlaywrightException)
+            {
+            }
         }
-        catch (PlaywrightException)
-        {
-        }
+
+        // Free the Chrome process once no GST login is waiting. The 512MB live host
+        // cannot keep Chrome and a full-year reco in memory together.
+        if (_sessions.IsEmpty)
+            await ResetBrowserAsync();
     }
 
     private static async Task<string> CaptureCaptchaAsync(IPage page)

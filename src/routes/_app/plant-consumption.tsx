@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes, Cable, ChevronLeft, Cylinder, Factory, Layers, Loader2, ScrollText, Spline } from "lucide-react";
 import { toast } from "sonner";
 import { LaminationPanel, LoomPanel, NeedlePanel } from "@/components/plant-entry/production-panels";
+import { WastageOnlyToggle } from "@/components/plant-entry/wastage-only-toggle";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,7 @@ import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
 import { useWalkApply } from "@/lib/test-walk-bus";
 import { plantAccessDeniedMessage, usePlantAccess } from "@/lib/plant-access-api";
 import { cn } from "@/lib/utils";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 import {
   deletePlantConsumption,
   getPlantCompanies,
@@ -127,6 +129,7 @@ export function PlantConsumptionPage({
   const [fabricTrim, setFabricTrim] = useState("0");
   const [fabricWaste, setFabricWaste] = useState("0");
   const [lumps, setLumps] = useState("0");
+  const [wastageOnly, setWastageOnly] = useState(false);
   const [lines, setLines] = useState<PlantLine[]>([blankLine()]);
   const material = (itemCode: string, grade: string, qty: string): PlantLine => ({ ...blankLine(), itemCode, grade, quality: grade, qty });
   const loadTape = useCallback(() => {
@@ -134,6 +137,7 @@ export function PlantConsumptionPage({
     setEntryDate(walkLoadDate());
     setShift("A");
     setPlant("Tape Plant");
+    setWastageOnly(false);
     setFromWh("Raw Material Godown");
     setToWh("Bobbin Godown");
     setProduct("PP Tapes");
@@ -306,6 +310,7 @@ export function PlantConsumptionPage({
     setFabricTrim("0");
     setFabricWaste("0");
     setLumps("0");
+    setWastageOnly(false);
     setLines([blankLine()]);
     setBuyer("");
     setOrderNo("");
@@ -391,6 +396,18 @@ export function PlantConsumptionPage({
           : "Wait for ERP plant setup to load, then try again.",
       );
       return;
+    }
+    if (wastageOnly) {
+      if (consumption <= 0) {
+        toast.error("Enter the material consumed.");
+        setBusy(false);
+        return;
+      }
+      if (Math.abs(net) > 0.005) {
+        toast.error("Only wastage is produced, so wastage must equal the material consumed.");
+        setBusy(false);
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -626,6 +643,9 @@ export function PlantConsumptionPage({
         <div className="border-b border-border/70 px-4 py-4 md:px-5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">{plant || "Consumption"}</p>
           <h2 className="text-lg font-semibold tracking-tight">{plantHint(plant)}</h2>
+          <div className="mt-4">
+            <WastageOnlyToggle checked={wastageOnly} onChange={setWastageOnly} />
+          </div>
           <div className="mt-4 grid gap-3 md:grid-cols-3 xl:grid-cols-4">
             <Field label="Plant">
               <Pick value={plant} onChange={setPlant} options={plants} placeholder="Plant" />
@@ -633,9 +653,11 @@ export function PlantConsumptionPage({
             <Field label="Plant sub name">
               <Pick value={plantSub} onChange={setPlantSub} options={setup.data?.subs ?? []} placeholder="Sub name" />
             </Field>
+            {!wastageOnly && (
             <Field label="Product name">
               <Pick value={product} onChange={setProduct} options={setup.data?.products ?? []} placeholder="Product" />
             </Field>
+            )}
             <Field label="Sector">
               <Pick value={sector} onChange={setSector} options={lookups.data?.sectors ?? []} placeholder="Sector" />
             </Field>
@@ -696,73 +718,52 @@ export function PlantConsumptionPage({
           </Button>
         </div>
 
-        <div className="space-y-3 border-t border-border/70 p-3 md:hidden">
+        <PhoneOnly className="space-y-3 border-t border-border/70 p-3">
           {lines.map((line, index) => {
             const grades = materialRows.filter((m) => m.quality === line.quality);
             const pp = PP.has(line.quality.trim());
             const qtyLocked = isTape && ((pp && num(line.ppBags) > 0) || (bagWeight > 0 && !pp));
             return (
-              <article key={line.key} className="rounded-xl border border-border bg-background p-3">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">Line {index + 1}</p>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-10 text-muted-foreground"
-                    onClick={() => setLines((rows) => rows.filter((row) => row.key !== line.key))}
-                  >
-                    Remove
-                  </Button>
-                </div>
-                <div className="grid gap-3">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-muted-foreground">Quality</span>
-                    <Pick value={line.quality} onChange={(value) => onQuality(line.key, value)} options={qualities} placeholder="Quality" />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-muted-foreground">Grade</span>
-                    <Pick value={line.grade} onChange={(value) => onGrade(line.key, line.quality, value)} options={grades.map((g) => g.grade)} placeholder="Grade" />
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <span className="text-[11px] font-medium text-muted-foreground">Item code</span>
-                      <p className="mt-1 font-mono text-sm text-muted-foreground">{line.itemCode || "—"}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] font-medium text-muted-foreground">Stock</span>
-                      <p className="mt-1 text-sm font-medium tabular-nums">{money(line.stock)}</p>
-                    </div>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] font-medium text-muted-foreground">Qty</span>
-                      <Input className="text-right" value={line.qty} disabled={qtyLocked} onChange={(e) => patchLine(line.key, { qty: e.target.value })} />
-                    </label>
-                    {isTape ? (
-                      <label className="block space-y-1">
-                        <span className="text-[11px] font-medium text-muted-foreground">{pp ? "PP bag" : "%"}</span>
-                        {pp ? (
-                          <Input
-                            className="text-right"
-                            value={line.ppBags}
-                            onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, ppBags: e.target.value } : row)), true))}
-                          />
-                        ) : (
-                          <Input
-                            className="text-right"
-                            value={line.percent}
-                            onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, percent: e.target.value } : row)), true))}
-                          />
-                        )}
-                      </label>
-                    ) : null}
-                  </div>
-                </div>
-              </article>
+              <PhoneStrip key={line.key} title={`Line ${index + 1}`}>
+                <PhoneField label="Quality" wide>
+                  <Pick value={line.quality} onChange={(value) => onQuality(line.key, value)} options={qualities} placeholder="Quality" />
+                </PhoneField>
+                <PhoneField label="Grade" wide>
+                  <Pick value={line.grade} onChange={(value) => onGrade(line.key, line.quality, value)} options={grades.map((g) => g.grade)} placeholder="Grade" />
+                </PhoneField>
+                <PhoneField label="Item code">
+                  <p className="phone-read font-mono">{line.itemCode || "—"}</p>
+                </PhoneField>
+                <PhoneField label="Stock">
+                  <p className="phone-read">{money(line.stock)}</p>
+                </PhoneField>
+                <PhoneField label="Qty">
+                  <Input className="text-right" value={line.qty} disabled={qtyLocked} onChange={(e) => patchLine(line.key, { qty: e.target.value })} />
+                </PhoneField>
+                {isTape ? (
+                  <PhoneField label={pp ? "PP bag" : "%"}>
+                    {pp ? (
+                      <Input
+                        className="text-right"
+                        value={line.ppBags}
+                        onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, ppBags: e.target.value } : row)), true))}
+                      />
+                    ) : (
+                      <Input
+                        className="text-right"
+                        value={line.percent}
+                        onChange={(e) => setLines((rows) => applyTape(rows.map((row) => (row.key === line.key ? { ...row, percent: e.target.value } : row)), true))}
+                      />
+                    )}
+                  </PhoneField>
+                ) : null}
+              </PhoneStrip>
             );
           })}
-        </div>
+        </PhoneOnly>
 
-        <div className="hidden max-h-[32rem] overflow-auto border-t border-border/70 md:block">
+        <DesktopOnly>
+        <div className="max-h-[32rem] overflow-auto border-t border-border/70">
           <table className="w-full min-w-[880px] border-separate border-spacing-0 text-sm">
             <thead>
               <tr>
@@ -829,6 +830,7 @@ export function PlantConsumptionPage({
             </tbody>
           </table>
         </div>
+        </DesktopOnly>
         <div className="grid gap-3 border-t border-border/70 px-4 py-4 sm:grid-cols-2 xl:grid-cols-3 md:px-5">
             <Field label="Wastage"><Input value={wastage} onChange={(e) => setWastage(e.target.value)} /></Field>
             {showExtra && (
@@ -844,7 +846,7 @@ export function PlantConsumptionPage({
             {isLam && <Field label="Film Triming"><Input value={fabricTrim} onChange={(e) => setFabricTrim(e.target.value)} /></Field>}
             {isLam && <Field label="Fabric Waste"><Input value={fabricWaste} onChange={(e) => setFabricWaste(e.target.value)} /></Field>}
             {isLam && <Field label="Lumps Wastage"><Input value={lumps} onChange={(e) => setLumps(e.target.value)} /></Field>}
-            {(isLam || isLiner) && (
+            {(isLam || isLiner) && !wastageOnly && (
               <Field label="Rolls">
                 <Input value={rollsQuery.isError ? "" : money(rolls)} readOnly />
               </Field>
@@ -854,7 +856,7 @@ export function PlantConsumptionPage({
           <div className="grid flex-1 grid-cols-3 gap-2 sm:gap-3">
             <Stat label="Total consumption" value={money(consumption)} />
             <Stat label="Wastage" value={money(wasteTotal)} />
-            <Stat label="Net production" value={money(net)} />
+            <Stat label="Net production" value={money(wastageOnly ? 0 : net)} />
           </div>
           <div className="hidden flex-wrap items-center gap-2 md:flex">
             {groupSrNo && <span className="text-xs text-muted-foreground">Group {groupSrNo}</span>}

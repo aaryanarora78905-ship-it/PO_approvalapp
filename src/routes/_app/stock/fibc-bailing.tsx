@@ -8,6 +8,7 @@ import { getApiUrl } from "@/lib/api-config";
 import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
 import { useWalkApply } from "@/lib/test-walk-bus";
 import { useAuth } from "@/lib/auth-context";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 
 export const Route = createFileRoute("/_app/stock/fibc-bailing")({
   head: () => ({ meta: [{ title: "FIBC bailing" }] }),
@@ -243,7 +244,7 @@ function FibcBailingPage() {
     <div className="mx-auto max-w-6xl space-y-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">FIBC bailing</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="phone-hide-help mt-1 text-sm text-muted-foreground">
           Bail weight and wastage both leave FIBC WIP. Bags stay in FIBC Bag Godown. Wastage goes to Wastage Godown.
         </p>
       </div>
@@ -292,6 +293,31 @@ function FibcBailingPage() {
           <div className="space-y-1.5"><Label>MRN / store inward no.</Label><Input value={storeInward} onChange={(e) => setStoreInward(e.target.value)} /></div>
         </div>
       )}
+      <PhoneOnly className="space-y-3">
+        {lines.map((line, index) => (
+          <PhoneStrip key={index} title={line.bailNo || `Bail ${index + 1}`}>
+            <PhoneField label="Bail no.">
+              <Input value={line.bailNo} onChange={(e) => patchLine(index, { bailNo: e.target.value })} />
+            </PhoneField>
+            <PhoneField label="Bail pcs">
+              <Input value={line.bailPcs} onChange={(e) => patchLine(index, { bailPcs: e.target.value })} />
+            </PhoneField>
+            <PhoneField label="Bail wt">
+              <Input inputMode="decimal" value={line.bailWt} onChange={(e) => { if (fitsWip(e.target.value, wipKg - (bailKg - Number(line.bailWt || 0)) - Number(wastage || 0))) patchLine(index, { bailWt: e.target.value }); }} />
+            </PhoneField>
+            <PhoneField label="Pallet wt">
+              <Input value={line.palletWt} onChange={(e) => patchLine(index, { palletWt: e.target.value })} />
+            </PhoneField>
+            <PhoneField label="Avg bag wt">
+              <Input value={line.avgBagWt} onChange={(e) => patchLine(index, { avgBagWt: e.target.value })} />
+            </PhoneField>
+            <PhoneField label="Party bail no">
+              <Input value={line.partyBailNo} onChange={(e) => patchLine(index, { partyBailNo: e.target.value })} />
+            </PhoneField>
+          </PhoneStrip>
+        ))}
+      </PhoneOnly>
+      <DesktopOnly>
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left">
@@ -315,6 +341,7 @@ function FibcBailingPage() {
           </tbody>
         </table>
       </div>
+      </DesktopOnly>
       {!inward && (
         <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1.5">
@@ -339,7 +366,7 @@ function FibcBailingPage() {
           </div>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="hidden flex-wrap gap-2 md:flex">
         <Button type="button" variant="outline" onClick={() => setLines((current) => [...current, blankLine(nextBailNo(current[current.length - 1]?.bailNo || ""))])}>Add bail</Button>
         <Button type="button" disabled={busy} onClick={() => void save()}>Post bailing</Button>
         <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm" href={getApiUrl("/api/warehouse-transfer/fibc-bailing/template")}>Download template</a>
@@ -387,6 +414,13 @@ function FibcBailingPage() {
           />
         </label>
       </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" className="flex-1" onClick={() => setLines((current) => [...current, blankLine(nextBailNo(current[current.length - 1]?.bailNo || ""))])}>Add bail</Button>
+          <Button type="button" className="flex-1" disabled={busy} onClick={() => void save()}>Post bailing</Button>
+        </div>
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
       <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-4">
         <div className="space-y-1.5 sm:col-span-4"><p className="text-sm font-medium">Change a saved bail</p></div>
         <div className="space-y-1.5"><Label>Buyer order no.</Label><Input value={editOrder} onChange={(e) => setEditOrder(e.target.value)} /></div>
