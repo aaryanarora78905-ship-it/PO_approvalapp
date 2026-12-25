@@ -45,7 +45,6 @@ type LoomRoll = {
   warpQty: string;
   weftQty: string;
   fg: string;
-  logicGsm: string;
   metre: string;
   gross: string;
   tare: string;
@@ -320,13 +319,9 @@ function calculateLoom(
     const weftQty = round2(net - warpQty);
     row.warpQty = warpQty.toFixed(2);
     row.weftQty = weftQty.toFixed(2);
-    const gpm = round2((net / metre) * 1000);
-    const gsmBase = (master.size * mul) / 100;
-    row.gpm = gpm.toFixed(2);
-    row.actualGsm = (gsmBase > 0 ? round2(gpm / gsmBase) : 0).toFixed(2);
-    const req = num(row.gsm);
-    const ratio = req > 0 ? num(row.actualGsm) / req : 0;
-    row.logicGsm = ratio < 1.05 && ratio > 0.95 ? "0" : "1";
+    const filled = fillLoomActuals(row, masters);
+    row.gpm = filled.gpm;
+    row.actualGsm = filled.actualGsm;
     consumed.set("Loom WIP", round2((consumed.get("Loom WIP") ?? 0) + net));
   }
   if (wastage > 0) consumed.set("Loom WIP", round2((consumed.get("Loom WIP") ?? 0) + wastage));
@@ -365,6 +360,27 @@ function previewRollNos(rolls: LoomRoll[], next: string) {
   return map;
 }
 
+function fillLoomActuals(row: LoomRoll, masters: LoomMaster[]): LoomRoll {
+  const metre = num(row.metre);
+  const net = num(row.net);
+  if (metre <= 0 || net <= 0) return { ...row, gpm: "", actualGsm: "" };
+  const master = allocation(row.loom, masters);
+  const mul = master.tube ? 2 : 1;
+  const gpm = round2((net / metre) * 1000);
+  const gsmBase = (master.size * mul) / 100;
+  return {
+    ...row,
+    gpm: gpm.toFixed(2),
+    actualGsm: (gsmBase > 0 ? round2(gpm / gsmBase) : 0).toFixed(2),
+  };
+}
+
+function loomLogic(actualGsm: string, reqGsm: string) {
+  const req = num(reqGsm);
+  const ratio = req > 0 ? num(actualGsm) / req : 0;
+  return ratio < 1.05 && ratio > 0.95 ? 0 : 1;
+}
+
 function walkLoomRolls(masters: LoomMaster[]): LoomRoll[] {
   return Array.from({ length: 20 }, () => {
     const row = loomRoll("1", masters);
@@ -374,7 +390,7 @@ function walkLoomRolls(masters: LoomMaster[]): LoomRoll[] {
     row.tare = "5";
     row.metre = "1000";
     row.cover = "0";
-    return row;
+    return fillLoomActuals(row, masters);
   });
 }
 
@@ -386,7 +402,6 @@ function loomRoll(loom = "", masters: LoomMaster[] = []): LoomRoll {
     rollNo: "",
     warpQty: "",
     weftQty: "",
-    logicGsm: row.gsm,
     metre: "",
     gross: "",
     tare: "2",
@@ -580,7 +595,6 @@ export function LoomPanel({
           next.quality = filled.quality;
           next.mesh = filled.mesh;
           next.gsm = filled.gsm;
-          next.logicGsm = filled.gsm;
           next.sector = filled.sector;
           next.party = filled.party;
           next.order = filled.order;
@@ -593,6 +607,9 @@ export function LoomPanel({
         if ("gross" in patch || "tare" in patch || "cover" in patch) {
           const net = Math.max(0, num(next.gross) - num(next.tare) - num(next.cover));
           next.net = net ? net.toFixed(2) : "";
+        }
+        if (patch.loom || "metre" in patch || "gross" in patch || "tare" in patch || "cover" in patch || "net" in patch) {
+          return fillLoomActuals(next, masters);
         }
         return next;
       }),
@@ -702,7 +719,7 @@ export function LoomPanel({
           warpName: "Loom WIP",
           weftName: "Loom WIP",
           fgCode: row.fg,
-          logic: Number(row.logicGsm) || 0,
+          logic: loomLogic(row.actualGsm, row.gsm),
         })),
         wastageKg: num(wastage),
         wastageBobbin: "",
@@ -859,9 +876,6 @@ export function LoomPanel({
                 <PhoneField label="Actual GSM">
                   <ReadNum value={row.actualGsm} warn={warn} full />
                 </PhoneField>
-                <PhoneField label="Logic GSM">
-                  <Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} full />
-                </PhoneField>
                 <PhoneField label="Party" wide>
                   <Input value={row.party} onChange={(e) => patchRoll(row.key, { party: e.target.value })} />
                 </PhoneField>
@@ -888,12 +902,12 @@ export function LoomPanel({
                   <th className={groupTh()} colSpan={5}>Weight</th>
                   <th className={groupTh()} colSpan={3}>Actual</th>
                   <th className={groupTh()} colSpan={2}>Order</th>
-                  <th className={groupTh()} colSpan={3}>Consumed item</th>
+                  <th className={groupTh()} colSpan={2}>Consumed item</th>
                   <th className={groupTh()} />
                 </tr>
                 <tr>
-                  {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Consumed item", "FG code", "Logic GSM", ""].map((label) => (
-                    <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM", "Logic GSM"].includes(label) ? "right" : "left")}>{label}</th>
+                  {["Loom no", "Roll no", "Quality", "Mesh", "Req GSM", "Sector", "Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Remarks", "Party name", "Marketing inv. no.", "Consumed item", "FG code", ""].map((label) => (
+                    <th key={label || "x"} className={th(["Metre", "Gross wt", "Tare wt", "Cover wt", "Net wt", "Actual GPM", "Actual GSM", "Req GSM"].includes(label) ? "right" : "left")}>{label}</th>
                   ))}
                 </tr>
               </thead>
@@ -933,7 +947,6 @@ export function LoomPanel({
                           onChange={(fg) => patchRoll(row.key, { fg })}
                         />
                       </td>
-                      <td className="px-2 py-2"><Num value={row.logicGsm} onChange={(logicGsm) => patchRoll(row.key, { logicGsm })} /></td>
                       <td className="px-2 py-2 text-right">
                         <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-muted-foreground" disabled={rolls.length <= 1} onClick={() => setRolls((rows) => (rows.length <= 1 ? rows : rows.filter((item) => item.key !== row.key)))}>Remove</Button>
                       </td>
@@ -1092,7 +1105,6 @@ function seedLoomRecent(date: string, shift: string): LoomSaved[] {
   roll.weftQty = "78.00";
   roll.gpm = "125.07";
   roll.actualGsm = "69.48";
-  roll.logicGsm = "1";
   return [{ id: "L-earlier", date, shift, loom: "18", rolls: 1, net: 187.6, bobbin: 187.6, snapshot: [roll] }];
 }
 

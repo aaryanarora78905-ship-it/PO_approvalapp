@@ -1237,6 +1237,8 @@ END";
     /// Journal and debit-note vouchers carry the reversals. Reading them from the voucher
     /// tables avoids the full GST summary. A later net combines a reversal with the purchase
     /// that has the same bill number, date, and GSTIN.
+    /// Debit-note GST stays on the item rows when those rows carry tax. When they do not,
+    /// the saved Debit Note tax grid for that debit note number is used instead.
     /// </summary>
     private static async Task<List<ErpLine>> LoadAdjustmentVouchersAsync(
         SqlConnection connection,
@@ -1321,10 +1323,10 @@ SELECT
     d.billDate AS BillDate,
     d.PartyName AS Party,
     LTRIM(RTRIM(ISNULL(lm.NewGSTNo, ''))) AS Gstin,
-    -ISNULL(i.Cgst, 0) AS Cgst,
-    -ISNULL(i.Sgst, 0) AS Sgst,
-    -ISNULL(i.Igst, 0) AS Igst,
-    -ISNULL(i.Taxable, 0) AS Taxable,
+    -CASE WHEN itemGst.HasGst = 1 THEN ISNULL(i.Cgst, 0) ELSE ISNULL(g.Cgst, 0) END AS Cgst,
+    -CASE WHEN itemGst.HasGst = 1 THEN ISNULL(i.Sgst, 0) ELSE ISNULL(g.Sgst, 0) END AS Sgst,
+    -CASE WHEN itemGst.HasGst = 1 THEN ISNULL(i.Igst, 0) ELSE ISNULL(g.Igst, 0) END AS Igst,
+    -CASE WHEN itemGst.HasGst = 1 THEN ISNULL(i.Taxable, 0) ELSE ISNULL(d.Basic, 0) END AS Taxable,
     CONVERT(decimal(18, 2), 0) AS FreightGst,
     'DebitNote' AS Source,
     0 AS Late
@@ -1341,6 +1343,23 @@ LEFT JOIN (
     WHERE CompanyName = @Company
     GROUP BY CompanyName, DebitNoteNumber
 ) i ON i.CompanyName = d.CompanyName AND i.DebitNoteNumber = d.DebitNoteNumber
+LEFT JOIN (
+    SELECT CompanyName, Debitnotenumber AS DebitNoteNumber,
+           SUM(CASE WHEN TaxledgerName LIKE '%CGST%' THEN ISNULL(Amount, 0) ELSE 0 END) AS Cgst,
+           SUM(CASE WHEN TaxledgerName LIKE '%SGST%' THEN ISNULL(Amount, 0) ELSE 0 END) AS Sgst,
+           SUM(CASE WHEN TaxledgerName LIKE '%IGST%' THEN ISNULL(Amount, 0) ELSE 0 END) AS Igst
+    FROM purchaseVoucherTax WITH (NOLOCK)
+    WHERE CompanyName = @Company
+      AND TypeTransaction = 'Debit Note'
+      AND ISNULL(LTRIM(RTRIM(Debitnotenumber)), '') <> ''
+    GROUP BY CompanyName, Debitnotenumber
+) g ON g.CompanyName = d.CompanyName AND g.DebitNoteNumber = d.DebitNoteNumber
+CROSS APPLY (
+    SELECT CASE
+        WHEN (ABS(ISNULL(i.Cgst, 0)) > 0.005 AND ABS(ISNULL(i.Sgst, 0)) > 0.005)
+          OR (ABS(ISNULL(i.Igst, 0)) > 0.005 AND ABS(ISNULL(i.Cgst, 0)) <= 0.005 AND ABS(ISNULL(i.Sgst, 0)) <= 0.005)
+        THEN 1 ELSE 0 END AS HasGst
+) itemGst
 WHERE d.CompanyName = @Company
   AND d.sysdate >= @From AND d.sysdate < @ToExclusive;
 """;
