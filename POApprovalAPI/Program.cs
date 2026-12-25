@@ -54,6 +54,12 @@ builder.Configuration["ConnectionStrings:LoginEntryConnection"] = loginConnectio
 builder.Configuration["ConnectionStrings:ProductionConnection"] = productionConnection;
 builder.Configuration["ConnectionStrings:PayrollLoginEntryConnection"] = payrollLoginConnection;
 
+var loomWipUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+    ?? builder.Configuration["urls"]
+    ?? builder.Configuration["applicationUrl"]
+    ?? "";
+LoomWip.Configure(defaultConnection, loomWipUrls);
+
 QuestPDF.Settings.License = LicenseType.Community;
 
 builder.Services.AddControllers()

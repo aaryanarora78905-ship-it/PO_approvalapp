@@ -17,6 +17,7 @@ import {
   type ItemWarehouseTransferRow,
 } from "@/lib/item-warehouse-transfer-api";
 import { DesktopOnly, PhoneOnly } from "@/components/phone-entry";
+import { isTestApiBase } from "@/lib/api-config";
 
 export const Route = createFileRoute("/_app/stock/warehouse-item-transfer")({
   head: () => ({ meta: [{ title: "Item warehouse transfer — PO Portal" }] }),
@@ -246,7 +247,7 @@ function ItemWarehouseTransferPage() {
             ))}
           </select>
         </div>
-        {fromGodown === "Bobbin Godown" && toGodown === "Loom Godown" ? (
+        {isTestApiBase() && fromGodown === "Bobbin Godown" && toGodown === "Loom Godown" ? (
           <p className="text-sm text-muted-foreground md:col-span-2">
             Tape moved to Loom Godown becomes Loom WIP. Loom and needle consume Loom WIP.
           </p>

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { WALK_COMPANY, walkLoadFrom, walkLoadReportType, walkLoadTo } from "@/lib/test-walk";
+import { isTestApiBase } from "@/lib/api-config";
 import { useWalkApply } from "@/lib/test-walk-bus";
 import {
   formatKg,
@@ -455,7 +456,8 @@ function StockAnalysisPage() {
               <p>
                 Lamination is production and consumption. The unlaminated item is consumed. The laminated item is
                 produced. A roll sent to the FIBC or small-bag godown is Warehouse Transfer Out. The FIBC WIP or
-                Small Bags WIP that arrives is Warehouse Transfer In. Tape that becomes Loom WIP is the same pair.
+                Small Bags WIP that arrives is Warehouse Transfer In.
+                {isTestApiBase() ? " Tape that becomes Loom WIP is the same pair." : ""}
                 Loom, needle, lamination and bailing stay production and consumption.
               </p>
               <p>

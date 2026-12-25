@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth-context";
 import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
 import { useWalkApply } from "@/lib/test-walk-bus";
 import { plantAccessDeniedMessage, usePlantAccess } from "@/lib/plant-access-api";
+import { isTestApiBase } from "@/lib/api-config";
 import { cn } from "@/lib/utils";
 import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 import {
@@ -44,7 +45,7 @@ const EMPTY_MATERIALS: PlantMaterial[] = [];
 const DEFAULT_UNIT = "Plastene India Limited (Unit -II)";
 
 const PRODUCTION_TILES: { id: Exclude<EntryFamily, "consumption">; label: string; hint: string; icon: ComponentType<{ className?: string }> }[] = [
-  { id: "loom", label: "Loom", hint: "Rolls and Loom WIP", icon: Factory },
+  { id: "loom", label: "Loom", hint: isTestApiBase() ? "Rolls and Loom WIP" : "Rolls and bobbins", icon: Factory },
   { id: "needle", label: "Needle loom", hint: "Webbing rolls", icon: Cable },
   { id: "lam-rolls", label: "Lamination rolls", hint: "Unlaminated to laminated", icon: Layers },
 ];

@@ -4,6 +4,7 @@ import { LoomAllocationPage } from "@/routes/_app/loom-allocation";
 import { LoomReportPage } from "@/routes/_app/loom-report";
 import { PlantConsumptionPage } from "@/routes/_app/plant-consumption";
 import { plantAccessDeniedMessage, usePlantAccess } from "@/lib/plant-access-api";
+import { isTestApiBase } from "@/lib/api-config";
 import { cn } from "@/lib/utils";
 
 type PlantReportTab = "loom" | "allocation" | "tape";
@@ -108,7 +109,9 @@ function PlantReportsPage() {
                 : "Production admin view — ERP register across all units, plus entry for units you can save."
               : tab === "tape"
                 ? "Tape plant consumption from ERP plantmaster allocation — saves to TapePlantConsumption with warehouse and stock journal."
-                : "Loom entry for units you can access — rolls save to MISLOOMProductionEntryNew and consume Loom WIP."}
+                : isTestApiBase()
+                  ? "Loom entry for units you can access — rolls save to MISLOOMProductionEntryNew and consume Loom WIP."
+                  : "Loom entry for units you can access — rolls save to MISLOOMProductionEntryNew and consume the allocated bobbins."}
         </p>
       </div>
 

@@ -13,9 +13,26 @@ internal static class LoomWip
     internal const string Godown = "Loom Godown";
     internal const string Plant = "Loom Plant";
 
+    /// <summary>
+    /// Loom WIP runs only on the SQLTEST API listening on port 6004.
+    /// Live keeps the original bobbin stock flow.
+    /// </summary>
+    internal static bool Enabled { get; private set; }
+
+    internal static void Configure(string? connection, string? urls)
+    {
+        var testDb = !string.IsNullOrWhiteSpace(connection)
+            && connection.Contains("SQLTEST", StringComparison.OrdinalIgnoreCase);
+        var testPort = !string.IsNullOrWhiteSpace(urls)
+            && urls.Contains("6004", StringComparison.OrdinalIgnoreCase);
+        Enabled = testDb && testPort;
+    }
+
     internal static async Task<(string Code, string Name)> EnsureItemAsync(
         SqlConnection connection, SqlTransaction? tx, string company, CancellationToken ct)
     {
+        if (!Enabled)
+            throw new InvalidOperationException("Loom WIP is only used on the test API.");
         var existing = await FindItemAsync(connection, tx, company, ct);
         if (existing.Code.Length > 0)
         {
@@ -58,6 +75,7 @@ internal static class LoomWip
     internal static async Task ConvertLooseTapeAsync(
         SqlConnection connection, SqlTransaction tx, string company, DateTime onDate, CancellationToken ct)
     {
+        if (!Enabled) return;
         var wip = await EnsureItemAsync(connection, tx, company, ct);
         var loose = new List<(string Code, string Name, decimal Qty)>();
         await using (var cmd = new SqlCommand("""

@@ -78,8 +78,11 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
                 await RemoveSessionAsync(session.Id);
             if (ex is OperationCanceledException or TimeoutException or PlaywrightException)
             {
+                _logger.LogWarning(ex, "GST login page did not open.");
                 await ResetBrowserAsync();
-                throw new InvalidOperationException("GST browser did not finish opening the login page. Fetch from GST again.", ex);
+                throw new InvalidOperationException(
+                    "GST browser did not finish opening the login page. " + TrimLaunchError(ex.Message),
+                    ex);
             }
             throw;
         }
@@ -368,12 +371,15 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         var credential = session.RemainingCredentials.Dequeue();
         session.Credential = credential;
         var browser = await GetBrowserAsync(ct);
+        var linuxHost = OperatingSystem.IsLinux();
         session.Context = await browser.NewContextAsync(new BrowserNewContextOptions
         {
             AcceptDownloads = true,
             IgnoreHTTPSErrors = false,
             Locale = "en-IN",
-            ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
+            ViewportSize = linuxHost
+                ? new ViewportSize { Width = 1280, Height = 800 }
+                : new ViewportSize { Width = 1440, Height = 900 },
             UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         });
         await session.Context.AddInitScriptAsync(
@@ -382,11 +388,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         session.Page.SetDefaultTimeout(30_000);
         session.Gstin = credential.Gstin;
 
-        await session.Page.GotoAsync(LoginUrl, new PageGotoOptions
-        {
-            WaitUntil = WaitUntilState.DOMContentLoaded,
-            Timeout = 60_000
-        }).WaitAsync(ct);
+        await OpenLoginPageAsync(session.Page, ct);
         await session.Page.Locator("#username").FillAsync(credential.Login);
         await session.Page.Locator("#user_pass").FillAsync(credential.Password);
         await session.Page.WaitForTimeoutAsync(600);
@@ -1194,6 +1196,12 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             }
 
             LinuxVirtualDisplay.Ensure();
+            if (OperatingSystem.IsLinux())
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
             _playwright ??= await Playwright.CreateAsync();
             var errors = new List<string>();
             foreach (var options in GstBrowserLaunchAttempts())
@@ -1257,7 +1265,15 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
             "--disable-dev-shm-usage",
-            "--disable-gpu"
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-default-apps",
+            "--no-first-run",
+            "--mute-audio",
+            "--renderer-process-limit=2",
+            "--window-size=1280,800"
         };
 
         if (!OperatingSystem.IsLinux())
@@ -1349,6 +1365,32 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         // cannot keep Chrome and a full-year reco in memory together.
         if (_sessions.IsEmpty)
             await ResetBrowserAsync();
+    }
+
+    private static async Task OpenLoginPageAsync(IPage page, CancellationToken ct)
+    {
+        await page.GotoAsync(LoginUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded,
+            Timeout = 60_000
+        }).WaitAsync(ct);
+
+        try
+        {
+            await page.Locator("#username").WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = 30_000
+            });
+        }
+        catch (Exception ex) when (ex is TimeoutException or PlaywrightException)
+        {
+            var title = "";
+            try { title = await page.TitleAsync(); }
+            catch (PlaywrightException) { }
+            throw new PlaywrightException(
+                "GST login fields did not appear. url=" + page.Url + " title=" + title + ". " + ex.Message);
+        }
     }
 
     private static async Task<string> CaptureCaptchaAsync(IPage page)
