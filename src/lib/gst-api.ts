@@ -14,6 +14,14 @@ export interface GstDocumentSeries {
   voucherTypes: string[];
   firstDate: string;
   lastDate: string;
+  /** Every serial from first to last; gaps (cancelled) included. Null when the series has no running serial. */
+  numbers?: GstDocumentNumber[] | null;
+}
+
+export interface GstDocumentNumber {
+  docNo: string;
+  serial: number;
+  cancelled: boolean;
 }
 
 export interface GstDocumentSummary {
@@ -351,6 +359,39 @@ export interface Gstr1Report {
   salesRegister: Gstr1SalesRegisterRow[] | null;
   trialBalance: Gstr1TrialBalanceRow[] | null;
   ledgerRecon: Gstr1LedgerReconRow[] | null;
+  /** Line-level HSN working: invoices first, then credit / debit notes (editable). */
+  hsnLines: Gstr1HsnLine[] | null;
+  prevDocsFrom?: string | null;
+  prevDocs?: GstDocumentSeries[] | null;
+}
+
+/** Signed like the return (credit notes negative); billAmount, tcs, otherCharges on the first line of a document. */
+export interface Gstr1HsnLine {
+  /** company|erpNoteNo|rowNum for note lines; empty for invoice lines. */
+  key: string;
+  editable: boolean;
+  overridden: boolean;
+  company: string;
+  hsn: string;
+  /** HSN of the original invoice, offered as a one-click fill for blank note lines. */
+  suggestedHsn: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  salesLedger: string;
+  commodity: string;
+  description: string;
+  rowNum: number;
+  uqc: string;
+  quantity: number;
+  billAmount: number;
+  taxable: number;
+  gstHead: string;
+  rate: number;
+  igst: number;
+  cgst: number;
+  sgst: number;
+  tcs: number;
+  otherCharges: number;
 }
 
 /** Invoice line; grossAmount, tcs and otherCharges are carried on the first line of each invoice only. */
@@ -428,6 +469,28 @@ async function readJson<T>(response: Response, fallback: string): Promise<T> {
   return payload;
 }
 
+export type HsnOverrideField = "hsn" | "description" | "uqc" | "qty" | "reset";
+
+/** Saves one field of a credit / debit note line; an empty value clears that field, "reset" clears the line. */
+export async function saveHsnLineOverride(key: string, field: HsnOverrideField, value: string): Promise<void> {
+  const response = await fetch(getApiUrl("/api/Gst/hsn/override"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, field, value }),
+  });
+  await readJson<{ ok: boolean }>(response, "Failed to save HSN override");
+}
+
+/** Remembered ≤30-char GST description for an HSN; empty description clears it. */
+export async function saveHsnDescription(hsn: string, description: string): Promise<void> {
+  const response = await fetch(getApiUrl("/api/Gst/hsn/description"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hsn, description }),
+  });
+  await readJson<{ ok: boolean }>(response, "Failed to save HSN description");
+}
+
 export async function getIcegateStatus(): Promise<IcegateStatus> {
   return readJson<IcegateStatus>(await fetch(getApiUrl("/api/Gst/icegate")), "Failed to load ICEGATE uploads");
 }
@@ -437,6 +500,44 @@ export async function uploadIcegateFile(file: File): Promise<{ upload: IcegateUp
   body.append("file", file);
   const response = await fetch(getApiUrl("/api/Gst/icegate"), { method: "POST", body });
   return readJson(response, "ICEGATE upload failed");
+}
+
+export interface IcegateFetchProgress {
+  running: boolean;
+  total: number;
+  completed: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  currentSb: string;
+  message: string;
+  lastError: string | null;
+  startedAtUtc: string | null;
+  finishedAtUtc: string | null;
+}
+
+export async function fetchIcegateFromErp(
+  from: string,
+  to: string,
+  company: string,
+  includeUnapproved: boolean,
+  force = false,
+): Promise<IcegateFetchProgress> {
+  const params = new URLSearchParams({ from, to, includeUnapproved: String(includeUnapproved) });
+  if (company) params.set("company", company);
+  if (force) params.set("force", "true");
+  const response = await fetch(getApiUrl(`/api/Gst/icegate/fetch?${params}`), { method: "POST" });
+  return readJson<IcegateFetchProgress>(response, "Failed to start ICEGATE fetch");
+}
+
+export async function getIcegateFetchStatus(): Promise<IcegateFetchProgress> {
+  const response = await fetch(getApiUrl("/api/Gst/icegate/fetch/status"));
+  return readJson<IcegateFetchProgress>(response, "Failed to load ICEGATE fetch status");
+}
+
+export async function cancelIcegateFetch(): Promise<IcegateFetchProgress> {
+  const response = await fetch(getApiUrl("/api/Gst/icegate/fetch/cancel"), { method: "POST" });
+  return readJson<IcegateFetchProgress>(response, "Failed to cancel ICEGATE fetch");
 }
 
 export async function deleteIcegateUpload(id: string): Promise<IcegateStatus> {

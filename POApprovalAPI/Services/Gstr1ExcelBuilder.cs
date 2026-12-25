@@ -13,6 +13,7 @@ internal static class Gstr1ExcelBuilder
 {
     private static readonly XLColor TitleFill = XLColor.FromHtml("#1F6FB2");
     private static readonly XLColor HeaderFill = XLColor.FromHtml("#F8CBAD");
+    private static readonly XLColor BlueWorkingFill = XLColor.FromHtml("#00B0F0");
     private static readonly XLColor ExtraFill = XLColor.FromHtml("#D9D9D9");
     private static readonly XLColor SummaryFill = XLColor.FromHtml("#DDEBF7");
 
@@ -20,29 +21,21 @@ internal static class Gstr1ExcelBuilder
     {
         using var wb = new XLWorkbook();
 
-        var b2bInvoices = r.B2b.GroupBy(x => (x.Company, x.ErpInvoiceNo)).ToList();
-        Sheet(wb, "b2b,sez,de", "Summary For B2B, SEZ, DE (4A, 4B, 6B, 6C)",
-            [
-                ("No. of Recipients", r.B2b.Select(x => x.Gstin).Distinct().Count()),
-                ("No. of Invoices", b2bInvoices.Count),
-                ("Total Invoice Value", b2bInvoices.Sum(g => g.First().InvoiceValue)),
-                ("Total Taxable Value", r.B2b.Sum(x => x.Taxable)),
-                ("Total Cess", 0m),
-                ("Total TCS", r.B2b.Sum(x => x.Tcs)),
-                ("Total Other Charges", r.B2b.Sum(x => x.OtherCharges)),
-            ],
-            ["GSTIN/UIN of Recipient", "Receiver Name", "Invoice Number", "Invoice date", "Invoice Value", "Place Of Supply",
-             "Reverse Charge", "Applicable % of Tax Rate", "Invoice Type", "E-Commerce GSTIN", "Rate", "Taxable Value", "Cess Amount"],
-            ["Integrated Tax", "Central Tax", "State/UT Tax", "TCS", "Other Charges (Freight + Insurance)", "Company", "ERP Invoice No", "Approved"],
-            r.B2b.Select(x => new object?[]
-            {
-                x.VoucherType, x.SalesLedger,
-                x.Gstin, x.ReceiverName, x.InvoiceNo, Date(x.InvoiceDate), x.InvoiceValue, x.PlaceOfSupply, x.ReverseCharge, null,
-                x.InvoiceType, null, x.Rate, x.Taxable, x.Cess,
-                x.Igst, x.Cgst, x.Sgst, x.Tcs, x.OtherCharges, x.Company, x.ErpInvoiceNo, YesNo(x.Approved),
-            }),
-            ["Voucher Type", "Sales Ledger"]);
+        // Main sheets in the exact order of the GSTR-1 working file.
+        SummarySheet(wb, r);
+        BuildB2bWorkingSheet(wb, r.B2b);
+        BuildCdnrWorkingSheet(wb, r.Cdnr);
+        BuildExpWorkingSheet(wb, r.Exp);
+        BuildHsnWorkingSheet(wb, r.HsnLines ?? []);
+        BuildHsnPivotSheet(wb, "HSN B2B Pivot", r.HsnB2b);
+        BuildHsnPivotSheet(wb, "HSN B2C Pivot", r.HsnB2c);
+        SalesRegisterSheet(wb, r.SalesRegister ?? []);
+        LedgerReconSheet(wb, r);
+        TrialBalanceSheet(wb, r);
 
+        BuildDocSheet(wb, r);
+
+        // Additional GSTR-1 portal sheets & diagnostics
         var b2clInvoices = r.B2cl.GroupBy(x => (x.Company, x.ErpInvoiceNo)).ToList();
         Sheet(wb, "b2cl", "Summary For B2CL (5)",
             [
@@ -72,26 +65,6 @@ internal static class Gstr1ExcelBuilder
                 x.Type, x.PlaceOfSupply, null, x.Rate, x.Taxable, x.Cess, null, x.Igst, x.Cgst, x.Sgst, x.Documents,
             }));
 
-        var cdnrNotes = r.Cdnr.GroupBy(x => (x.Company, x.ErpNoteNo)).ToList();
-        Sheet(wb, "cdnr", "Summary For CDNR (9B)",
-            [
-                ("No. of Recipients", r.Cdnr.Select(x => x.Gstin).Distinct().Count()),
-                ("No. of Notes", cdnrNotes.Count),
-                ("Total Note Value", cdnrNotes.Sum(g => g.First().NoteValue)),
-                ("Total Taxable Value", r.Cdnr.Sum(x => x.Taxable)),
-                ("Total Cess", 0m),
-            ],
-            ["GSTIN/UIN of Recipient", "Receiver Name", "Note Number", "Note Date", "Note Type", "Place Of Supply",
-             "Reverse Charge", "Note Supply Type", "Note Value", "Applicable % of Tax Rate", "Rate", "Taxable Value", "Cess Amount"],
-            ["Integrated Tax", "Central Tax", "State/UT Tax", "Original Invoice No", "Original Invoice Date", "Company",
-             "ERP Note No", "ERP Note Type", "Approved"],
-            r.Cdnr.Select(x => new object?[]
-            {
-                x.Gstin, x.ReceiverName, x.NoteNo, Date(x.NoteDate), x.NoteType, x.PlaceOfSupply, x.ReverseCharge, x.SupplyType,
-                x.NoteValue, null, x.Rate, x.Taxable, x.Cess,
-                x.Igst, x.Cgst, x.Sgst, x.OriginalInvoiceNo, Date(x.OriginalInvoiceDate), x.Company, x.ErpNoteNo, x.ErpType, YesNo(x.Approved),
-            }));
-
         var cdnurNotes = r.Cdnur.GroupBy(x => (x.Company, x.ErpNoteNo)).ToList();
         Sheet(wb, "cdnur", "Summary For CDNUR (9B)",
             [
@@ -109,28 +82,15 @@ internal static class Gstr1ExcelBuilder
                 x.Igst, x.ReceiverName, x.OriginalInvoiceNo, Date(x.OriginalInvoiceDate), x.Company, x.ErpNoteNo, x.ErpType, YesNo(x.Approved),
             }));
 
-        var expInvoices = r.Exp.GroupBy(x => (x.Company, x.ErpInvoiceNo)).ToList();
-        Sheet(wb, "exp", "Summary For EXP (6)",
+        Sheet(wb, "exemp", "Summary For Nil rated, exempted and non GST outward supplies (8)",
             [
-                ("No. of Invoices", expInvoices.Count),
-                ("Total Invoice Value", expInvoices.Sum(g => g.First().InvoiceValue)),
-                ("No. of Shipping Bill", expInvoices.Select(g => g.First().ShippingBillNo).Where(s => s.Length > 0).Distinct().Count()),
-                ("Total Taxable Value", r.Exp.Sum(x => x.Taxable)),
-                ("Total Cess", 0m),
+                ("Total Nil Rated Supplies", r.Nil.Sum(x => x.NilRated)),
+                ("Total Exempted Supplies", r.Nil.Sum(x => x.Exempted)),
+                ("Total Non-GST Supplies", r.Nil.Sum(x => x.NonGst)),
             ],
-            ["Export Type", "Invoice Number", "Invoice date", "Invoice Value", "Port Code", "Shipping Bill Number",
-             "Shipping Bill Date", "Rate", "Taxable Value", "Cess Amount"],
-            ["Integrated Tax", "Receiver Name", "Company", "ERP Invoice No", "ERP Voucher Type", "Approved",
-             "FOB Value (ICEGATE)", "EGM No", "EGM Date", "ICEGATE Invoice No", "ICEGATE Invoice Date", "IGST Paid (ICEGATE)",
-             "ICEGATE Match", "ICEGATE Differences", "Port/SB from ICEGATE"],
-            r.Exp.Select(x => new object?[]
-            {
-                x.ExportType, x.InvoiceNo, Date(x.InvoiceDate), x.InvoiceValue, x.PortCode, x.ShippingBillNo,
-                Date(x.ShippingBillDate), x.Rate, x.Taxable, x.Cess,
-                x.Igst, x.ReceiverName, x.Company, x.ErpInvoiceNo, x.VoucherType, YesNo(x.Approved),
-                x.Fob, x.EgmNo, x.EgmDate, x.IcegateInvoiceNo, x.IcegateInvoiceDate, x.IcegateIgst,
-                x.IcegateStatus, x.IcegateNote, x.FilledFromIcegate ? "Y" : "",
-            }));
+            ["Description", "Nil Rated Supplies", "Exempted(other than nil rated/non GST supply)", "Non-GST Supplies"],
+            [],
+            r.Nil.Select(x => new object?[] { x.Description, x.NilRated, x.Exempted, x.NonGst }));
 
         if (r.Icegate is { NotInErp.Count: > 0 } ice)
             Sheet(wb, "icegate-not-in-erp", "ICEGATE shipping bills with no ERP export invoice in this period",
@@ -144,36 +104,6 @@ internal static class Gstr1ExcelBuilder
                     x.Fob, x.IgstPaid, x.EgmNo, x.EgmDate,
                 }));
 
-        Sheet(wb, "exemp", "Summary For Nil rated, exempted and non GST outward supplies (8)",
-            [
-                ("Total Nil Rated Supplies", r.Nil.Sum(x => x.NilRated)),
-                ("Total Exempted Supplies", r.Nil.Sum(x => x.Exempted)),
-                ("Total Non-GST Supplies", r.Nil.Sum(x => x.NonGst)),
-            ],
-            ["Description", "Nil Rated Supplies", "Exempted(other than nil rated/non GST supply)", "Non-GST Supplies"],
-            [],
-            r.Nil.Select(x => new object?[] { x.Description, x.NilRated, x.Exempted, x.NonGst }));
-
-        HsnSheet(wb, "hsn(b2b)", "Summary For HSN(12) — B2B", r.HsnB2b);
-        HsnSheet(wb, "hsn(b2c)", "Summary For HSN(12) — B2C", r.HsnB2c);
-        HsnSummarySheet(wb, r.HsnSummary ?? []);
-        SalesRegisterSheet(wb, r.SalesRegister ?? []);
-        TrialBalanceSheet(wb, r);
-        LedgerReconSheet(wb, r);
-
-        Sheet(wb, "docs", "Summary of documents issued during the tax period (13)",
-            [
-                ("Total Number", r.Docs.Sum(x => x.TotalNumber)),
-                ("Total Cancelled", r.Docs.Sum(x => x.Cancelled)),
-            ],
-            ["Nature of Document", "Sr. No. From", "Sr. No. To", "Total Number", "Cancelled"],
-            ["Company", "Series", "Net Issued"],
-            r.Docs.Select(x => new object?[]
-            {
-                x.Nature, x.FromNo, x.ToNo, x.TotalNumber, x.Cancelled, x.Company, x.Series, x.NetIssued,
-            }));
-
-        SummarySheet(wb, r);
         ExceptionsSheet(wb, r);
 
         using var stream = new MemoryStream();
@@ -181,59 +111,140 @@ internal static class Gstr1ExcelBuilder
         return stream.ToArray();
     }
 
-    private static void HsnSheet(XLWorkbook wb, string name, string title, IReadOnlyList<Gstr1HsnRowDto> rows) =>
-        Sheet(wb, name, title,
-            [
-                ("No. of HSN", rows.Select(x => x.Hsn).Distinct().Count()),
-                ("Total Value", rows.Sum(x => x.TotalValue)),
-                ("Total Taxable Value", rows.Sum(x => x.Taxable)),
-                ("Total Integrated Tax", rows.Sum(x => x.Igst)),
-                ("Total Central Tax", rows.Sum(x => x.Cgst)),
-                ("Total State/UT Tax", rows.Sum(x => x.Sgst)),
-                ("Total Cess", 0m),
-            ],
-            ["HSN", "Description", "UQC", "Total Quantity", "Total Value", "Rate", "Taxable Value",
-             "Integrated Tax Amount", "Central Tax Amount", "State/UT Tax Amount", "Cess Amount"],
-            [],
-            rows.Select(x => new object?[]
-            {
-                x.Hsn, x.Description, x.Uqc, x.Quantity, x.TotalValue, x.Rate, x.Taxable, x.Igst, x.Cgst, x.Sgst, x.Cess,
-            }));
+    private static readonly XLColor ManualNoteFill = XLColor.FromHtml("#FFF2CC");
 
-    /// <summary>B2B + B2C combined, with the ERP commodity names behind each HSN.</summary>
-    private static void HsnSummarySheet(XLWorkbook wb, IReadOnlyList<Gstr1HsnRowDto> rows)
+    /// <summary>Line-level HSN working (B..AF), credit / debit notes at the bottom in light yellow.</summary>
+    private static void BuildHsnWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1HsnLineDto> rows)
     {
-        const string name = "hsn summary";
-        Sheet(wb, name, "HSN-wise Summary (B2B + B2C) — Description limited to 30 characters",
-            [
-                ("No. of HSN", rows.Select(x => x.Hsn).Distinct().Count()),
-                ("Total Value", rows.Sum(x => x.TotalValue)),
-                ("Total Taxable Value", rows.Sum(x => x.Taxable)),
-                ("Total Integrated Tax", rows.Sum(x => x.Igst)),
-                ("Total Central Tax", rows.Sum(x => x.Cgst)),
-                ("Total State/UT Tax", rows.Sum(x => x.Sgst)),
-                ("Total Cess", rows.Sum(x => x.Cess)),
-            ],
-            ["HSN", "Commodity", "Description", "UQC", "Total Quantity", "Total Value", "Rate", "Taxable Value",
-             "Integrated Tax Amount", "Central Tax Amount", "State/UT Tax Amount", "Cess Amount"],
-            [],
-            rows.Select(x => new object?[]
-            {
-                x.Hsn, x.Commodity, x.Description, x.Uqc, x.Quantity, x.TotalValue, x.Rate, x.Taxable, x.Igst, x.Cgst, x.Sgst, x.Cess,
-            }));
-        if (rows.Count == 0) return;
+        var ws = wb.Worksheets.Add("HSN Summary");
+        var lastRow = Math.Max(5, 4 + rows.Count);
 
-        var ws = wb.Worksheet(name);
-        var total = 5 + rows.Count;
-        ws.Cell(total, 1).Value = "Total";
-        SetValue(ws.Cell(total, 6), rows.Sum(x => x.TotalValue));
-        SetValue(ws.Cell(total, 8), rows.Sum(x => x.Taxable));
-        SetValue(ws.Cell(total, 9), rows.Sum(x => x.Igst));
-        SetValue(ws.Cell(total, 10), rows.Sum(x => x.Cgst));
-        SetValue(ws.Cell(total, 11), rows.Sum(x => x.Sgst));
-        SetValue(ws.Cell(total, 12), rows.Sum(x => x.Cess));
-        ws.Range(total, 1, total, 12).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+        string[] headers =
+        [
+            "HSN", "InvNo", "InvDate", "salesLedger", "Commodity", "Description", "RowNum", "per", "Qty", "BillAMount",
+            "TaxableValue", "Gst Head", "TB Head", "Rate 1", "Invoice Value", "Taxable Value", "Total GST", "Other Charges",
+            "TCS", "CGSTAmount", "SGSTAmount", "IGSTAmount", "CompanyName", "CESS", "freight", "TotalGSTRate", "TCS",
+            "CustomDuty", "TDS", "Insurance", "OtherDtl",
+        ];
+        HashSet<int> blueCols = [7, 13, 14, 15, 16, 17, 18, 19, 20];
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var col = i + 2;
+            var h = ws.Cell(4, col);
+            h.Value = headers[i];
+            h.Style.Font.Bold = true;
+            if (blueCols.Contains(col))
+                h.Style.Fill.BackgroundColor = BlueWorkingFill;
+            h.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            h.Style.Alignment.WrapText = true;
+        }
+
+        int[] subtotalCols = [10, 11, 12, 16, 17, 18, 19, 20, 21, 22, 23];
+        foreach (var col in subtotalCols)
+        {
+            var letter = XLHelper.GetColumnLetterFromNumber(col);
+            var cell = ws.Cell(3, col);
+            if (rows.Count > 0)
+                cell.FormulaA1 = $"=SUBTOTAL(9,{letter}5:{letter}{lastRow})";
+            else
+                cell.Value = 0m;
+            cell.Style.Font.Bold = true;
+            cell.Style.NumberFormat.Format = "#,##0.00";
+            cell.Style.Fill.BackgroundColor = SummaryFill;
+        }
+
+        for (var idx = 0; idx < rows.Count; idx++)
+        {
+            var x = rows[idx];
+            var r = 5 + idx;
+            ws.Cell(r, 2).Value = x.Hsn;
+            ws.Cell(r, 3).Value = x.InvoiceNo;
+            SetValue(ws.Cell(r, 4), Date(x.InvoiceDate));
+            ws.Cell(r, 5).Value = x.SalesLedger;
+            ws.Cell(r, 6).Value = x.Commodity;
+            ws.Cell(r, 7).Value = x.Description;
+            SetValue(ws.Cell(r, 8), x.RowNum);
+            ws.Cell(r, 9).Value = x.Uqc;
+            SetValue(ws.Cell(r, 10), x.Quantity);
+            SetValue(ws.Cell(r, 11), x.BillAmount);
+            SetValue(ws.Cell(r, 12), x.Taxable);
+            ws.Cell(r, 13).Value = x.GstHead;
+            ws.Cell(r, 14).FormulaA1 = $"=E{r}";
+            ws.Cell(r, 15).FormulaA1 = $"=IFERROR(R{r}/Q{r}*100,0)";
+            ws.Cell(r, 16).FormulaA1 = $"=SUM(Q{r}:T{r})";
+            ws.Cell(r, 17).FormulaA1 = $"=L{r}";
+            ws.Cell(r, 18).FormulaA1 = $"=SUM(U{r}:W{r})";
+            ws.Cell(r, 19).FormulaA1 = $"=Z{r}+AF{r}";
+            ws.Cell(r, 20).FormulaA1 = $"=AB{r}";
+            SetValue(ws.Cell(r, 21), x.Cgst);
+            SetValue(ws.Cell(r, 22), x.Sgst);
+            SetValue(ws.Cell(r, 23), x.Igst);
+            ws.Cell(r, 24).Value = x.Company;
+            SetValue(ws.Cell(r, 25), 0m);
+            var ch = x.Charges ?? Gstr1ErpChargesDto.Empty;
+            SetValue(ws.Cell(r, 26), x.OtherCharges - ch.OtherDtl);
+            SetValue(ws.Cell(r, 27), x.Rate);
+            SetValue(ws.Cell(r, 28), x.Tcs);
+            SetValue(ws.Cell(r, 29), ch.CustomDuty);
+            SetValue(ws.Cell(r, 30), ch.Tds);
+            SetValue(ws.Cell(r, 31), ch.Insurance);
+            SetValue(ws.Cell(r, 32), ch.OtherDtl);
+            foreach (var col in new[] { 15, 16, 17, 18, 19, 20 })
+                ws.Cell(r, col).Style.NumberFormat.Format = "#,##0.00";
+            if (x.Editable)
+                ws.Range(r, 2, r, 32).Style.Fill.BackgroundColor = ManualNoteFill;
+        }
+
+        ws.SheetView.FreezeRows(4);
+        ws.Columns(2, 32).AdjustToContents(8, 36);
+    }
+
+    /// <summary>Pivot-style HSN sheet (HSN, Description, per, rate) with a Grand Total row, as in the working.</summary>
+    private static void BuildHsnPivotSheet(XLWorkbook wb, string name, IReadOnlyList<Gstr1HsnRowDto> rows)
+    {
+        var ws = wb.Worksheets.Add(name);
+        string[] headers =
+        [
+            "HSN", "Description", "per", "TotalGSTRate", "Sum of Qty", "Sum of Invoice Value", "Sum of Taxable Value",
+            "Sum of IGSTAmount", "Sum of CGSTAmount", "Sum of SGSTAmount",
+        ];
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var h = ws.Cell(4, i + 1);
+            h.Value = headers[i];
+            h.Style.Font.Bold = true;
+            h.Style.Fill.BackgroundColor = HeaderFill;
+            h.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        }
+
+        var r = 5;
+        foreach (var x in rows)
+        {
+            ws.Cell(r, 1).Value = x.Hsn;
+            ws.Cell(r, 2).Value = x.Description;
+            ws.Cell(r, 3).Value = x.Uqc;
+            SetValue(ws.Cell(r, 4), x.Rate);
+            SetValue(ws.Cell(r, 5), x.Quantity);
+            SetValue(ws.Cell(r, 6), x.TotalValue);
+            SetValue(ws.Cell(r, 7), x.Taxable);
+            SetValue(ws.Cell(r, 8), x.Igst);
+            SetValue(ws.Cell(r, 9), x.Cgst);
+            SetValue(ws.Cell(r, 10), x.Sgst);
+            r++;
+        }
+
+        ws.Cell(r, 1).Value = "Grand Total";
+        SetValue(ws.Cell(r, 5), rows.Sum(x => x.Quantity));
+        SetValue(ws.Cell(r, 6), rows.Sum(x => x.TotalValue));
+        SetValue(ws.Cell(r, 7), rows.Sum(x => x.Taxable));
+        SetValue(ws.Cell(r, 8), rows.Sum(x => x.Igst));
+        SetValue(ws.Cell(r, 9), rows.Sum(x => x.Cgst));
+        SetValue(ws.Cell(r, 10), rows.Sum(x => x.Sgst));
+        ws.Range(r, 1, r, 10).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
             .Border.SetTopBorder(XLBorderStyleValues.Thin);
+
+        ws.SheetView.FreezeRows(4);
+        ws.Columns(1, 10).AdjustToContents(8, 36);
     }
 
     private static void Sheet(XLWorkbook wb, string name, string title, (string Label, object Value)[] summary,
@@ -422,31 +433,222 @@ internal static class Gstr1ExcelBuilder
     private static readonly XLColor GroupFill = XLColor.FromHtml("#EEF3FA");
 
     /// <summary>Full trial balance grouped by primary head › group, with group subtotals and grand totals.</summary>
+    /// <summary>
+    /// DOC as in the working file: current month (A–E) beside the previous month (H–L), one block per company,
+    /// then every serial of the month with the running-number check (TRUE/FALSE) and the cancelled numbers marked.
+    /// </summary>
+    private static void BuildDocSheet(XLWorkbook wb, Gstr1ReportDto r)
+    {
+        var ws = wb.Worksheets.Add("DOC");
+        var headerBlue = XLColor.FromHtml("#0070C0");
+        var peach = XLColor.FromHtml("#F8CBAD");
+        var prevFrom = r.PrevDocsFrom ?? new DateTime(r.From.Year, r.From.Month, 1).AddMonths(-1);
+        var prev = r.PrevDocs ?? [];
+
+        void Block(int top, int col, DateTime month, string company, IReadOnlyList<GstDocumentSeriesDto> rows)
+        {
+            var first = top + 4;
+            var last = first + Math.Max(rows.Count, 1) - 1;
+            var c = (int offset) => ws.Cell(top, col + offset);
+            c(0).Value = month;
+            c(0).Style.NumberFormat.Format = "mmm-yy";
+            c(0).Style.Font.SetBold().Font.SetUnderline();
+            c(1).Value = company;
+            c(1).Style.Font.SetBold();
+            ws.Cell(top, col + 4).FormulaA1 = $"={Col(col + 3)}{top + 2}-{Col(col + 4)}{top + 2}";
+            ws.Cell(top, col + 4).Style.Font.SetBold();
+
+            ws.Range(top + 1, col, top + 1, col + 4).Style.Fill.SetBackgroundColor(headerBlue);
+            ws.Cell(top + 1, col + 3).Value = "Total Number";
+            ws.Cell(top + 1, col + 4).Value = "Total Cancelled";
+            ws.Range(top + 1, col + 3, top + 1, col + 4).Style.Font.SetBold().Font.SetFontColor(XLColor.White);
+            ws.Cell(top + 2, col + 3).FormulaA1 = $"=SUM({Col(col + 3)}{first}:{Col(col + 3)}{last})";
+            ws.Cell(top + 2, col + 4).FormulaA1 = $"=SUM({Col(col + 4)}{first}:{Col(col + 4)}{last})";
+
+            string[] head = ["Nature of Document", "Sr. No. From", "Sr. No. To", "Total Number", "Cancelled"];
+            for (var i = 0; i < head.Length; i++) ws.Cell(top + 3, col + i).Value = head[i];
+            ws.Range(top + 3, col, top + 3, col + 4).Style.Font.SetBold().Fill.SetBackgroundColor(peach);
+
+            var row = first;
+            foreach (var x in rows)
+            {
+                ws.Cell(row, col).Value = x.Nature;
+                ws.Cell(row, col + 1).Value = x.FromNo;
+                ws.Cell(row, col + 2).Value = x.ToNo;
+                ws.Cell(row, col + 3).Value = x.TotalNumber;
+                ws.Cell(row, col + 4).Value = x.Cancelled;
+                if (x.Cancelled > 0) ws.Cell(row, col + 4).Style.Font.SetFontColor(XLColor.Red).Font.SetBold();
+                row++;
+            }
+            if (rows.Count == 0) ws.Cell(first, col).Value = "No documents";
+            ws.Range(top + 1, col, last, col + 4).Style.Border.SetOutsideBorder(XLBorderStyleValues.Thin);
+            ws.Range(top + 3, col, last, col + 4).Style.Border.SetInsideBorder(XLBorderStyleValues.Thin);
+        }
+
+        var top = 1;
+        if (r.Docs.Count > 0 || prev.Count > 0)
+        {
+            Block(top, 1, new DateTime(r.From.Year, r.From.Month, 1), r.ScopeLabel, r.Docs);
+            Block(top, 8, prevFrom, r.ScopeLabel, prev);
+            top += 4 + Math.Max(Math.Max(r.Docs.Count, prev.Count), 1) + 2;
+        }
+        else
+        {
+            ws.Cell(1, 1).Value = "No documents in this period";
+            top = 3;
+        }
+
+        // Running-number check as in the working file: InvNo split on "/" into B..E, F = expected serial
+        // (first serial, then previous + 1), G = serial = expected, H = Cancel.
+        var listTop = top + 4;
+        string[] listHead = ["InvNo", "InvNo", "X", "XX", "XXX", "XXXX", "TRUE/FALSE", "Cancel Invoice"];
+        for (var i = 0; i < listHead.Length; i++) ws.Cell(listTop, i + 1).Value = listHead[i];
+        ws.Range(listTop, 1, listTop, listHead.Length).Style.Font.SetBold().Fill.SetBackgroundColor(peach)
+            .Border.SetBottomBorder(XLBorderStyleValues.Thin);
+
+        var lr = listTop + 1;
+        var skipped = new List<string>();
+        foreach (var s in r.Docs.Where(x => x.Nature != GstDocumentSummaryService.NatureRcmSelfInvoice)
+                     .OrderBy(x => x.Company, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(x => x.FromNo, StringComparer.OrdinalIgnoreCase))
+        {
+            if (s.Numbers is not { Count: > 0 } numbers)
+            {
+                skipped.Add($"{s.Series} ({s.Company})");
+                continue;
+            }
+            var seriesStart = lr;
+            foreach (var n in numbers)
+            {
+                ws.Cell(lr, 1).Value = n.DocNo;
+                var parts = n.DocNo.Split('/');
+                var serialCol = 0;
+                for (var i = 0; i < Math.Min(parts.Length, 4); i++)
+                {
+                    var cell = ws.Cell(lr, 2 + i);
+                    if (long.TryParse(parts[i], out var v) && v == n.Serial && serialCol == 0)
+                    {
+                        cell.Value = v;
+                        serialCol = 2 + i;
+                    }
+                    else cell.Value = parts[i];
+                }
+                if (serialCol == 0)
+                {
+                    serialCol = 5;
+                    ws.Cell(lr, 5).Value = n.Serial;
+                }
+                var serialRef = $"{Col(serialCol)}{lr}";
+                ws.Cell(lr, 6).FormulaA1 = lr == seriesStart ? $"={serialRef}" : $"=F{lr - 1}+1";
+                ws.Cell(lr, 7).FormulaA1 = $"={serialRef}=F{lr}";
+                if (n.Cancelled)
+                {
+                    ws.Cell(lr, 8).Value = "Cancel";
+                    ws.Range(lr, 1, lr, 8).Style.Fill.SetBackgroundColor(DiffFill);
+                    ws.Cell(lr, 8).Style.Font.SetFontColor(XLColor.Red).Font.SetBold();
+                }
+                lr++;
+            }
+        }
+        if (lr > listTop + 1)
+        {
+            var check = ws.Range(listTop + 1, 7, lr - 1, 7);
+            check.AddConditionalFormat().WhenEquals("FALSE").Fill.SetBackgroundColor(XLColor.FromHtml("#FFC7CE"))
+                .Font.SetFontColor(XLColor.FromHtml("#9C0006"));
+            ws.Range(listTop, 1, lr - 1, listHead.Length).SetAutoFilter();
+        }
+        if (skipped.Count > 0)
+            ws.Cell(lr + 1, 1).Value = $"Not listed (no running serial or too many numbers): {string.Join(", ", skipped)}";
+
+        ws.Column(1).Width = 50;
+        ws.Columns(2, 3).Width = 22;
+        ws.Columns(4, 5).Width = 15;
+        ws.Columns(6, 7).Width = 15;
+        ws.Column(8).Width = 50;
+        ws.Cell(listTop, 8).Style.Alignment.SetHorizontal(XLAlignmentHorizontalValues.Left);
+        ws.Columns(9, 10).Width = 22;
+        ws.Columns(11, 12).Width = 15;
+    }
+
+    private static string Col(int n) => XLHelper.GetColumnLetterFromNumber(n);
+
     private static void TrialBalanceSheet(XLWorkbook wb, Gstr1ReportDto r)
     {
         var rows = r.TrialBalance ?? [];
-        var ws = wb.Worksheets.Add("trial balance");
-        ws.Cell(1, 1).Value = $"Trial Balance — {r.ScopeLabel}, {r.From:dd-MMM-yyyy} to {r.To:dd-MMM-yyyy}";
-        ws.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(13);
+        var ws = wb.Worksheets.Add("TR Balance");
+
+        // Top section: Sales / Income ledgers from Trial Balance vs HSN Summary (matching working TR Balance rows 1-29)
+        var recon = (r.LedgerRecon ?? [])
+            .Where(x => x.TrialBalance != 0 || x.HsnTaxable != 0)
+            .OrderBy(x => x.SalesLedger, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        ws.Cell(1, 1).Value = $"TR Balance — HSN vs Trial Balance ({r.ScopeLabel}, {r.From:dd-MMM-yyyy} to {r.To:dd-MMM-yyyy})";
+        ws.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(12);
+
+        string[] topHead = ["Particular", "Trial Balance (Net Credit)", "HSN Taxable Value", "Diff (TB − HSN)"];
+        for (var i = 0; i < topHead.Length; i++)
+        {
+            ws.Cell(2, i + 1).Value = topHead[i];
+            ws.Cell(2, i + 1).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+                .Border.SetBottomBorder(XLBorderStyleValues.Thin);
+        }
+
+        var row = 3;
+        foreach (var x in recon)
+        {
+            ws.Cell(row, 1).Value = x.SalesLedger;
+            SetValue(ws.Cell(row, 2), x.TrialBalance);
+            SetValue(ws.Cell(row, 3), x.HsnTaxable);
+            ws.Cell(row, 4).FormulaA1 = $"=B{row}-C{row}";
+            if (Math.Abs(x.TrialBalance - x.HsnTaxable) > 1)
+                ws.Range(row, 1, row, 4).Style.Fill.SetBackgroundColor(DiffFill);
+            row++;
+        }
+
+        var subRow = row;
+        ws.Cell(subRow, 1).Value = "Subtotal";
+        if (subRow > 3)
+        {
+            ws.Cell(subRow, 2).FormulaA1 = $"=SUBTOTAL(9,B3:B{subRow - 1})";
+            ws.Cell(subRow, 3).FormulaA1 = $"=SUBTOTAL(9,C3:C{subRow - 1})";
+            ws.Cell(subRow, 4).FormulaA1 = $"=SUBTOTAL(9,D3:D{subRow - 1})";
+        }
+        ws.Range(subRow, 1, subRow, 4).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+            .Border.SetTopBorder(XLBorderStyleValues.Thin);
+
+        var netTbRow = subRow + 2;
+        ws.Cell(netTbRow, 1).Value = "NET INCOME AS PER TRIAL BALANCE";
+        ws.Cell(netTbRow, 2).FormulaA1 = $"=B{subRow}";
+        ws.Cell(netTbRow + 1, 1).Value = "AS PER HSN SUMMARY";
+        ws.Cell(netTbRow + 1, 2).FormulaA1 = $"=C{subRow}";
+        ws.Cell(netTbRow + 2, 1).Value = "DIFFERENCE (TB − HSN)";
+        ws.Cell(netTbRow + 2, 2).FormulaA1 = $"=B{netTbRow}-B{netTbRow + 1}";
+        ws.Range(netTbRow, 1, netTbRow + 2, 2).Style.Font.SetBold();
+        ws.Range(netTbRow + 2, 1, netTbRow + 2, 2).Style.Fill.SetBackgroundColor(SummaryFill);
+        ws.Range(3, 2, netTbRow + 2, 4).Style.NumberFormat.Format = IndianNumber;
+
+        // Full Trial Balance below (matching working TR Balance rows 33+)
+        var tbStart = netTbRow + 5;
         var od = rows.Sum(x => x.OpeningDebit);
         var oc = rows.Sum(x => x.OpeningCredit);
         var cd = rows.Sum(x => x.ClosingDebit);
         var cc = rows.Sum(x => x.ClosingCredit);
-        ws.Cell(2, 1).Value = $"{rows.Count(x => !x.IsAdjustment)} ledgers · source: ERP ledger postings (vw_LedgerSummary) · " +
-                              "P&L groups open at 1 April of the financial year";
+        ws.Cell(tbStart - 1, 1).Value = $"Full Trial Balance ({rows.Count(x => !x.IsAdjustment)} ledgers · source: ERP vw_LedgerSummary)";
+        ws.Cell(tbStart - 1, 1).Style.Font.SetBold();
 
         string[] head = ["Group", "Sub-group (Under)", "Ledger", "Company", "Opening Dr", "Opening Cr", "Debit", "Credit", "Closing Dr", "Closing Cr"];
-        for (var i = 0; i < head.Length; i++) ws.Cell(4, i + 1).Value = head[i];
-        ws.Range(4, 1, 4, head.Length).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill);
+        for (var i = 0; i < head.Length; i++) ws.Cell(tbStart, i + 1).Value = head[i];
+        ws.Range(tbStart, 1, tbStart, head.Length).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill);
 
-        void Amounts(int row, decimal a, decimal b, decimal c, decimal d, decimal e, decimal f)
+        void Amounts(int rIdx, decimal a, decimal b, decimal c, decimal d, decimal e, decimal f)
         {
             var values = new[] { a, b, c, d, e, f };
             for (var i = 0; i < values.Length; i++)
-                if (values[i] != 0) SetValue(ws.Cell(row, 5 + i), values[i]);
+                if (values[i] != 0) SetValue(ws.Cell(rIdx, 5 + i), values[i]);
         }
 
-        var row = 5;
+        row = tbStart + 1;
         foreach (var g in rows.GroupBy(x => (x.Primary, x.Group)))
         {
             ws.Cell(row, 1).Value = $"{g.Key.Primary} › {g.Key.Group}";
@@ -470,17 +672,16 @@ internal static class Gstr1ExcelBuilder
             row++;
         }
         TotalRow(ws, row, head.Length, "Grand Total", (5, od), (6, oc), (7, rows.Sum(x => x.Debit)), (8, rows.Sum(x => x.Credit)), (9, cd), (10, cc));
-        ws.Range(5, 5, row, 10).Style.NumberFormat.Format = IndianNumber;
+        ws.Range(tbStart + 1, 5, row, 10).Style.NumberFormat.Format = IndianNumber;
         ws.Cell(row + 2, 1).Value = rows.Any(x => x.IsAdjustment)
             ? "Highlighted rows are not ERP ledgers: previous years' P&L carried forward, and any difference in the ERP postings so that Dr = Cr."
             : "Opening, period and closing totals balance (Dr = Cr).";
 
-        ws.SheetView.FreezeRows(4);
-        if (row > 5) ws.Range(4, 1, row - 1, head.Length).SetAutoFilter();
-        ws.Column(1).Width = 30;
-        ws.Column(2).Width = 30;
-        ws.Column(3).Width = 46;
-        ws.Column(4).Width = 30;
+        ws.SheetView.FreezeRows(2);
+        ws.Column(1).Width = 42;
+        ws.Column(2).Width = 24;
+        ws.Column(3).Width = 24;
+        ws.Column(4).Width = 24;
         for (var c = 5; c <= 10; c++) ws.Column(c).Width = 18;
     }
 
@@ -492,99 +693,135 @@ internal static class Gstr1ExcelBuilder
     {
         var all = r.LedgerRecon ?? [];
         var rows = all.Where(x => x.RegisterGross != 0 || x.RegisterValue != 0 || x.HsnInvoiceValue != 0 || x.HsnTaxable != 0).ToList();
-        var ws = wb.Worksheets.Add("salesreg vs hsn");
+        var ws = wb.Worksheets.Add("Sales Reg VS Hsn Summary");
 
-        int Pivot(int col, string title, string h1, string h2, Func<Gstr1LedgerReconRowDto, decimal> v1, Func<Gstr1LedgerReconRowDto, decimal> v2)
+        ws.Cell(2, 2).Value = "Sales Reg.";
+        ws.Cell(2, 2).Style.Font.SetBold();
+        ws.Cell(2, 7).Value = "HSN Reg.";
+        ws.Cell(2, 7).Style.Font.SetBold();
+
+        string[] headers =
+        [
+            "Row Labels", "Sum of GrossAmount", "Sum of Value",
+            "Diff (Gross)", "Diff (Taxable)",
+            "Row Labels", "Sum of Invoice Value", "Sum of Taxable Value",
+        ];
+        for (var i = 0; i < headers.Length; i++)
         {
-            ws.Cell(1, col).Value = title;
-            ws.Cell(1, col).Style.Font.SetBold();
-            ws.Cell(2, col).Value = "Row Labels";
-            ws.Cell(2, col + 1).Value = h1;
-            ws.Cell(2, col + 2).Value = h2;
-            ws.Range(2, col, 2, col + 2).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+            var cell = ws.Cell(3, i + 2);
+            cell.Value = headers[i];
+            cell.Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
                 .Border.SetBottomBorder(XLBorderStyleValues.Thin);
-            var row = 3;
-            foreach (var x in rows)
+        }
+
+        var row = 4;
+        foreach (var x in rows)
+        {
+            var hasReg = x.RegisterGross != 0 || x.RegisterValue != 0;
+            var hasHsn = x.HsnInvoiceValue != 0 || x.HsnTaxable != 0;
+            if (hasReg)
             {
-                ws.Cell(row, col).Value = x.SalesLedger;
-                SetValue(ws.Cell(row, col + 1), v1(x));
-                SetValue(ws.Cell(row, col + 2), v2(x));
-                if (HasPivotDiff(x))
-                    ws.Range(row, col, row, col + 2).Style.Fill.SetBackgroundColor(DiffFill);
-                row++;
+                ws.Cell(row, 2).Value = x.SalesLedger;
+                SetValue(ws.Cell(row, 3), x.RegisterGross);
+                SetValue(ws.Cell(row, 4), x.RegisterValue);
             }
-            ws.Cell(row, col).Value = "Grand Total";
-            SetValue(ws.Cell(row, col + 1), rows.Sum(v1));
-            SetValue(ws.Cell(row, col + 2), rows.Sum(v2));
-            ws.Range(row, col, row, col + 2).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+            ws.Cell(row, 5).FormulaA1 = $"=C{row}-H{row}";
+            ws.Cell(row, 6).FormulaA1 = $"=D{row}-I{row}";
+            if (hasHsn)
+            {
+                ws.Cell(row, 7).Value = x.SalesLedger;
+                SetValue(ws.Cell(row, 8), x.HsnInvoiceValue);
+                SetValue(ws.Cell(row, 9), x.HsnTaxable);
+            }
+            if (HasPivotDiff(x))
+                ws.Range(row, 2, row, 9).Style.Fill.SetBackgroundColor(DiffFill);
+            row++;
+        }
+
+        var gtRow = row;
+        ws.Cell(gtRow, 2).Value = "Grand Total";
+        ws.Cell(gtRow, 7).Value = "Grand Total";
+        if (gtRow > 4)
+        {
+            ws.Cell(gtRow, 3).FormulaA1 = $"=SUM(C4:C{gtRow - 1})";
+            ws.Cell(gtRow, 4).FormulaA1 = $"=SUM(D4:D{gtRow - 1})";
+            ws.Cell(gtRow, 5).FormulaA1 = $"=SUM(E4:E{gtRow - 1})";
+            ws.Cell(gtRow, 6).FormulaA1 = $"=SUM(F4:F{gtRow - 1})";
+            ws.Cell(gtRow, 8).FormulaA1 = $"=SUM(H4:H{gtRow - 1})";
+            ws.Cell(gtRow, 9).FormulaA1 = $"=SUM(I4:I{gtRow - 1})";
+        }
+        ws.Range(gtRow, 2, gtRow, 9).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
+            .Border.SetTopBorder(XLBorderStyleValues.Thin);
+        ws.Range(4, 3, gtRow, 6).Style.NumberFormat.Format = IndianNumber;
+        ws.Range(4, 8, gtRow, 9).Style.NumberFormat.Format = IndianNumber;
+
+        // Reconciliation bridge below Grand Total (same as working sheet rows 33-45)
+        var adjStart = gtRow + 2;
+        var ar = adjStart;
+        var notes = r.Cdnr
+            .GroupBy(x => (x.Company, x.ErpNoteNo))
+            .Select(g =>
+            {
+                var first = g.First();
+                var sign = first.NoteType == "C" ? -1m : 1m;
+                return (No: first.NoteNo, Gross: sign * first.NoteValue, Taxable: sign * g.Sum(x => x.Taxable));
+            })
+            .Concat(r.Cdnur.GroupBy(x => (x.Company, x.ErpNoteNo)).Select(g =>
+            {
+                var first = g.First();
+                var sign = first.NoteType == "C" ? -1m : 1m;
+                return (No: first.NoteNo, Gross: sign * first.NoteValue, Taxable: sign * g.Sum(x => x.Taxable));
+            }))
+            .ToList();
+
+        if (notes.Count > 0)
+        {
+            ws.Cell(ar, 1).Value = "Add:";
+            ws.Cell(ar, 2).Value = "CDNR / CDNUR";
+            ws.Range(ar, 1, ar, 2).Style.Font.SetBold();
+            ar++;
+            foreach (var n in notes)
+            {
+                ws.Cell(ar, 2).Value = n.No;
+                SetValue(ws.Cell(ar, 3), n.Gross);
+                SetValue(ws.Cell(ar, 4), n.Taxable);
+                ar++;
+            }
+        }
+
+        var expIgst = r.Exp.Where(x => string.Equals(x.ExportType, "WPAY", StringComparison.OrdinalIgnoreCase))
+            .Sum(x => x.Igst);
+        if (expIgst != 0)
+        {
+            ws.Cell(ar, 1).Value = "Add:";
+            ws.Cell(ar, 2).Value = "IGST Refund Receivable Under Rebate";
+            ws.Cell(ar, 1).Style.Font.SetBold();
+            SetValue(ws.Cell(ar, 3), expIgst);
+            ar++;
+        }
+
+        if (ar > adjStart)
+        {
+            ws.Cell(ar, 2).Value = "Total Adjustments / Net Diff";
+            ws.Cell(ar, 3).FormulaA1 = $"=SUM(C{adjStart}:C{ar - 1})";
+            ws.Cell(ar, 4).FormulaA1 = $"=SUM(D{adjStart}:D{ar - 1})";
+            ws.Cell(ar, 5).FormulaA1 = $"=C{ar}+E{gtRow}";
+            ws.Cell(ar, 6).FormulaA1 = $"=D{ar}+F{gtRow}";
+            ws.Range(ar, 2, ar, 6).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill)
                 .Border.SetTopBorder(XLBorderStyleValues.Thin);
-            ws.Range(3, col + 1, row, col + 2).Style.NumberFormat.Format = IndianNumber;
-            ws.Column(col).Width = 44;
-            ws.Column(col + 1).Width = 22;
-            ws.Column(col + 2).Width = 22;
-            return row;
+            ws.Range(adjStart, 3, ar, 6).Style.NumberFormat.Format = IndianNumber;
         }
 
-        var last = Pivot(1, "Sales Reg.", "Sum of GrossAmount", "Sum of Value", x => x.RegisterGross, x => x.RegisterValue);
-        Pivot(6, "HSN", "Sum of Invoice Value", "Sum of Taxable Value", x => x.HsnInvoiceValue, x => x.HsnTaxable);
-        Pivot(11, "Difference (Sales Reg. − HSN)", "Diff in Invoice Value", "Diff in Taxable Value",
-            x => x.RegisterGross - x.HsnInvoiceValue, x => x.RegisterValue - x.HsnTaxable);
-        foreach (var c in new[] { 4, 5, 9, 10 }) ws.Column(c).Width = 4;
-
-        var diffs = all.Where(x => HasPivotDiff(x) || Math.Abs(x.DiffRegisterTb) > 1).ToList();
-        var top = last + 3;
-        ws.Cell(top, 1).Value = "Differences explained (Sales Reg. vs HSN vs Trial Balance)";
-        ws.Cell(top, 1).Style.Font.SetBold();
-        (int Col, string Head)[] head =
-        [
-            (1, "Row Labels"), (2, "Diff in Invoice Value"), (3, "Diff in Taxable Value"), (6, "Invoice value difference — causes"),
-            (7, "Trial Balance (net credit)"), (8, "Sales Reg. Value − TB"), (11, "Taxable value / trial balance — remarks"),
-        ];
-        foreach (var (col, text) in head)
-        {
-            ws.Cell(top + 1, col).Value = text;
-            ws.Cell(top + 1, col).Style.Font.SetBold().Fill.SetBackgroundColor(SummaryFill).Alignment.SetWrapText();
-        }
-        var row2 = top + 2;
-        if (diffs.Count == 0)
-        {
-            ws.Cell(row2, 1).Value = "No ledger differs by more than ₹1.";
-            row2++;
-        }
-        foreach (var x in diffs)
-        {
-            ws.Cell(row2, 1).Value = x.SalesLedger;
-            SetValue(ws.Cell(row2, 2), x.DiffInvoiceValue);
-            SetValue(ws.Cell(row2, 3), x.DiffRegisterHsn);
-            ws.Cell(row2, 6).Value = x.InvoiceRemarks;
-            SetValue(ws.Cell(row2, 7), x.TrialBalance);
-            SetValue(ws.Cell(row2, 8), x.DiffRegisterTb);
-            ws.Cell(row2, 11).Value = x.Remarks;
-            ws.Range(row2, 1, row2, 13).Style.Alignment.SetVertical(XLAlignmentVerticalValues.Top);
-            ws.Range(row2, 11, row2, 13).Merge();
-            ws.Cell(row2, 6).Style.Alignment.SetWrapText();
-            ws.Cell(row2, 11).Style.Alignment.SetWrapText();
-            if (HasPivotDiff(x)) ws.Cell(row2, 1).Style.Fill.SetBackgroundColor(DiffFill);
-            row2++;
-        }
-        ws.Range(top + 2, 2, row2, 3).Style.NumberFormat.Format = IndianNumber;
-        ws.Range(top + 2, 7, row2, 8).Style.NumberFormat.Format = IndianNumber;
-
-        string[] lines =
-        [
-            "Notes",
-            "Sales Reg.: every invoice in SalesVoucher for the period (approved or not, reported or not). GrossAmount = invoice bill amount; Value = line amount × exchange rate.",
-            "HSN: the same documents and netting as the HSN summary (B2B + B2C) — reported invoices plus credit/debit notes (notes sit under the note's own ledger). Invoice Value = taxable value + GST.",
-            "Diff in Invoice Value = Sales Reg. GrossAmount − HSN Invoice Value; Diff in Taxable Value = Sales Reg. Value − HSN Taxable Value. Causes are signed as they move the difference.",
-            "Trial Balance: net credit (credit − debit) posted to the ledger for the period.",
-            "Highlighted rows: invoice value or taxable value differs by more than ₹1.",
-        ];
-        for (var i = 0; i < lines.Length; i++)
-        {
-            ws.Cell(row2 + 1 + i, 1).Value = lines[i];
-            if (i == 0) ws.Cell(row2 + 1 + i, 1).Style.Font.SetBold();
-        }
-        ws.SheetView.FreezeRows(2);
+        ws.Column(1).Width = 8;
+        ws.Column(2).Width = 42;
+        ws.Column(3).Width = 20;
+        ws.Column(4).Width = 20;
+        ws.Column(5).Width = 18;
+        ws.Column(6).Width = 18;
+        ws.Column(7).Width = 42;
+        ws.Column(8).Width = 20;
+        ws.Column(9).Width = 20;
+        ws.SheetView.FreezeRows(3);
     }
 
     private static bool HasPivotDiff(Gstr1LedgerReconRowDto x) =>
@@ -618,5 +855,339 @@ internal static class Gstr1ExcelBuilder
                 cell.Value = value.ToString();
                 return;
         }
+    }
+
+    /// <summary>
+    /// B2B working sheet matching PPL GSTR-1 Working layout:
+    /// Rows 2–4: Total Invoices / LESS: Duplicate Invoices (Double Rate) / Unique Invoices.
+    /// Row 6: SUBTOTAL(9, ...) across numeric columns.
+    /// Row 7: 44 headers (B..AS) with the 12 working columns (S..AD) highlighted in blue (#00B0F0).
+    /// Rows 8..N: ERP Register-1 fields + live Excel formulas in columns T..AD.
+    /// </summary>
+    private static void BuildB2bWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1B2bRowDto> rows)
+    {
+        var ws = wb.Worksheets.Add("B2B");
+        var totalRows = rows.Count;
+        var uniqueInvoices = rows.Select(x => (x.Company, x.InvoiceNo)).Distinct().Count();
+        var duplicateCount = Math.Max(0, totalRows - uniqueInvoices);
+        var lastRow = Math.Max(8, 7 + totalRows);
+
+        // Summary block (Rows 2–4)
+        ws.Cell(2, 2).Value = "Total Invoices";
+        ws.Cell(2, 2).Style.Font.Bold = true;
+        if (totalRows > 0)
+            ws.Cell(2, 3).FormulaA1 = $"=COUNTA(G8:G{lastRow})";
+        else
+            ws.Cell(2, 3).Value = 0;
+        ws.Cell(2, 3).Style.Font.Bold = true;
+
+        ws.Cell(3, 1).Value = "LESS:";
+        ws.Cell(3, 1).Style.Font.Bold = true;
+        ws.Cell(3, 2).Value = "Duplicate Invoices (Double Rate)";
+        ws.Cell(3, 3).Value = duplicateCount;
+
+        ws.Cell(4, 3).FormulaA1 = "=C2-C3";
+        ws.Cell(4, 3).Style.Font.Bold = true;
+        ws.Cell(4, 3).Style.Border.TopBorder = XLBorderStyleValues.Thin;
+        ws.Cell(4, 3).Style.Border.BottomBorder = XLBorderStyleValues.Double;
+
+        // Headers on Row 7 (Cols B=2 .. AS=45)
+        string[] headers =
+        [
+            "CompanyName", "ReceiverName", "NewGSTNo", "VoucherType", "salesLedger",
+            "InvNo", "InvDate", "BillAmount", "PlaceOfSupply", "Reverse Charge",
+            "InvoiceType", "E-Commerce GSTIN", "TotalRate", "TotalGST", "REGISTER",
+            "OrgInNo", "AccessableValue",
+            // Blue working columns S(19) .. AD(30)
+            "Gst Head", "Rate", "Invoice value for Upload", "Invoice Value",
+            "Taxable Value", "Total GST", "Other charges", "IGST",
+            "CGST", "SGST", "TCS", "Einvoice Diff",
+            // Trailing ERP Register-1 columns AE(31) .. AS(45)
+            "INVREC", "freight", "TCS", "CustomDuty", "TDS",
+            "TotalGSTTAx", "beingexport", "ShippingBillNo", "ShippingBDTE", "PORTCode",
+            "Insurance", "OtherDtl", "CFCharges", "EGMNumber", "EGMdt",
+        ];
+
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var col = i + 2; // starts at B(2)
+            var h = ws.Cell(7, col);
+            h.Value = headers[i];
+            h.Style.Font.Bold = true;
+            if (col is >= 19 and <= 30)
+                h.Style.Fill.BackgroundColor = BlueWorkingFill;
+            h.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            h.Style.Alignment.WrapText = true;
+        }
+
+        // Row 6 SUBTOTAL(9, ...) for numeric columns
+        int[] subtotalCols = [9, 15, 18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 41, 42, 43];
+        foreach (var col in subtotalCols)
+        {
+            var letter = XLHelper.GetColumnLetterFromNumber(col);
+            var cell = ws.Cell(6, col);
+            if (totalRows > 0)
+                cell.FormulaA1 = $"=SUBTOTAL(9,{letter}8:{letter}{lastRow})";
+            else
+                cell.Value = 0m;
+            cell.Style.Font.Bold = true;
+            cell.Style.NumberFormat.Format = "#,##0.00";
+            cell.Style.Fill.BackgroundColor = SummaryFill;
+        }
+
+        // Group rate counts per invoice so BillAmount on multi-rate invoices sums cleanly via SUMIF
+        var rateCountByInv = rows
+            .GroupBy(x => (x.Company, x.InvoiceNo))
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        for (var idx = 0; idx < rows.Count; idx++)
+        {
+            var x = rows[idx];
+            var r = 8 + idx;
+            var isMultiRate = rateCountByInv.TryGetValue((x.Company, x.InvoiceNo), out var cnt) && cnt > 1;
+            var lineTax = x.Igst + x.Cgst + x.Sgst;
+            var billAmt = isMultiRate ? x.Taxable + lineTax + x.OtherCharges + x.Tcs : x.InvoiceValue;
+            var erpInvType = x.InvoiceType.StartsWith("SEZ", StringComparison.OrdinalIgnoreCase) ? "SEZ" : "Regular";
+
+            ws.Cell(r, 2).Value = x.Company;
+            ws.Cell(r, 3).Value = x.ReceiverName;
+            ws.Cell(r, 4).Value = x.Gstin;
+            ws.Cell(r, 5).Value = x.VoucherType;
+            ws.Cell(r, 6).Value = x.SalesLedger;
+            ws.Cell(r, 7).Value = x.InvoiceNo;
+            SetValue(ws.Cell(r, 8), Date(x.InvoiceDate));
+            SetValue(ws.Cell(r, 9), billAmt);
+            ws.Cell(r, 10).Value = x.PlaceOfSupply;
+            ws.Cell(r, 11).Value = x.ReverseCharge;
+            ws.Cell(r, 12).Value = erpInvType;
+            ws.Cell(r, 13).Value = "";
+            SetValue(ws.Cell(r, 14), x.Rate);
+            SetValue(ws.Cell(r, 15), x.Taxable);
+            ws.Cell(r, 16).Value = "B2B";
+            ws.Cell(r, 17).Value = x.ErpInvoiceNo;
+            SetValue(ws.Cell(r, 18), x.Taxable);
+
+            // Blue working columns S(19) .. AD(30) with live Excel formulas
+            ws.Cell(r, 19).Value = x.InvoiceType; // Gst Head
+            ws.Cell(r, 20).FormulaA1 = $"=N{r}"; // Rate
+            ws.Cell(r, 21).FormulaA1 = $"=SUMIF($G$8:$G${lastRow},G{r},$I$8:$I${lastRow})"; // Invoice value for Upload
+            ws.Cell(r, 22).FormulaA1 = $"=W{r}+X{r}+Y{r}+AC{r}"; // Invoice Value
+            ws.Cell(r, 23).FormulaA1 = $"=R{r}"; // Taxable Value
+            ws.Cell(r, 24).FormulaA1 = $"=W{r}*T{r}%"; // Total GST
+            SetValue(ws.Cell(r, 25), x.OtherCharges); // Other charges
+
+            if (x.Igst > 0)
+            {
+                ws.Cell(r, 26).FormulaA1 = $"=X{r}";
+                ws.Cell(r, 27).Value = 0m;
+                ws.Cell(r, 28).Value = 0m;
+            }
+            else if (x.Cgst > 0 || x.Sgst > 0)
+            {
+                ws.Cell(r, 26).Value = 0m;
+                ws.Cell(r, 27).FormulaA1 = $"=X{r}/2";
+                ws.Cell(r, 28).FormulaA1 = $"=AA{r}";
+            }
+            else
+            {
+                ws.Cell(r, 26).Value = 0m;
+                ws.Cell(r, 27).Value = 0m;
+                ws.Cell(r, 28).Value = 0m;
+            }
+
+            ws.Cell(r, 29).FormulaA1 = $"=AG{r}"; // TCS
+            SetValue(ws.Cell(r, 30), 0m); // Einvoice Diff
+
+            foreach (var col in new[] { 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 })
+                ws.Cell(r, col).Style.NumberFormat.Format = "#,##0.00";
+
+            // Trailing ERP Register-1 columns AE(31) .. AS(45)
+            var ch = x.Charges ?? Gstr1ErpChargesDto.Empty;
+            SetValue(ws.Cell(r, 31), 0m);
+            SetValue(ws.Cell(r, 32), ch.Freight);
+            SetValue(ws.Cell(r, 33), x.Tcs);
+            SetValue(ws.Cell(r, 34), ch.CustomDuty);
+            SetValue(ws.Cell(r, 35), ch.Tds);
+            SetValue(ws.Cell(r, 36), lineTax);
+            ws.Cell(r, 37).Value = x.BeingExport.Length > 0 ? x.BeingExport
+                : x.InvoiceType.Contains("without payment", StringComparison.OrdinalIgnoreCase) ? "LUT Bond No" : "";
+            ws.Cell(r, 38).Value = x.ShippingBillNo;
+            SetValue(ws.Cell(r, 39), Date(x.ShippingBillDate));
+            ws.Cell(r, 40).Value = x.PortCode;
+            SetValue(ws.Cell(r, 41), ch.Insurance);
+            SetValue(ws.Cell(r, 42), ch.OtherDtl);
+            SetValue(ws.Cell(r, 43), ch.CfCharges);
+            ws.Cell(r, 44).Value = x.EgmNo;
+            SetValue(ws.Cell(r, 45), Date(x.EgmDate));
+        }
+
+        ws.SheetView.FreezeRows(7);
+        ws.Columns(2, 45).AdjustToContents(8, 36);
+    }
+
+    private static void BuildCdnrWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1NoteRowDto> rows)
+    {
+        var ws = wb.Worksheets.Add("CDNR");
+        var hasIgst = rows.Any(x => x.Igst != 0m);
+
+        var headers = new List<string>
+        {
+            "companyname", "partyname", "newgstno", "Type", "debitnotenumber", "dsysdate", "Statename",
+            "BillAmount",
+        };
+        if (hasIgst) headers.Add("IGST Output A/c");
+        headers.Add("CGST Output A/c");
+        headers.Add("SGST Output A/c");
+        headers.Add("TOTALRATE");
+        headers.Add("totalDebitAmt");
+
+        // Row 3 headers starting at Column B (2)
+        for (var i = 0; i < headers.Count; i++)
+        {
+            var cell = ws.Cell(3, i + 2);
+            cell.Value = headers[i];
+            cell.Style.Font.Bold = true;
+            cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        }
+
+        for (var idx = 0; idx < rows.Count; idx++)
+        {
+            var x = rows[idx];
+            var r = 4 + idx;
+            var sign = string.Equals(x.NoteType, "C", StringComparison.OrdinalIgnoreCase) ? -1m : 1m;
+            var typeLabel = sign < 0m ? "Credit Note" : "Debit Note";
+            var stateName = x.PlaceOfSupply.Contains('-')
+                ? x.PlaceOfSupply[(x.PlaceOfSupply.IndexOf('-') + 1)..].Trim()
+                : x.PlaceOfSupply;
+            var totalAmt = x.Taxable + x.Igst + x.Cgst + x.Sgst;
+
+            var c = 2;
+            ws.Cell(r, c++).Value = x.Company;
+            ws.Cell(r, c++).Value = x.ReceiverName;
+            ws.Cell(r, c++).Value = x.Gstin;
+            ws.Cell(r, c++).Value = typeLabel;
+            ws.Cell(r, c++).Value = string.IsNullOrWhiteSpace(x.ErpNoteNo) ? x.NoteNo : x.ErpNoteNo;
+            SetValue(ws.Cell(r, c++), Date(x.NoteDate));
+            ws.Cell(r, c++).Value = stateName;
+            SetValue(ws.Cell(r, c++), sign * x.Taxable);
+            if (hasIgst) SetValue(ws.Cell(r, c++), sign * x.Igst);
+            SetValue(ws.Cell(r, c++), sign * x.Cgst);
+            SetValue(ws.Cell(r, c++), sign * x.Sgst);
+            SetValue(ws.Cell(r, c++), sign * x.Rate);
+            SetValue(ws.Cell(r, c++), sign * totalAmt);
+        }
+
+        if (rows.Count > 0)
+        {
+            var lastRow = 3 + rows.Count;
+            var sumRow = lastRow + 1;
+            var firstNumCol = 9; // Column I (BillAmount)
+            var lastCol = 1 + headers.Count;
+            for (var col = firstNumCol; col <= lastCol; col++)
+            {
+                var letter = XLHelper.GetColumnLetterFromNumber(col);
+                var cell = ws.Cell(sumRow, col);
+                cell.FormulaA1 = $"=SUM({letter}4:{letter}{lastRow})";
+                cell.Style.Font.Bold = true;
+                cell.Style.NumberFormat.Format = "#,##0.00";
+                cell.Style.Border.TopBorder = XLBorderStyleValues.Thin;
+                cell.Style.Border.BottomBorder = XLBorderStyleValues.Double;
+            }
+        }
+
+        ws.SheetView.FreezeRows(3);
+        ws.Columns(2, 1 + headers.Count).AdjustToContents(8, 36);
+    }
+
+    private static void BuildExpWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1ExpRowDto> rows)
+    {
+        var ws = wb.Worksheets.Add("EXP");
+        var lastRow = Math.Max(6, 5 + rows.Count);
+
+        string[] headers =
+        [
+            "Export Type", "PartyName", "Invoice Number", "Invoice date",
+            "Invoice Number As Per SB", "Invoice Date As Per SB",
+            "Invoice Value", "Invoice Value As per SB",
+            "Port Code", "Shipping Bill Number", "Shipping Bill Date",
+            "Rate", "Taxable Value", "Einvoice Diff", "Being Export",
+            "Freight", "Insurance", "TCS", "GST Amt", "GST Amt As Per SB",
+            "C&F Export", "Other Dtls",
+            "EGM Number", "EGM Date", "FOB VALUE", "Diff.",
+        ];
+        // Blue / manual / ICEGATE columns on Row 5 (1-based sheet col numbers)
+        HashSet<int> blueCols = [6, 7, 9, 15, 21, 24, 25, 26, 27];
+
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var col = i + 2; // starts at B(2)
+            var h = ws.Cell(5, col);
+            h.Value = headers[i];
+            h.Style.Font.Bold = true;
+            if (blueCols.Contains(col))
+                h.Style.Fill.BackgroundColor = BlueWorkingFill;
+            h.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            h.Style.Alignment.WrapText = true;
+        }
+
+        // Row 4 SUBTOTAL(9, ...) matching working sheet
+        int[] subtotalCols = [8, 9, 14, 15, 20, 21, 22, 26, 27];
+        foreach (var col in subtotalCols)
+        {
+            var letter = XLHelper.GetColumnLetterFromNumber(col);
+            var cell = ws.Cell(4, col);
+            if (rows.Count > 0)
+                cell.FormulaA1 = $"=SUBTOTAL(9,{letter}6:{letter}{lastRow})";
+            else
+                cell.Value = 0m;
+            cell.Style.Font.Bold = true;
+            cell.Style.NumberFormat.Format = "#,##0.00";
+            cell.Style.Fill.BackgroundColor = SummaryFill;
+        }
+
+        for (var idx = 0; idx < rows.Count; idx++)
+        {
+            var x = rows[idx];
+            var r = 6 + idx;
+            var ch = x.Charges ?? Gstr1ErpChargesDto.Empty;
+            var cfExport = ch.CfCharges != 0m || x.Charges is not null
+                ? ch.CfCharges
+                : Math.Max(0m, Math.Round(x.InvoiceValue - x.Taxable - x.Igst, 2));
+
+            ws.Cell(r, 2).Value = x.ExportType;
+            ws.Cell(r, 3).Value = x.ReceiverName;
+            ws.Cell(r, 4).Value = x.InvoiceNo;
+            SetValue(ws.Cell(r, 5), Date(x.InvoiceDate));
+            ws.Cell(r, 6).Value = x.IcegateInvoiceNo;
+            SetValue(ws.Cell(r, 7), Date(x.IcegateInvoiceDate));
+            SetValue(ws.Cell(r, 8), x.InvoiceValue);
+            ws.Cell(r, 9).FormulaA1 = $"=H{r}+T{r}";
+            ws.Cell(r, 9).Style.NumberFormat.Format = "#,##0.00";
+            ws.Cell(r, 10).Value = x.PortCode;
+            ws.Cell(r, 11).Value = x.ShippingBillNo;
+            SetValue(ws.Cell(r, 12), Date(x.ShippingBillDate));
+            SetValue(ws.Cell(r, 13), x.Rate);
+            SetValue(ws.Cell(r, 14), x.Taxable);
+            SetValue(ws.Cell(r, 15), 0m);
+            ws.Cell(r, 16).Value = x.BeingExport.Length > 0 ? x.BeingExport
+                : x.ExportType == "WOPAY" ? "LUT Bond No" : "";
+            SetValue(ws.Cell(r, 17), ch.Freight);
+            SetValue(ws.Cell(r, 18), ch.Insurance);
+            SetValue(ws.Cell(r, 19), ch.Tcs);
+            SetValue(ws.Cell(r, 20), x.Igst);
+            if (x.IcegateIgst.HasValue)
+                SetValue(ws.Cell(r, 21), x.IcegateIgst.Value);
+            SetValue(ws.Cell(r, 22), cfExport);
+            SetValue(ws.Cell(r, 23), ch.OtherDtl);
+            ws.Cell(r, 24).Value = x.EgmNo;
+            SetValue(ws.Cell(r, 25), Date(x.EgmDate));
+            if (x.Fob.HasValue)
+                SetValue(ws.Cell(r, 26), x.Fob.Value);
+            ws.Cell(r, 27).FormulaA1 = $"=IF(Z{r}=\"\",\"\",Z{r}-N{r})";
+            ws.Cell(r, 27).Style.NumberFormat.Format = "#,##0.00";
+        }
+
+        ws.SheetView.FreezeRows(5);
+        ws.Columns(2, 27).AdjustToContents(8, 36);
     }
 }

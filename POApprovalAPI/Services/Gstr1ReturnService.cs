@@ -162,13 +162,16 @@ WHERE t.sysDate >= @From AND t.sysDate < @ToExclusive AND ISNULL(LTRIM(RTRIM(t.C
 SELECT LTRIM(RTRIM(CompanyName)) AS Company, LTRIM(RTRIM(Invoice_no)) AS InvNo, Invoice_dt AS InvDate,
        LTRIM(RTRIM(ISNULL(beingexport, ''))) AS BeingExport, LTRIM(RTRIM(ISNULL(PORTCode, ''))) AS PortCode,
        LTRIM(RTRIM(ISNULL(ShippingBillNo, ''))) AS ShippingBillNo, ShippingBDTE AS ShippingBillDate,
-       LTRIM(RTRIM(ISNULL(country_desti, ''))) AS Destination, 0 AS Source
+       LTRIM(RTRIM(ISNULL(country_desti, ''))) AS Destination, 0 AS Source,
+       CASE WHEN isdfia = 'yes' THEN 'DFIA' ELSE LTRIM(RTRIM(ISNULL(beingexport, ''))) END AS BeingExportLabel,
+       LTRIM(RTRIM(ISNULL(EGMNumber, ''))) AS EgmNo, EGMdt AS EgmDate
 FROM Despatch.dbo.Packinglist WITH (NOLOCK)
 WHERE Invoice_dt >= DATEADD(DAY, -3, @From) AND Invoice_dt < DATEADD(DAY, 3, @ToExclusive)
 UNION ALL
 SELECT LTRIM(RTRIM(CompanyName)), LTRIM(RTRIM(InvNo)), InvDate,
        LTRIM(RTRIM(ISNULL(BeingExport, ''))), LTRIM(RTRIM(ISNULL(PORTCode, ''))),
-       LTRIM(RTRIM(ISNULL(ShippingBillNo, ''))), ShippingBDTE, LTRIM(RTRIM(ISNULL(DestPlace, ''))), 1
+       LTRIM(RTRIM(ISNULL(ShippingBillNo, ''))), ShippingBDTE, LTRIM(RTRIM(ISNULL(DestPlace, ''))), 1,
+       LTRIM(RTRIM(ISNULL(BeingExport, ''))), LTRIM(RTRIM(ISNULL(EGMNumber, ''))), EGMdt
 FROM Despatch.dbo.ExportInvoice WITH (NOLOCK)
 WHERE InvDate >= DATEADD(DAY, -3, @From) AND InvDate < DATEADD(DAY, 3, @ToExclusive)";
 
@@ -226,18 +229,51 @@ FROM PurchaseVoucherTax t WITH (NOLOCK)
 JOIN DebitNote d WITH (NOLOCK) ON d.CompanyName = t.CompanyName AND d.DebitNoteNumber = t.Debitnotenumber
 WHERE d.sysdate >= @From AND d.sysdate < @ToExclusive AND t.TaxledgerName LIKE '%OUTPUT%'";
 
+    /// <summary>
+    /// Credit Note JV / Debit Note JV postings from vw_LedgerSummary (same source as ERP Summary Columnar)
+    /// that carry GST Output tax. Included in CDNR / CDNUR so entries missed by the ERP GST Register-1 still appear.
+    /// </summary>
+    private const string JvNotePostingsSql = @"
+WITH jv AS (
+    SELECT DISTINCT LTRIM(RTRIM(CompanyName)) AS Company, LTRIM(RTRIM(voucherno)) AS VoucherNo,
+           Date AS VoucherDate, LTRIM(RTRIM(vouchertype)) AS VoucherType
+    FROM vw_LedgerSummary WITH (NOLOCK)
+    WHERE Date >= @From AND Date < @ToExclusive
+      AND LTRIM(RTRIM(ISNULL(vouchertype, ''))) IN ('Credit Note', 'Debit Note', 'creditnote', 'debitnote', 'Credit Note JV', 'Debit Note JV')
+      AND ISNULL(LTRIM(RTRIM(voucherno)), '') <> ''
+      AND LedgerName LIKE '%GST%' AND LedgerName LIKE '%OUTPUT%'
+)
+SELECT jv.Company, jv.VoucherNo, jv.VoucherDate, jv.VoucherType,
+       LTRIM(RTRIM(ISNULL(l.LedgerName, ''))) AS LedgerName,
+       CAST(ISNULL(l.amount, 0) AS decimal(18, 2)) AS Amount,
+       LTRIM(RTRIM(ISNULL(m.NewGSTNo, ''))) AS PartyGstin,
+       LTRIM(RTRIM(ISNULL(m.State, ''))) AS PartyState,
+       LTRIM(RTRIM(ISNULL(m.Under, ''))) AS PartyUnder
+FROM jv
+JOIN vw_LedgerSummary l WITH (NOLOCK)
+  ON LTRIM(RTRIM(l.CompanyName)) = jv.Company
+ AND LTRIM(RTRIM(l.voucherno)) = jv.VoucherNo
+ AND l.Date = jv.VoucherDate
+ AND LTRIM(RTRIM(ISNULL(l.vouchertype, ''))) = jv.VoucherType
+OUTER APPLY (SELECT TOP 1 x.NewGSTNo, x.State, x.Under FROM LedgerMaster x WITH (NOLOCK)
+             WHERE x.CompanyName = jv.Company AND x.LedgerName = LTRIM(RTRIM(l.LedgerName))) m";
+
     private readonly DatabaseService _database;
     private readonly IMemoryCache _cache;
     private readonly GstDocumentSummaryService _documentSummary;
     private readonly IcegateService _icegate;
 
-    public Gstr1ReturnService(DatabaseService database, IMemoryCache cache, GstDocumentSummaryService documentSummary, IcegateService icegate)
+    public Gstr1ReturnService(DatabaseService database, IMemoryCache cache, GstDocumentSummaryService documentSummary, IcegateService icegate,
+        HsnOverrideService hsnOverrides)
     {
         _database = database;
         _cache = cache;
         _documentSummary = documentSummary;
         _icegate = icegate;
+        _hsnOverrides = hsnOverrides;
     }
+
+    private readonly HsnOverrideService _hsnOverrides;
 
     public async Task<Gstr1ReportDto> GetReportAsync(DateTime from, DateTime to, string? scope, bool includeUnapproved, bool refresh = false)
     {
@@ -246,7 +282,17 @@ WHERE d.sysdate >= @From AND d.sysdate < @ToExclusive AND t.TaxledgerName LIKE '
         var data = await LoadBaseAsync(fromDate, toDate, refresh);
         var docSummary = await _documentSummary.GetSummaryAsync(fromDate, toDate, refresh);
         var trialBalance = await LoadTrialBalanceAsync(fromDate, toDate, refresh);
-        var report = BuildReport(data, scope?.Trim() ?? "", includeUnapproved, docSummary.Rows, trialBalance);
+        var (lineOverrides, descriptions) = _hsnOverrides.Snapshot();
+        var report = BuildReport(data, scope?.Trim() ?? "", includeUnapproved, docSummary.Rows, trialBalance, lineOverrides, descriptions);
+
+        var prevFrom = new DateTime(fromDate.Year, fromDate.Month, 1).AddMonths(-1);
+        var prevSummary = await _documentSummary.GetSummaryAsync(prevFrom, prevFrom.AddMonths(1).AddDays(-1), refresh);
+        var inScope = new HashSet<string>(report.Companies, StringComparer.OrdinalIgnoreCase);
+        report = report with
+        {
+            PrevDocsFrom = prevFrom,
+            PrevDocs = prevSummary.Rows.Where(r => inScope.Contains(r.Company)).Select(r => r with { Numbers = null }).ToList(),
+        };
         return ApplyIcegate(report, data, _icegate.Snapshot(), _icegate.GetStatus());
     }
 
@@ -478,8 +524,8 @@ FROM Vw_GroupLedger";
                     ShippingBillNo = e.ShippingBillNo.Length > 0 ? e.ShippingBillNo : bill.SbNo,
                     ShippingBillDate = e.ShippingBillDate ?? bill.SbDate,
                     Fob = isFirst ? bill.Fob : null,
-                    EgmNo = bill.EgmNo,
-                    EgmDate = bill.EgmDate,
+                    EgmNo = bill.EgmNo is { Length: > 0 } egm ? egm : e.EgmNo,
+                    EgmDate = bill.EgmDate ?? e.EgmDate,
                     IcegateSbNo = bill.SbNo,
                     IcegateInvoiceNo = line?.No ?? "",
                     IcegateInvoiceDate = line?.Date,
@@ -537,7 +583,7 @@ FROM Vw_GroupLedger";
 
     private async Task<BaseData> LoadBaseAsync(DateTime from, DateTime to, bool refresh)
     {
-        var key = $"gstr1-base-v3|{from:yyyy-MM-dd}|{to:yyyy-MM-dd}";
+        var key = $"gstr1-base-v8|{from:yyyy-MM-dd}|{to:yyyy-MM-dd}";
         if (refresh)
             _cache.Remove(key);
         if (_cache.TryGetValue(key, out BaseData? cached) && cached is not null)
@@ -561,6 +607,9 @@ FROM Vw_GroupLedger";
         var creditLedger = (await conn.QueryAsync<LedgerRow>(CreditNoteLedgerSql, args, commandTimeout: CommandTimeoutSeconds)).ToList();
         var debitNotes = (await conn.QueryAsync<NoteRow>(DebitNotesSql, args, commandTimeout: CommandTimeoutSeconds)).ToList();
         var debitLedger = (await conn.QueryAsync<LedgerRow>(DebitNoteLedgerSql, args, commandTimeout: CommandTimeoutSeconds)).ToList();
+        var jvPostings = (await conn.QueryAsync<JvPostingRow>(JvNotePostingsSql, args, commandTimeout: CommandTimeoutSeconds)).ToList();
+
+        AppendJvNotes(jvPostings, creditNotes, creditLedger, debitNotes, debitLedger);
 
         var refs = creditNotes.Concat(debitNotes)
             .SelectMany(n => ReferenceVariants(n.OrigNo).Select(v => (n.Company, No: v)))
@@ -586,8 +635,10 @@ FROM Vw_GroupLedger";
     // ---------------------------------------------------------------- scoped report
 
     private static Gstr1ReportDto BuildReport(BaseData data, string scopeKey, bool includeUnapproved, IReadOnlyList<GstDocumentSeriesDto> docRows,
-        IReadOnlyList<Gstr1TrialBalanceRowDto> trialBalance)
+        IReadOnlyList<Gstr1TrialBalanceRowDto> trialBalance, IReadOnlyDictionary<string, HsnLineOverride> lineOverrides,
+        IReadOnlyDictionary<string, string> descriptions)
     {
+        var hsnView = HsnLineView(lineOverrides);
         var activeCompanies = data.Docs.Select(d => d.Company)
             .Concat(docRows.Select(r => r.Company))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -612,9 +663,11 @@ FROM Vw_GroupLedger";
             var firstRate = true;
             foreach (var g in ByRate(d.Lines.Where(l => l.Rate > 0 || d.SubType != TypeRegular)))
             {
-                b2b.Add(new Gstr1B2bRowDto(d.Company, d.PartyGstin, d.Party, d.PrintedNo, d.ErpNo, d.Date, R(d.DocValue),
+                b2b.Add(new Gstr1B2bRowDto(d.Company, d.PartyGstin, d.Party, d.PrintedNo, d.ErpNo, d.Date, R(d.InvoiceValue),
                     PosLabel(d.PosCode), "N", d.SubType, g.Rate, R(g.Taxable), R(g.Igst), R(g.Cgst), R(g.Sgst), 0m, d.ErpType, d.Approved,
-                    d.SalesLedger, firstRate ? R(d.Tcs) : 0m, firstRate ? R(d.OtherCharges) : 0m));
+                    d.SalesLedger, firstRate ? R(d.Tcs) : 0m, firstRate ? R(d.OtherCharges) : 0m,
+                    firstRate ? d.ErpCharges : Gstr1ErpChargesDto.Empty, d.BeingExport,
+                    d.ErpShippingBillNo, d.ErpShippingBillDate, d.ErpPortCode, d.ErpEgmNo, d.ErpEgmDate));
                 firstRate = false;
             }
         }
@@ -622,7 +675,7 @@ FROM Vw_GroupLedger";
         var b2cl = new List<Gstr1B2clRowDto>();
         foreach (var d in Ordered(invoices.Where(d => d.Section == SecB2cl)))
             foreach (var g in ByRate(d.Lines.Where(l => l.Rate > 0)))
-                b2cl.Add(new Gstr1B2clRowDto(d.Company, d.PrintedNo, d.ErpNo, d.Date, R(d.DocValue), PosLabel(d.PosCode),
+                b2cl.Add(new Gstr1B2clRowDto(d.Company, d.PrintedNo, d.ErpNo, d.Date, R(d.InvoiceValue), PosLabel(d.PosCode),
                     g.Rate, R(g.Taxable), R(g.Igst), 0m, d.Party, d.ErpType, d.Approved));
 
         var b2cs = AggregateB2cs(reported.Where(d => d.Section == SecB2cs));
@@ -630,9 +683,17 @@ FROM Vw_GroupLedger";
 
         var exp = new List<Gstr1ExpRowDto>();
         foreach (var d in Ordered(invoices.Where(d => d.Section == SecExp)))
+        {
+            var firstRate = true;
             foreach (var g in ByRate(d.Lines))
-                exp.Add(new Gstr1ExpRowDto(d.Company, d.SubType, d.PrintedNo, d.ErpNo, d.Date, R(d.DocValue), d.PortCode,
-                    d.ShippingBillNo, d.ShippingBillDate, g.Rate, R(g.Taxable), R(g.Igst), 0m, d.Party, d.ErpType, d.Approved));
+            {
+                exp.Add(new Gstr1ExpRowDto(d.Company, d.SubType, d.PrintedNo, d.ErpNo, d.Date, R(d.InvoiceValue), d.PortCode,
+                    d.ShippingBillNo, d.ShippingBillDate, g.Rate, R(g.Taxable), R(g.Igst), 0m, d.Party, d.ErpType, d.Approved,
+                    EgmNo: d.ErpEgmNo, EgmDate: d.ErpEgmDate,
+                    Charges: firstRate ? d.ErpCharges : Gstr1ErpChargesDto.Empty, BeingExport: d.BeingExport));
+                firstRate = false;
+            }
+        }
 
         var cdnr = NoteRows(notes.Where(d => d.Section == SecCdnr));
         var cdnur = NoteRows(notes.Where(d => d.Section == SecCdnur));
@@ -660,12 +721,13 @@ FROM Vw_GroupLedger";
         var nilRows = nil.Select(kv => new Gstr1NilRowDto(kv.Key, R(kv.Value.Nil), R(kv.Value.Exempt), R(kv.Value.NonGst))).ToList();
 
         var hsnB2b = AggregateHsn(reported.Where(d =>
-            (d.Kind == "INV" && d.Section == SecB2b) || (d.Kind != "INV" && d.Section == SecCdnr)));
+            (d.Kind == "INV" && d.Section == SecB2b) || (d.Kind != "INV" && d.Section == SecCdnr)), hsnView, descriptions);
         var hsnB2c = AggregateHsn(reported.Where(d =>
-            (d.Kind == "INV" && d.Section is SecB2cl or SecB2cs or SecExp) || (d.Kind != "INV" && d.Section is SecCdnur or SecB2cs)));
+            (d.Kind == "INV" && d.Section is SecB2cl or SecB2cs or SecExp) || (d.Kind != "INV" && d.Section is SecCdnur or SecB2cs)), hsnView, descriptions);
         var hsnDocs = reported.Where(d =>
             (d.Kind == "INV" && d.Section is SecB2b or SecB2cl or SecB2cs or SecExp) || (d.Kind != "INV" && d.Section is SecCdnr or SecCdnur or SecB2cs)).ToList();
-        var hsnSummary = AggregateHsn(hsnDocs);
+        var hsnSummary = AggregateHsn(hsnDocs, hsnView, descriptions);
+        var hsnLines = BuildHsnLines(hsnDocs, hsnView, descriptions, lineOverrides);
         var salesRegister = BuildSalesRegister(scoped, hsnDocs, includeUnapproved);
         var tbRows = trialBalance.Where(t => InScope(t.Company)).ToList();
         var noteLedgers = scoped.Where(d => d.Kind != "INV" && d.SalesLedger.Length > 0).Select(d => d.SalesLedger);
@@ -748,7 +810,89 @@ FROM Vw_GroupLedger";
             HsnSummary: hsnSummary,
             SalesRegister: salesRegister,
             TrialBalance: tbRows,
-            LedgerRecon: ledgerRecon);
+            LedgerRecon: ledgerRecon,
+            HsnLines: hsnLines);
+    }
+
+    /// <summary>
+    /// HSN lines as the HSN sheets see them. Invoice lines are untouched; note lines carry only the HSN on the
+    /// note entry itself (blank when the ERP note has none) and then any manual override.
+    /// </summary>
+    private static Func<Doc, IReadOnlyList<TaxLine>> HsnLineView(IReadOnlyDictionary<string, HsnLineOverride> overrides) => d =>
+    {
+        if (d.Kind == "INV")
+            return d.Lines;
+        var list = new List<TaxLine>(d.Lines.Count);
+        for (var i = 0; i < d.Lines.Count; i++)
+        {
+            var l = d.Lines[i].Clone();
+            l.Hsn = l.NoteHsn;
+            if (overrides.TryGetValue(HsnOverrideService.LineKey(d.Company, d.ErpNo, i + 1), out var o))
+            {
+                if (!string.IsNullOrWhiteSpace(o.Hsn)) l.Hsn = new string(o.Hsn.Where(char.IsDigit).ToArray());
+                if (!string.IsNullOrWhiteSpace(o.Uqc)) l.Uqc = o.Uqc.Trim();
+                if (o.Qty is { } q) l.Qty = Math.Abs(q);
+                if (!string.IsNullOrWhiteSpace(o.Description)) l.DescriptionOverride = o.Description.Trim();
+            }
+            list.Add(l);
+        }
+        return list;
+    };
+
+    private static string ResolveHsnDescription(string hsn, string fallback, IReadOnlyDictionary<string, string> map)
+    {
+        var digits = new string((hsn ?? "").Where(char.IsDigit).ToArray());
+        return digits.Length > 0 && map.TryGetValue(digits, out var text) ? text : HsnDescriptions.For(hsn ?? "", fallback);
+    }
+
+    private static string GstHead(Doc d) => (d.Kind, d.Section, d.SubType) switch
+    {
+        ("INV", SecB2b, TypeRegular) => "B2B_Regular",
+        ("INV", SecB2b, TypeSezWop) => "SEZ_WOP",
+        ("INV", SecB2b, TypeSezWp) => "SEZ_WP",
+        ("INV", SecB2b, _) => "B2B_Deemed",
+        ("INV", SecExp, "WPAY") => "EXP_WP",
+        ("INV", SecExp, _) => "EXP_WOP",
+        ("INV", SecB2cl, _) => "B2CL",
+        ("INV", SecB2cs, _) => "B2CS",
+        (_, SecCdnr, _) => "CDNR",
+        (_, SecCdnur, _) => "CDNUR",
+        _ => d.Section,
+    };
+
+    /// <summary>Line-level HSN working (invoices first, then credit / debit notes), signed like the return.</summary>
+    private static List<Gstr1HsnLineDto> BuildHsnLines(List<Doc> hsnDocs, Func<Doc, IReadOnlyList<TaxLine>> view,
+        IReadOnlyDictionary<string, string> descriptions, IReadOnlyDictionary<string, HsnLineOverride> overrides)
+    {
+        var rows = new List<Gstr1HsnLineDto>();
+        var ordered = Ordered(hsnDocs.Where(d => d.Kind == "INV")).Concat(Ordered(hsnDocs.Where(d => d.Kind != "INV")));
+        foreach (var d in ordered)
+        {
+            var lines = view(d);
+            var isNote = d.Kind != "INV";
+            var sign = d.Sign;
+            var invNo = d.ErpNo.Contains('/') ? d.ErpNo : d.PrintedNo;
+            var ledger = d.SalesLedger.Length > 0 ? d.SalesLedger : NoLedger;
+            // ERP HSN working carries C&F export charges inside OtherDtl; skipped when charges were taxed into the lines.
+            var extra = isNote || d.ChargesTaxable != 0m ? 0m : d.ErpCharges.CfCharges;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var l = lines[i];
+                var first = i == 0;
+                var key = isNote ? HsnOverrideService.LineKey(d.Company, d.ErpNo, i + 1) : "";
+                var commodity = l.Commodity.Length > 0 ? l.Commodity : l.Description;
+                rows.Add(new Gstr1HsnLineDto(
+                    key, isNote, isNote && overrides.ContainsKey(key), d.Company, l.Hsn,
+                    isNote ? d.Lines[i].Hsn : "", invNo, d.Date, ledger, commodity,
+                    l.DescriptionOverride ?? ResolveHsnDescription(l.Hsn, commodity, descriptions),
+                    i + 1, l.Uqc, l.Uqc == "NA" ? 0 : Math.Round(sign * l.Qty, 3),
+                    first ? R(sign * d.InvoiceValue) : 0m, R(sign * l.Taxable), GstHead(d), l.Rate,
+                    R(sign * l.Igst), R(sign * l.Cgst), R(sign * l.Sgst),
+                    first ? R(sign * d.Tcs) : 0m, first ? R(sign * (d.OtherCharges + extra)) : 0m,
+                    first && !isNote ? d.ErpCharges with { OtherDtl = extra } : Gstr1ErpChargesDto.Empty));
+            }
+        }
+        return rows;
     }
 
     private const string NoLedger = "(no sales ledger)";
@@ -965,17 +1109,20 @@ FROM Vw_GroupLedger";
         return rows;
     }
 
-    private static List<Gstr1HsnRowDto> AggregateHsn(IEnumerable<Doc> docs)
+    private static List<Gstr1HsnRowDto> AggregateHsn(IEnumerable<Doc> docs, Func<Doc, IReadOnlyList<TaxLine>> view,
+        IReadOnlyDictionary<string, string> descriptions)
     {
         var map = new Dictionary<(string Hsn, decimal Rate, string Uqc), HsnAcc>();
         foreach (var d in docs)
         {
             var sign = d.Sign;
-            foreach (var l in d.Lines)
+            foreach (var l in view(d))
             {
                 var key = (l.Hsn, l.Rate, l.Uqc);
                 if (!map.TryGetValue(key, out var acc))
                     map[key] = acc = new HsnAcc();
+                if (l.DescriptionOverride is { Length: > 0 } dov)
+                    acc.DescriptionOverride ??= dov;
                 acc.Qty += sign * l.Qty;
                 acc.Taxable += sign * l.Taxable;
                 acc.Igst += sign * l.Igst;
@@ -990,7 +1137,9 @@ FROM Vw_GroupLedger";
             .Select(kv =>
             {
                 var names = kv.Value.Commodities.OrderByDescending(c => c.Value).Select(c => c.Key).ToList();
-                return new Gstr1HsnRowDto(kv.Key.Hsn, HsnDescriptions.For(kv.Key.Hsn, names.FirstOrDefault() ?? ""), kv.Key.Uqc,
+                var description = kv.Value.DescriptionOverride
+                                  ?? ResolveHsnDescription(kv.Key.Hsn, names.FirstOrDefault() ?? "", descriptions);
+                return new Gstr1HsnRowDto(kv.Key.Hsn, description, kv.Key.Uqc,
                     kv.Key.Uqc == "NA" ? 0 : Math.Round(kv.Value.Qty, 3),
                     R(kv.Value.Taxable + kv.Value.Igst + kv.Value.Cgst + kv.Value.Sgst), kv.Key.Rate,
                     R(kv.Value.Taxable), R(kv.Value.Igst), R(kv.Value.Cgst), R(kv.Value.Sgst), 0m,
@@ -1197,7 +1346,12 @@ FROM Vw_GroupLedger";
         public BaseData Build()
         {
             foreach (var inv in _invoices)
+            {
+                // Purchase returns (ERP numbering {code}/PR/{n}) reduce INPUT GST, not output: never GSTR-1 outward.
+                if (Printed(inv.Company, inv.InvNo).Contains("/PR/", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 ProcessInvoice(inv);
+            }
             foreach (var cn in _creditNotes)
                 ProcessNote(cn, "CN");
             foreach (var dn in _debitNotes)
@@ -1247,6 +1401,13 @@ FROM Vw_GroupLedger";
                     doc.OtherCharges += D(t.Amount);
                 AddBillComponent(doc, t);
             }
+            doc.ErpCharges = ErpChargeSplit(_invoiceLedger[DocKey(inv.Company, inv.InvNo, inv.InvDate)]);
+            doc.BeingExport = export?.BeingExportLabel ?? "";
+            doc.ErpShippingBillNo = CleanShippingBill(export?.ShippingBillNo is { Length: > 0 } erpSb ? erpSb : inv.ShippingBillNo);
+            doc.ErpShippingBillDate = export?.ShippingBillDate ?? inv.ShippingBillDate;
+            doc.ErpPortCode = CleanPort(export?.PortCode);
+            doc.ErpEgmNo = export?.EgmNo ?? "";
+            doc.ErpEgmDate = export?.EgmDate;
             var cls = Classify(inv, own, igst, cgst, export, doc, emit: true);
             doc.Section = cls.Section;
             doc.SubType = cls.SubType;
@@ -1435,6 +1596,8 @@ FROM Vw_GroupLedger";
                 doc.ChargesIgst = dI;
                 doc.ChargesCgst = dC;
                 doc.ChargesSgst = dS;
+                // Already included in Taxable, so don't also report it in the Other Charges column.
+                doc.OtherCharges = Math.Max(0m, doc.OtherCharges - chargeTotal);
                 Issue("charges", doc,
                     $"{string.Join(", ", charges.Select(r => r.Ledger).Distinct())} of {chargeTotal:N2} taxed in the ledger at {top.Rate}% — added to taxable value",
                     chargeTotal);
@@ -1518,13 +1681,6 @@ FROM Vw_GroupLedger";
                 return;
             }
 
-            if (kind == "CN" && note.NoteKind.Equals("Provisional", StringComparison.OrdinalIgnoreCase))
-            {
-                doc.Section = SecNotReported;
-                _docs.Add(doc);
-                Issue("note-excluded", doc, $"Provisional credit note ({note.Ledger}) — not reported in CDNR" + (tax > 0 ? $"; carries GST {tax:N2}" : ""), doc.DocValue);
-                return;
-            }
             if (tax == 0 && !zeroRatedOrig)
             {
                 doc.Section = SecNotReported;
@@ -1608,6 +1764,7 @@ FROM Vw_GroupLedger";
                 foreach (var i in items)
                 {
                     var t = ToTaxLine(i, factor);
+                    t.NoteHsn = t.Hsn;
                     t.Qty = note.NoteKind.Contains("Qty", StringComparison.OrdinalIgnoreCase) ? D(i.Qty) : 0;
                     var fromOrig = orig?.Lines.Where(l => string.Equals(l.Commodity, i.Commodity, StringComparison.OrdinalIgnoreCase))
                         .OrderByDescending(l => l.Taxable).FirstOrDefault();
@@ -1620,7 +1777,8 @@ FROM Vw_GroupLedger";
                         AssignFromOriginal(t, orig);
                     lines.Add(t);
                 }
-                var itemTax = lines.Sum(l => l.Igst + l.Cgst + l.Sgst);
+                // Item tax is stored as the note's own tax (not pro-rated to the basic), so compare it unscaled.
+                var itemTax = items.Sum(i => D(i.Igst) + D(i.Cgst) + D(i.Sgst));
                 if (ledgerRows.Count > 0 && Math.Abs(itemTax - ledgerTax) > 1)
                     pending.Add(("tax-mismatch",
                         $"Note items carry tax {itemTax:N2}; ledger GST rows {ledgerTax:N2} — return uses ledger values", ledgerTax - itemTax));
@@ -1859,6 +2017,27 @@ FROM Vw_GroupLedger";
             else doc.BillCharges += amt;
         }
 
+        /// <summary>Splits invoice ledger rows into the ERP GST Register-1 columns (same LIKE rules as SP_GSTRegister_B2B).</summary>
+        private static Gstr1ErpChargesDto ErpChargeSplit(IEnumerable<LedgerRow> rows)
+        {
+            decimal freight = 0, tcs = 0, customDuty = 0, tds = 0, insurance = 0, cf = 0, other = 0;
+            foreach (var t in rows)
+            {
+                var u = t.Ledger.ToUpperInvariant();
+                var amt = D(t.Amount);
+                if (u.Contains("FREIGHT")) freight += amt;
+                else if (u.Contains("TCS")) tcs += amt;
+                else if (u.Contains("CUSTOM DUTY")) customDuty += amt;
+                else if (u.Contains("TDS")) tds += amt;
+                else if (u.Contains("INSURANCE")) insurance += amt;
+                else if (CfExportLedger.IsMatch(u)) cf += amt;
+                else if (!u.Contains("GST")) other += amt;
+            }
+            return new Gstr1ErpChargesDto(R(freight), R(tcs), R(customDuty), R(tds), R(insurance), R(cf), R(other));
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex CfExportLedger = new("C.*F.*EXPORT");
+
         private static bool IsChargeLedger(string ledger)
         {
             var u = ledger.ToUpperInvariant();
@@ -1913,6 +2092,7 @@ FROM Vw_GroupLedger";
     private sealed class HsnAcc
     {
         public decimal Qty, Taxable, Igst, Cgst, Sgst;
+        public string? DescriptionOverride;
         public readonly Dictionary<string, decimal> Commodities = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -1930,6 +2110,8 @@ FROM Vw_GroupLedger";
         public string PosCode { get; set; } = "";
         public bool Inter { get; set; }
         public decimal DocValue { get; set; }
+        /// <summary>Invoice value for the return: the buyer's TDS is deducted from the ERP bill amount, so it is added back.</summary>
+        public decimal InvoiceValue => Kind == "INV" ? DocValue + Math.Abs(BillTds) : DocValue;
         public bool Approved { get; set; } = true;
         public string Section { get; set; } = "";
         public string SubType { get; set; } = "";
@@ -1958,6 +2140,13 @@ FROM Vw_GroupLedger";
         public decimal BillDiscount { get; set; }
         public decimal BillRoundOff { get; set; }
         public decimal BillCharges { get; set; }
+        public Gstr1ErpChargesDto ErpCharges { get; set; } = Gstr1ErpChargesDto.Empty;
+        public string BeingExport { get; set; } = "";
+        public string ErpShippingBillNo { get; set; } = "";
+        public DateTime? ErpShippingBillDate { get; set; }
+        public string ErpPortCode { get; set; } = "";
+        public string ErpEgmNo { get; set; } = "";
+        public DateTime? ErpEgmDate { get; set; }
         public decimal Sign => Kind == "CN" ? -1m : 1m;
     }
 
@@ -1967,6 +2156,9 @@ FROM Vw_GroupLedger";
         public string Description { get; set; } = "";
         public string Commodity { get; set; } = "";
         public string Uqc { get; set; } = "OTH-OTHERS";
+        /// <summary>HSN carried by the note entry itself (blank when only the original invoice supplies one).</summary>
+        public string NoteHsn { get; set; } = "";
+        public string? DescriptionOverride { get; set; }
         public decimal Qty { get; set; }
         public decimal Rate { get; set; }
         public decimal Taxable { get; set; }
@@ -2071,6 +2263,98 @@ FROM Vw_GroupLedger";
         public DateTime? ShippingBillDate { get; set; }
         public string Destination { get; set; } = "";
         public int Source { get; set; }
+        public string BeingExportLabel { get; set; } = "";
+        public string EgmNo { get; set; } = "";
+        public DateTime? EgmDate { get; set; }
+    }
+
+    private sealed class JvPostingRow
+    {
+        public string Company { get; set; } = "";
+        public string VoucherNo { get; set; } = "";
+        public DateTime VoucherDate { get; set; }
+        public string VoucherType { get; set; } = "";
+        public string LedgerName { get; set; } = "";
+        public decimal Amount { get; set; }
+        public string PartyGstin { get; set; } = "";
+        public string PartyState { get; set; } = "";
+        public string PartyUnder { get; set; } = "";
+    }
+
+    private static void AppendJvNotes(
+        IReadOnlyList<JvPostingRow> postings,
+        List<NoteRow> creditNotes,
+        List<LedgerRow> creditLedger,
+        List<NoteRow> debitNotes,
+        List<LedgerRow> debitLedger)
+    {
+        if (postings.Count == 0)
+            return;
+
+        var existingCn = new HashSet<string>(creditNotes.Select(x => $"{x.Company}|{x.NoteNo}"), StringComparer.OrdinalIgnoreCase);
+        var existingDn = new HashSet<string>(debitNotes.Select(x => $"{x.Company}|{x.NoteNo}"), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var g in postings.GroupBy(p => (p.Company, p.VoucherNo, VoucherDate: p.VoucherDate.Date, p.VoucherType)))
+        {
+            var isCn = g.Key.VoucherType.Contains("Credit", StringComparison.OrdinalIgnoreCase);
+            var key = $"{g.Key.Company}|{g.Key.VoucherNo}";
+            if (isCn ? !existingCn.Add(key) : !existingDn.Add(key))
+                continue;
+
+            var lines = g.ToList();
+            var taxLines = lines
+                .Where(l => l.LedgerName.Contains("GST", StringComparison.OrdinalIgnoreCase)
+                         && l.LedgerName.Contains("OUTPUT", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (taxLines.Count == 0)
+                continue;
+
+            var nonTax = lines.Except(taxLines).ToList();
+            var party = nonTax.FirstOrDefault(l => l.PartyUnder.StartsWith("Debtor", StringComparison.OrdinalIgnoreCase) || l.PartyGstin.Length > 0)
+                     ?? nonTax.OrderByDescending(l => Math.Abs(l.Amount)).FirstOrDefault();
+            if (party is null)
+                continue;
+
+            var totalTax = taxLines.Sum(l => Math.Abs(l.Amount));
+            var totalVal = Math.Abs(party.Amount);
+            var basic = Math.Max(0m, totalVal - totalTax);
+            var salesLedger = nonTax.FirstOrDefault(l => !ReferenceEquals(l, party))?.LedgerName ?? "";
+
+            var note = new NoteRow
+            {
+                Company = g.Key.Company,
+                NoteNo = g.Key.VoucherNo,
+                NoteDate = g.Key.VoucherDate,
+                NoteKind = g.Key.VoucherType,
+                PartyName = party.LedgerName,
+                Basic = (double)basic,
+                NoteValue = (double)totalVal,
+                ExchangeRate = 1d,
+                ApprovalStatus = 1,
+                Ledger = salesLedger,
+                PartyGstin = party.PartyGstin,
+                PartyState = party.PartyState,
+                PartyLedger = party.LedgerName,
+                PartyUnder = party.PartyUnder,
+            };
+
+            var targetNotes = isCn ? creditNotes : debitNotes;
+            var targetLedger = isCn ? creditLedger : debitLedger;
+            targetNotes.Add(note);
+
+            foreach (var t in taxLines)
+            {
+                targetLedger.Add(new LedgerRow
+                {
+                    Company = g.Key.Company,
+                    DocNo = g.Key.VoucherNo,
+                    DocDate = g.Key.VoucherDate,
+                    Ledger = t.LedgerName,
+                    Amount = (double)Math.Abs(t.Amount),
+                    Rate = 0d,
+                });
+            }
+        }
     }
 
     private sealed class NoteRow
@@ -2104,7 +2388,16 @@ public record Gstr1ReconRowDto(string Label, decimal Taxable, decimal Igst, deci
 public record Gstr1B2bRowDto(string Company, string Gstin, string ReceiverName, string InvoiceNo, string ErpInvoiceNo,
     DateTime InvoiceDate, decimal InvoiceValue, string PlaceOfSupply, string ReverseCharge, string InvoiceType,
     decimal Rate, decimal Taxable, decimal Igst, decimal Cgst, decimal Sgst, decimal Cess, string VoucherType, bool Approved,
-    string SalesLedger = "", decimal Tcs = 0, decimal OtherCharges = 0);
+    string SalesLedger = "", decimal Tcs = 0, decimal OtherCharges = 0, Gstr1ErpChargesDto? Charges = null,
+    string BeingExport = "", string ShippingBillNo = "", DateTime? ShippingBillDate = null, string PortCode = "",
+    string EgmNo = "", DateTime? EgmDate = null);
+
+/// <summary>Non-GST ledger amounts on an invoice, bucketed like the ERP GST Register-1 columns.</summary>
+public record Gstr1ErpChargesDto(decimal Freight, decimal Tcs, decimal CustomDuty, decimal Tds, decimal Insurance,
+    decimal CfCharges, decimal OtherDtl)
+{
+    public static readonly Gstr1ErpChargesDto Empty = new(0, 0, 0, 0, 0, 0, 0);
+}
 
 public record Gstr1B2clRowDto(string Company, string InvoiceNo, string ErpInvoiceNo, DateTime InvoiceDate, decimal InvoiceValue,
     string PlaceOfSupply, decimal Rate, decimal Taxable, decimal Igst, decimal Cess, string ReceiverName, string VoucherType, bool Approved);
@@ -2117,7 +2410,7 @@ public record Gstr1ExpRowDto(string Company, string ExportType, string InvoiceNo
     decimal Igst, decimal Cess, string ReceiverName, string VoucherType, bool Approved,
     decimal? Fob = null, string EgmNo = "", DateTime? EgmDate = null, string IcegateSbNo = "", string IcegateInvoiceNo = "",
     DateTime? IcegateInvoiceDate = null, decimal? IcegateIgst = null, string IcegateStatus = "", string IcegateNote = "",
-    bool FilledFromIcegate = false);
+    bool FilledFromIcegate = false, Gstr1ErpChargesDto? Charges = null, string BeingExport = "");
 
 public record Gstr1IcegateExtraDto(string Company, string CompanyLabel, string PortCode, string ShippingBillNo, DateTime? ShippingBillDate,
     string InvoiceNo, DateTime? InvoiceDate, decimal? Fob, decimal? IgstPaid, string EgmNo, DateTime? EgmDate);
@@ -2166,7 +2459,16 @@ public record Gstr1ReportDto(
     IReadOnlyList<Gstr1HsnRowDto>? HsnSummary = null,
     IReadOnlyList<Gstr1SalesRegisterRowDto>? SalesRegister = null,
     IReadOnlyList<Gstr1TrialBalanceRowDto>? TrialBalance = null,
-    IReadOnlyList<Gstr1LedgerReconRowDto>? LedgerRecon = null);
+    IReadOnlyList<Gstr1LedgerReconRowDto>? LedgerRecon = null,
+    IReadOnlyList<Gstr1HsnLineDto>? HsnLines = null,
+    DateTime? PrevDocsFrom = null,
+    IReadOnlyList<GstDocumentSeriesDto>? PrevDocs = null);
+
+/// <summary>One HSN working line. Only credit / debit note lines (Editable) accept manual HSN / description / UQC / qty.</summary>
+public record Gstr1HsnLineDto(string Key, bool Editable, bool Overridden, string Company, string Hsn, string SuggestedHsn,
+    string InvoiceNo, DateTime InvoiceDate, string SalesLedger, string Commodity, string Description, int RowNum, string Uqc,
+    decimal Quantity, decimal BillAmount, decimal Taxable, string GstHead, decimal Rate, decimal Igst, decimal Cgst, decimal Sgst,
+    decimal Tcs, decimal OtherCharges, Gstr1ErpChargesDto? Charges = null);
 
 public record Gstr1SalesRegisterRowDto(string Company, string SalesLedger, string VoucherType, string InvoiceNo, string ErpInvoiceNo,
     DateTime InvoiceDate, string Party, string Gstin, string PlaceOfSupply, string Hsn, string Commodity, decimal Quantity, string Uqc,

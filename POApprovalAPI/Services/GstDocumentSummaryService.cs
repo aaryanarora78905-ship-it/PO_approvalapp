@@ -19,6 +19,7 @@ public class GstDocumentSummaryService
 {
     private const int CommandTimeoutSeconds = 120;
     private const int MaxMissingListed = 200;
+    private const int MaxNumbersListed = 5000;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
     private static readonly Regex DigitsOnly = new(@"^\d+$", RegexOptions.Compiled);
     private static readonly Regex TrailingFinancialYear = new(@"/\d{2}-\d{2}$", RegexOptions.Compiled);
@@ -69,17 +70,16 @@ SELECT Company, Prefix FROM x GROUP BY Company, Prefix ORDER BY Company, COUNT(*
 
     /// <summary>
     /// The ERP keeps no RCM self-invoice numbers. As the tax team does, one self-invoice
-    /// (CODE/RCM/Mon/1) is issued per company per month with RCM purchase postings;
-    /// the "GST RCM payable" ledger is the tax settlement, not a purchase.
+    /// (CODE/RCM/Mon/1) is issued per company per month with any RCM posting — an RCM expense ledger or
+    /// the "GST RCM payable" liability (raised on purchases whose expense ledger is not named RCM).
     /// </summary>
     private const string RcmMonthsSql = @"
 SELECT LTRIM(RTRIM(CompanyName)) AS Company, YEAR(Date) AS [Year], MONTH(Date) AS [Month],
        COUNT(*) AS Postings, MAX(Date) AS LastDate
 FROM vw_LedgerSummary WITH (NOLOCK)
 WHERE Date >= @From AND Date < @ToExclusive
-  AND LedgerName LIKE '%RCM%' AND LedgerName NOT LIKE '%payable%'
-GROUP BY LTRIM(RTRIM(CompanyName)), YEAR(Date), MONTH(Date)
-HAVING ABS(SUM(amount)) >= 0.5";
+  AND LedgerName LIKE '%RCM%' AND ABS(amount) >= 0.5
+GROUP BY LTRIM(RTRIM(CompanyName)), YEAR(Date), MONTH(Date)";
 
     private readonly DatabaseService _database;
     private readonly IMemoryCache _cache;
@@ -94,7 +94,7 @@ HAVING ABS(SUM(amount)) >= 0.5";
     {
         var fromDate = from.Date;
         var toDate = to.Date < fromDate ? fromDate : to.Date;
-        var key = $"gst-doc-summary-v3|{fromDate:yyyy-MM-dd}|{toDate:yyyy-MM-dd}";
+        var key = $"gst-doc-summary-v6|{fromDate:yyyy-MM-dd}|{toDate:yyyy-MM-dd}";
         if (refresh)
             _cache.Remove(key);
 
@@ -124,7 +124,7 @@ HAVING ABS(SUM(amount)) >= 0.5";
                 Kind = "RCM",
                 DocNo = $"{code}/RCM/{mon}/1",
                 DocDate = m.LastDate,
-                VoucherType = $"Self-invoice for {m.Postings} RCM purchase posting{(m.Postings == 1 ? "" : "s")}",
+                VoucherType = $"Self-invoice for {m.Postings} RCM posting{(m.Postings == 1 ? "" : "s")}",
             });
         }
 
@@ -237,7 +237,7 @@ HAVING ABS(SUM(amount)) >= 0.5";
             .GroupBy(x => (x.Doc.Company, x.Doc.Kind, x.Parsed.Series), new SeriesKeyComparer())
             .Select(g => new SeriesGroup(g.Key.Company, g.Key.Kind, g.Key.Series, g.ToList()))
             .ToList();
-        MergePrefixedIntoPlainSeries(groups);
+        MergePrefixedIntoPlainSeries(groups, domesticPrefixes, codes);
 
         foreach (var g in groups.Where(g => g.Series == "#"))
         {
@@ -284,10 +284,26 @@ HAVING ABS(SUM(amount)) >= 0.5";
             var minDoc = numbered.First(x => x.Parsed.Serial == min).Doc.DocNo;
             var maxDoc = numbered.First(x => x.Parsed.Serial == max).Doc.DocNo;
 
+            List<GstDocumentNumberDto>? numbers = null;
+            if (max - min < MaxNumbersListed)
+            {
+                var issued = numbered
+                    .GroupBy(x => x.Parsed.Serial!.Value)
+                    .ToDictionary(x => x.Key, x => x.First().Doc.DocNo);
+                var width = SerialToken(minDoc).Length;
+                numbers = [];
+                for (var n = min; n <= max; n++)
+                {
+                    numbers.Add(issued.TryGetValue(n, out var no)
+                        ? new GstDocumentNumberDto(g.Printed(no), n, false)
+                        : new GstDocumentNumberDto(g.Printed(g.Series.Replace("#", n.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0'))), n, true));
+                }
+            }
+
             rows.Add(new GstDocumentSeriesDto(
                 g.Company, NatureFor(g.Kind), g.Label, g.Display(minDoc), g.Display(maxDoc),
                 serials.Count + missingCount, missingCount, serials.Count, missing, missingCount > missing.Count, voucherTypes,
-                items.Min(x => x.Doc.DocDate), items.Max(x => x.Doc.DocDate)));
+                items.Min(x => x.Doc.DocDate), items.Max(x => x.Doc.DocDate), numbers));
         }
 
         var ordered = rows
@@ -304,23 +320,29 @@ HAVING ABS(SUM(amount)) >= 0.5";
 
     /// <summary>
     /// Some invoices of a plain-number series are keyed with a prefix (e.g. 1600 entered as PIL1/D/1600).
-    /// A "PREFIX/#" series is folded into the company's plain "#" series when all its serials sit inside
-    /// the plain range and none of them clash with a plain number.
+    /// A "PREFIX/#" series is folded into the company's plain "#" series when none of its serials clash with a
+    /// plain number and either all of them sit inside the plain range or the prefix is the company's own domestic
+    /// invoice prefix (so a prefixed last invoice of the month still joins the book).
     /// </summary>
-    private static void MergePrefixedIntoPlainSeries(List<SeriesGroup> groups)
+    private static void MergePrefixedIntoPlainSeries(List<SeriesGroup> groups,
+        IReadOnlyDictionary<string, string> domesticPrefixes, IReadOnlyDictionary<string, string> codes)
     {
         foreach (var plain in groups.Where(g => g.Series == "#").ToList())
         {
             var plainSerials = new HashSet<long>(plain.Items.Select(x => x.Parsed.Serial!.Value));
             var min = plainSerials.Min();
             var max = plainSerials.Max();
+            var ownPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (domesticPrefixes.TryGetValue(plain.Company, out var dp)) ownPrefixes.Add(dp + "#");
+            if (codes.TryGetValue(plain.Company, out var code)) ownPrefixes.Add($"{code.Trim()}/D/#");
 
             var candidates = groups.Where(g =>
                     !ReferenceEquals(g, plain)
                     && g.Kind == plain.Kind
                     && string.Equals(g.Company, plain.Company, StringComparison.OrdinalIgnoreCase)
                     && g.Series.EndsWith("/#", StringComparison.Ordinal)
-                    && g.Items.All(x => x.Parsed.Serial is long s && s >= min && s <= max && !plainSerials.Contains(s)))
+                    && g.Items.All(x => x.Parsed.Serial is long s && !plainSerials.Contains(s))
+                    && (ownPrefixes.Contains(g.Series) || g.Items.All(x => x.Parsed.Serial is long s && s >= min && s <= max)))
                 .ToList();
 
             foreach (var c in candidates)
@@ -335,6 +357,17 @@ HAVING ABS(SUM(amount)) >= 0.5";
     /// <summary>
     /// The running serial is the last all-digit "/" token; the financial-year token (e.g. 26-27) never qualifies.
     /// </summary>
+    private static string SerialToken(string docNo)
+    {
+        var parts = docNo.Split('/');
+        for (var i = parts.Length - 1; i >= 0; i--)
+        {
+            var token = parts[i].Trim();
+            if (token.Length is > 0 and <= 15 && DigitsOnly.IsMatch(token)) return token;
+        }
+        return "";
+    }
+
     private static (string Series, long? Serial) ParseNumber(string docNo)
     {
         var parts = docNo.Split('/');
@@ -393,6 +426,10 @@ HAVING ABS(SUM(amount)) >= 0.5";
             var printed = Series == "#" && !number.Contains('/') ? PlainPrefix + number : number;
             return TrailingFinancialYear.Replace(printed, "");
         }
+
+        /// <summary>Full number as in the ERP (financial-year token kept); plain serials get the company prefix.</summary>
+        public string Printed(string number) =>
+            Series == "#" && !number.Contains('/') ? PlainPrefix + number : number;
     }
 
     private sealed class DocRow
@@ -428,7 +465,11 @@ public record GstDocumentSeriesDto(
     bool MissingTruncated,
     IReadOnlyList<string> VoucherTypes,
     DateTime FirstDate,
-    DateTime LastDate);
+    DateTime LastDate,
+    IReadOnlyList<GstDocumentNumberDto>? Numbers = null);
+
+/// <summary>Every serial between the first and last number of a series; gaps are the cancelled numbers.</summary>
+public record GstDocumentNumberDto(string DocNo, long Serial, bool Cancelled);
 
 public record GstDocumentSummaryDto(
     DateTime From,
