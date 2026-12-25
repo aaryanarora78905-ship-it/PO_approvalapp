@@ -16,6 +16,12 @@ public sealed class BomCacheWarmupService : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        if (LiveHostMemory.SkipStartupWarmup)
+        {
+            _logger.LogInformation("Skipping BOM cache warmup on the 512MB live host.");
+            return Task.CompletedTask;
+        }
+
         _ = Task.Run(async () =>
         {
             try

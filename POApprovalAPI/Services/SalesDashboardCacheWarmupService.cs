@@ -18,6 +18,12 @@ public sealed class SalesDashboardCacheWarmupService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (LiveHostMemory.SkipStartupWarmup)
+        {
+            _logger.LogInformation("Skipping sales dashboard cache warmup on the 512MB live host.");
+            return;
+        }
+
         try
         {
             await Task.Delay(StartDelay, stoppingToken);

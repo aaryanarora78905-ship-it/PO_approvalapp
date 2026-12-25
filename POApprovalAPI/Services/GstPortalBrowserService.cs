@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Playwright;
 using POApprovalAPI.Models;
 
@@ -21,6 +22,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _environment;
     private readonly IServiceScopeFactory _scopes;
+    private readonly IMemoryCache _cache;
     private readonly ILogger<GstPortalBrowserService> _logger;
     private readonly ConcurrentDictionary<string, PortalSession> _sessions = new();
     private IPlaywright? _playwright;
@@ -33,12 +35,14 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         IConfiguration configuration,
         IWebHostEnvironment environment,
         IServiceScopeFactory scopes,
+        IMemoryCache cache,
         ILogger<GstPortalBrowserService> logger)
     {
         _database = database;
         _configuration = configuration;
         _environment = environment;
         _scopes = scopes;
+        _cache = cache;
         _logger = logger;
     }
 
@@ -1196,12 +1200,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             }
 
             LinuxVirtualDisplay.Ensure();
-            if (OperatingSystem.IsLinux())
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
-            }
+            LiveHostMemory.PrepareForChrome(_cache, _logger);
             _playwright ??= await Playwright.CreateAsync();
             var errors = new List<string>();
             foreach (var options in GstBrowserLaunchAttempts())

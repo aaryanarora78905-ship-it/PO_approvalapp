@@ -43,6 +43,9 @@ These flags can also be set as Render environment variables:
 5. **Close Chrome when no GST login is open**  
    `GstPortalBrowserService.RemoveSessionAsync` now calls `ResetBrowserAsync` when `_sessions` is empty. Chrome stays up only while a captcha/OTP/download session is open. After Fetch completes, times out, or the session is closed, Chrome is shut so the next stored reco does not share the 512MB box with it.
 
+6. **Leave room for Chrome**  
+   On the Render 512MB host, startup cache warmup is skipped for BOM, sales dashboard, GST liability, export bill overdue, and HR master. Those pages still load on first request. Before GST Chrome starts, `LiveHostMemory.PrepareForChrome` clears `IMemoryCache`, collects memory, and refuses the login if the host is still using more than the limit minus 280MB.
+
 ## After the Render upgrade
 
 1. Upgrade `PO_approvalapp_sg` off Free 512MB.
@@ -56,6 +59,12 @@ These flags can also be set as Render environment variables:
 - `POApprovalAPI/Services/Gst2BSnapshotService.cs` — `GetMatchingDocumentsAsync`
 - `POApprovalAPI/Services/GstBillRecoService.cs` — reco lock, `LoadMatchInputsAsync`, stored parse scope
 - `POApprovalAPI/Services/GstPortalBrowserService.cs` — `RemoveSessionAsync`
+- `POApprovalAPI/Services/LiveHostMemory.cs` — skip warmup, free caches, refuse Chrome when memory is tight
+- `POApprovalAPI/Services/BomCacheWarmupService.cs`
+- `POApprovalAPI/Services/SalesDashboardCacheWarmupService.cs`
+- `POApprovalAPI/Services/GstLiabilityCacheWarmupService.cs`
+- `POApprovalAPI/Services/ExportBillOverdueCacheWarmupService.cs`
+- `POApprovalAPI/Services/HrMasterCacheWarmupService.cs`
 
 ## Check after deploy
 

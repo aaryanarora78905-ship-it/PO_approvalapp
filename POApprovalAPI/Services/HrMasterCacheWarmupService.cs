@@ -18,6 +18,12 @@ public sealed class HrMasterCacheWarmupService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (LiveHostMemory.SkipStartupWarmup)
+        {
+            _logger.LogInformation("Skipping HR master cache warmup on the 512MB live host.");
+            return;
+        }
+
         try
         {
             await Task.Delay(StartDelay, stoppingToken);
