@@ -1193,6 +1193,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
                 _browser = null;
             }
 
+            LinuxVirtualDisplay.Ensure();
             _playwright ??= await Playwright.CreateAsync();
             var errors = new List<string>();
             foreach (var options in GstBrowserLaunchAttempts())
@@ -1305,7 +1306,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
     private static string TrimLaunchError(string message)
     {
         message = message.Replace('\n', ' ').Replace('\r', ' ').Trim();
-        return message.Length > 280 ? message[..280] : message;
+        return message.Length > 700 ? message[..700] : message;
     }
 
     private PortalSession GetSession(string id)

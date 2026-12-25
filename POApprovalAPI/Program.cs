@@ -255,6 +255,19 @@ app.MapControllers();
 app.MapGet("/", () => Results.Ok("PO Approval API is running!"));
 app.MapGet("/api/health", () => Results.Ok(new { ok = true, service = "PO Approval API" }));
 
+if (OperatingSystem.IsLinux())
+{
+    try
+    {
+        LinuxVirtualDisplay.Ensure();
+        Console.WriteLine("GST virtual display ready on " + Environment.GetEnvironmentVariable("DISPLAY"));
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine("GST virtual display: " + ex.Message);
+    }
+}
+
 var portalImport = Array.FindIndex(args, arg => arg.Equals("--import-2b-portal", StringComparison.OrdinalIgnoreCase));
 if (portalImport >= 0)
 {

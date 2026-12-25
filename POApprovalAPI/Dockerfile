@@ -17,7 +17,10 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 ADD https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb /tmp/chrome.deb
 RUN apt-get update \
     && apt-get install -y --no-install-recommends /tmp/chrome.deb xvfb xauth fonts-liberation \
+    && command -v Xvfb \
+    && command -v google-chrome-stable \
     && rm -rf /var/lib/apt/lists/* /tmp/chrome.deb
+ENV DISPLAY=:99
 
 # Chatbot schema search shells out to Python (numpy + fastembed).
 # The model is downloaded here so a free-tier restart does not fetch it again.
