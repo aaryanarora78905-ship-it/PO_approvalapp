@@ -15,6 +15,7 @@ import { getPlantCompanies } from "@/lib/plant-consumption-api";
 import { cn } from "@/lib/utils";
 import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
 import { useWalkApply } from "@/lib/test-walk-bus";
+import { isTestApiBase } from "@/lib/api-config";
 
 export const Route = createFileRoute("/_app/loom-report")({
   beforeLoad: () => {
@@ -107,7 +108,8 @@ export function LoomReportPage({ embedded = false }: { embedded?: boolean } = {}
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl md:text-3xl">Loom Entry</h1>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
             Loom allocation from ERP loads when you pick a loom. Rolls save to{" "}
-            <span className="font-medium text-foreground">MISLOOMProductionEntryNew</span> and consume Loom WIP.
+            <span className="font-medium text-foreground">MISLOOMProductionEntryNew</span>
+            {isTestApiBase() ? " and consume Loom WIP." : " and consume the allocated bobbins."}
           </p>
         </div>
       ) : null}

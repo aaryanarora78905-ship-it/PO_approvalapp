@@ -17,10 +17,12 @@ public class Gst2BSnapshotService
     };
 
     private readonly DatabaseService _database;
+    private readonly IConfiguration _configuration;
 
-    public Gst2BSnapshotService(DatabaseService database)
+    public Gst2BSnapshotService(DatabaseService database, IConfiguration configuration)
     {
         _database = database;
+        _configuration = configuration;
     }
 
     public static bool IsPurchaseSection(string section)
@@ -103,17 +105,31 @@ public class Gst2BSnapshotService
     }
 
     /// <summary>
-    /// Purchase documents with only the fields reconciliation reads, one query per month in parallel.
-    /// Each connection to a distant API host is throughput-bound, so months load side by side.
+    /// Purchase documents with only the fields reconciliation reads.
+    /// Live 512MB hosts load one month at a time. After a Render upgrade, set
+    /// GstBillReco:ParallelMonthLoad to true to query months side by side again.
+    /// See GST_BILL_RECO_LIVE_MEMORY.md.
     /// </summary>
     public async Task<IReadOnlyList<Gst2BDocumentRow>> GetMatchingDocumentsAsync(string groupName, DateTime from, DateTime to, CancellationToken ct = default)
     {
         var months = new List<DateTime>();
         for (var month = new DateTime(from.Year, from.Month, 1); month <= new DateTime(to.Year, to.Month, 1); month = month.AddMonths(1))
             months.Add(month);
-        var parts = await Task.WhenAll(months.Select(month =>
-            QueryDocumentsAsync(groupName, month, month, purchaseOnly: true, amendmentsOnly: false, compact: true, ct)));
-        return parts.SelectMany(part => part).ToList();
+
+        if (_configuration.GetValue("GstBillReco:ParallelMonthLoad", false))
+        {
+            var parts = await Task.WhenAll(months.Select(month =>
+                QueryDocumentsAsync(groupName, month, month, purchaseOnly: true, amendmentsOnly: false, compact: true, ct)));
+            return parts.SelectMany(part => part).ToList();
+        }
+
+        var rows = new List<Gst2BDocumentRow>();
+        foreach (var month in months)
+        {
+            var part = await QueryDocumentsAsync(groupName, month, month, purchaseOnly: true, amendmentsOnly: false, compact: true, ct);
+            rows.AddRange(part);
+        }
+        return rows;
     }
 
     private static string AmendedKey(Gst2BDocumentRow amendment) =>

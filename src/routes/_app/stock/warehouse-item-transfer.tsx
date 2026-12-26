@@ -16,6 +16,8 @@ import {
   listItemWarehouseTransferItems,
   type ItemWarehouseTransferRow,
 } from "@/lib/item-warehouse-transfer-api";
+import { DesktopOnly, PhoneOnly } from "@/components/phone-entry";
+import { isTestApiBase } from "@/lib/api-config";
 
 export const Route = createFileRoute("/_app/stock/warehouse-item-transfer")({
   head: () => ({ meta: [{ title: "Item warehouse transfer — PO Portal" }] }),
@@ -199,7 +201,7 @@ function ItemWarehouseTransferPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Raw Material Transfer</h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+        <p className="phone-hide-help mt-1 max-w-3xl text-sm text-muted-foreground">
           Same path as ERP <strong>frmWareHousetoWareHouseTransfer_New1</strong> (invoice-rule copy):{" "}
           <code className="text-xs">WarehousetoWareHouse</code>, warehouse stock, Despatch plus until invoice, tape packing.
           Fabric WIP rolls use <strong>Roll transfer</strong> instead.
@@ -245,7 +247,7 @@ function ItemWarehouseTransferPage() {
             ))}
           </select>
         </div>
-        {fromGodown === "Bobbin Godown" && toGodown === "Loom Godown" ? (
+        {isTestApiBase() && fromGodown === "Bobbin Godown" && toGodown === "Loom Godown" ? (
           <p className="text-sm text-muted-foreground md:col-span-2">
             Tape moved to Loom Godown becomes Loom WIP. Loom and needle consume Loom WIP.
           </p>
@@ -311,6 +313,38 @@ function ItemWarehouseTransferPage() {
               Post transfer ({postLines.length})
             </Button>
           </div>
+          <PhoneOnly className="space-y-2">
+            {allRows.map((r) => (
+              <div key={r.itemCode} className="rounded-xl border border-border bg-card px-3 py-3">
+                <label className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-5 w-5"
+                    disabled={r.transferBlocked}
+                    checked={selected.has(r.itemCode)}
+                    onChange={() => toggleRow(r)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{r.itemName || r.itemCode}</span>
+                    <span className="block font-mono text-xs text-muted-foreground">{r.itemCode}</span>
+                    {r.transferBlocked && <span className="text-xs text-amber-600">Use roll transfer</span>}
+                  </span>
+                  <span className="text-right text-sm tabular-nums">{r.stockInHand.toFixed(2)}</span>
+                </label>
+                <Input
+                  className="mt-2 h-10 bg-background text-right tabular-nums"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  disabled={!selected.has(r.itemCode)}
+                  value={qty[r.itemCode] ?? ""}
+                  onChange={(e) => setQty((m) => ({ ...m, [r.itemCode]: e.target.value }))}
+                  placeholder="Transfer qty"
+                />
+              </div>
+            ))}
+          </PhoneOnly>
+          <DesktopOnly>
           <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="w-full min-w-[720px] border-collapse text-sm">
               <thead>
@@ -358,6 +392,7 @@ function ItemWarehouseTransferPage() {
               </tbody>
             </table>
           </div>
+          </DesktopOnly>
           {itemsQuery.data?.hasMore && (
             <Button type="button" variant="outline" size="sm" onClick={() => setPage((p) => p + 1)}>
               Load more

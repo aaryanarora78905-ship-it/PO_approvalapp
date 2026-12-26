@@ -1675,6 +1675,8 @@ public sealed class IndiaMartPortalService : IAsyncDisposable
 
     private async Task<IBrowser> LaunchChromiumAsync(bool headless, bool onScreen = false)
     {
+        if (OperatingSystem.IsLinux())
+            LinuxVirtualDisplay.Ensure();
         _playwright ??= await Playwright.CreateAsync();
         // On Render, match the GST portal browser: real Chrome on the Xvfb display.
         // Headless Chrome is what IndiaMART stalls; GST never uses it.

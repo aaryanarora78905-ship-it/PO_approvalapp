@@ -73,6 +73,7 @@ export function LaminationUsage({
   produced,
   rolls,
   hideTotals,
+  wastageOnly,
   value,
   onChange,
 }: {
@@ -83,6 +84,7 @@ export function LaminationUsage({
   produced: number;
   rolls: number;
   hideTotals?: boolean;
+  wastageOnly?: boolean;
   value: LamUsage;
   onChange: (next: LamUsage) => void;
 }) {
@@ -99,8 +101,8 @@ export function LaminationUsage({
       .catch(() => setStock([]));
   }, [company, userName]);
 
-  const totals = lamUsageTotals(value, coating);
-  const options = stock.map((row) => ({ value: row.itemCode, label: `${row.item} · ${kg(row.stock)} kg` }));
+  const totals = lamUsageTotals(value, wastageOnly ? 0 : coating);
+  const options = stock.map((row) => ({ value: row.itemCode, label: row.item, detail: `${kg(row.stock)} kg` }));
 
   function setMaterial(index: number, next: Partial<LamUsage["materials"][number]>) {
     onChange({ ...value, materials: value.materials.map((row, i) => (i === index ? { ...row, ...next } : row)) });
@@ -111,7 +113,11 @@ export function LaminationUsage({
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Consumption and wastage</p>
-          <p className="text-sm text-muted-foreground">Material comes off {godown}. Material used must equal the coating (laminated net minus fabric net) plus wastage.</p>
+          <p className="text-sm text-muted-foreground">
+            {wastageOnly
+              ? `Material comes off ${godown}. Only wastage is produced, so material used must equal wastage.`
+              : `Material comes off ${godown}. Material used must equal the coating (laminated net minus fabric net) plus wastage.`}
+          </p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => onChange({ ...value, materials: [...value.materials, { itemCode: "", qty: "" }] })}>
           <Plus className="mr-1 h-4 w-4" />
@@ -119,6 +125,11 @@ export function LaminationUsage({
         </Button>
       </div>
       <div className="space-y-2">
+        <div className="grid grid-cols-[1fr_8rem_auto] items-end gap-2 px-0.5">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Material</span>
+          <span className="text-right text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">kgs</span>
+          <span className="w-8" />
+        </div>
         {value.materials.map((row, index) => {
           const onHand = stock.find((item) => item.itemCode === row.itemCode)?.stock;
           const short = onHand !== undefined && n(row.qty) > onHand;
@@ -153,14 +164,16 @@ export function LaminationUsage({
           </label>
         ))}
       </div>
-      {!totals.balanced && rolls > 0 && (
+      {!totals.balanced && (rolls > 0 || wastageOnly) && (
         <p className="text-xs text-warning-foreground">
-          Material entered {kg(totals.used)} kg. It must be {kg(totals.required)} kg: coating {kg(coating)} + wastage {kg(totals.waste)}.
+          {wastageOnly
+            ? `Material entered ${kg(totals.used)} kg. It must equal wastage ${kg(totals.waste)} kg.`
+            : `Material entered ${kg(totals.used)} kg. It must be ${kg(totals.required)} kg: coating ${kg(coating)} + wastage ${kg(totals.waste)}.`}
         </p>
       )}
       {!hideTotals && (
         <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted/30 p-3 sm:grid-cols-4">
-          {lamTotalsStats(fabric, produced, rolls, totals.used, totals.waste).map(([label, text]) => (
+          {lamTotalsStats(wastageOnly ? 0 : fabric, wastageOnly ? 0 : produced, wastageOnly ? 0 : rolls, totals.used, totals.waste).map(([label, text]) => (
             <div key={label}>
               <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{label}</p>
               <p className="text-lg font-semibold tabular-nums">{text}</p>

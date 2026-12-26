@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Playwright;
 using POApprovalAPI.Models;
 
@@ -14,59 +15,109 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
     private const string LoginUrl = "https://services.gst.gov.in/services/login";
     private const string DashboardUrl = "https://return.gst.gov.in/returns/auth/dashboard";
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan BrowserLaunchTimeout = TimeSpan.FromSeconds(60);
+    private const float CaptchaClickTimeoutMs = 8_000;
 
     private readonly DatabaseService _database;
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _environment;
     private readonly IServiceScopeFactory _scopes;
+    private readonly IMemoryCache _cache;
     private readonly ILogger<GstPortalBrowserService> _logger;
     private readonly ConcurrentDictionary<string, PortalSession> _sessions = new();
     private IPlaywright? _playwright;
     private IBrowser? _browser;
     private readonly SemaphoreSlim _browserLock = new(1, 1);
+    private readonly SemaphoreSlim _portalLock = new(1, 1);
 
     public GstPortalBrowserService(
         DatabaseService database,
         IConfiguration configuration,
         IWebHostEnvironment environment,
         IServiceScopeFactory scopes,
+        IMemoryCache cache,
         ILogger<GstPortalBrowserService> logger)
     {
         _database = database;
         _configuration = configuration;
         _environment = environment;
         _scopes = scopes;
+        _cache = cache;
         _logger = logger;
     }
 
     public async Task<GstPortalStep> StartAsync(GstPortalStartRequest request, CancellationToken ct)
     {
-        await RemoveExpiredSessionsAsync();
-        if (request.DateTo.Date < request.DateFrom.Date)
-            throw new ArgumentException("Date to is before date from.");
-
-        var credentials = await ResolveCredentialsAsync(request.CompanyName, ct);
-        using var scope = _scopes.CreateScope();
-        var coverage = await scope.ServiceProvider.GetRequiredService<Gst2BSnapshotService>()
-            .CoverageAsync(request.CompanyName, request.DateFrom, request.DateTo, ct);
-        if (!coverage.NeedsDownload)
-            throw new InvalidOperationException(coverage.Message);
-
-        var id = Guid.NewGuid().ToString("N");
-        var session = new PortalSession
+        await EnterPortalAsync();
+        PortalSession? session = null;
+        try
         {
-            Id = id,
-            Request = request,
-            MonthsToDownload = coverage.MissingMonths,
-            RemainingCredentials = new Queue<PortalCredential>(credentials),
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        _sessions[id] = session;
-        return await BeginNextCredentialAsync(session);
+            await RemoveExpiredSessionsAsync();
+            await CloseIdleSessionsAsync();
+            if (request.DateTo.Date < request.DateFrom.Date)
+                throw new ArgumentException("Date to is before date from.");
+
+            var credentials = await ResolveCredentialsAsync(request.CompanyName, ct);
+            using var scope = _scopes.CreateScope();
+            var coverage = await scope.ServiceProvider.GetRequiredService<Gst2BSnapshotService>()
+                .CoverageAsync(request.CompanyName, request.DateFrom, request.DateTo, ct);
+            if (!coverage.NeedsDownload)
+                throw new InvalidOperationException(coverage.Message);
+
+            var id = Guid.NewGuid().ToString("N");
+            session = new PortalSession
+            {
+                Id = id,
+                Request = request,
+                MonthsToDownload = coverage.MissingMonths,
+                RemainingCredentials = new Queue<PortalCredential>(credentials),
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _sessions[id] = session;
+            return await BeginNextCredentialAsync(session, ct);
+        }
+        catch (Exception ex)
+        {
+            if (session is not null)
+                await RemoveSessionAsync(session.Id);
+            if (ex is OperationCanceledException or TimeoutException or PlaywrightException)
+            {
+                _logger.LogWarning(ex, "GST login page did not open.");
+                await ResetBrowserAsync();
+                throw new InvalidOperationException(
+                    "GST browser did not finish opening the login page. " + TrimLaunchError(ex.Message),
+                    ex);
+            }
+            throw;
+        }
+        finally
+        {
+            _portalLock.Release();
+        }
     }
 
-    public async Task<GstPortalStep> SubmitCaptchaAsync(string sessionId, string captcha)
+    public async Task<GstPortalStep> SubmitCaptchaAsync(string sessionId, string captcha, CancellationToken ct)
     {
+        await EnterPortalAsync();
+        try
+        {
+            return await SubmitCaptchaCoreAsync(sessionId, captcha, ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or PlaywrightException)
+        {
+            await RemoveSessionAsync(sessionId);
+            await ResetBrowserAsync();
+            throw new InvalidOperationException("GST login did not finish. Fetch from GST again.", ex);
+        }
+        finally
+        {
+            _portalLock.Release();
+        }
+    }
+
+    private async Task<GstPortalStep> SubmitCaptchaCoreAsync(string sessionId, string captcha, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var session = GetSession(sessionId);
         var page = session.Page!;
         var credential = session.Credential ?? throw new InvalidOperationException("GST login is not ready.");
@@ -85,7 +136,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         }
 
         var captchaBox = page.Locator("#captcha");
-        await captchaBox.ClickAsync();
+        await captchaBox.ClickAsync(new LocatorClickOptions { Timeout = CaptchaClickTimeoutMs });
         await captchaBox.PressAsync("Control+A");
         await captchaBox.PressSequentiallyAsync(captcha.Trim(), new LocatorPressSequentiallyOptions { Delay = 40 });
         var typed = (await captchaBox.InputValueAsync()).Trim();
@@ -164,11 +215,31 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         await DismissGstPopupsAsync(page);
         if (session.Request.ExploreOnly)
             return Step(session, "authenticated", "GST login succeeded. The diagnostic session is ready.");
-        return await DownloadAsync(session);
+        return await DownloadAsync(session, ct);
     }
 
-    public async Task<GstPortalStep> SubmitOtpAsync(string sessionId, string otpValue)
+    public async Task<GstPortalStep> SubmitOtpAsync(string sessionId, string otpValue, CancellationToken ct)
     {
+        await EnterPortalAsync();
+        try
+        {
+            return await SubmitOtpCoreAsync(sessionId, otpValue, ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or PlaywrightException)
+        {
+            await RemoveSessionAsync(sessionId);
+            await ResetBrowserAsync();
+            throw new InvalidOperationException("GST OTP step did not finish. Fetch from GST again.", ex);
+        }
+        finally
+        {
+            _portalLock.Release();
+        }
+    }
+
+    private async Task<GstPortalStep> SubmitOtpCoreAsync(string sessionId, string otpValue, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         var session = GetSession(sessionId);
         var otp = await FindOtpInputAsync(session.Page!)
             ?? throw new ArgumentException("The GST portal is not currently requesting an OTP.");
@@ -182,10 +253,23 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
 
         if (session.Request.ExploreOnly)
             return Step(session, "authenticated", "GST login succeeded. The diagnostic session is ready.");
-        return await DownloadAsync(session);
+        return await DownloadAsync(session, ct);
     }
 
     public async Task<GstPortalDiagnostic> DiagnoseNavigationAsync(string sessionId)
+    {
+        await EnterPortalAsync();
+        try
+        {
+            return await DiagnoseNavigationCoreAsync(sessionId);
+        }
+        finally
+        {
+            _portalLock.Release();
+        }
+    }
+
+    private async Task<GstPortalDiagnostic> DiagnoseNavigationCoreAsync(string sessionId)
     {
         var session = GetSession(sessionId);
         var page = session.Page ?? throw new ArgumentException("GST portal page is not available.");
@@ -280,8 +364,9 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         };
     }
 
-    private async Task<GstPortalStep> BeginNextCredentialAsync(PortalSession session)
+    private async Task<GstPortalStep> BeginNextCredentialAsync(PortalSession session, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (session.RemainingCredentials.Count == 0)
             throw new InvalidOperationException("No GST registration remains in this session.");
         if (session.Context is not null)
@@ -289,13 +374,16 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
 
         var credential = session.RemainingCredentials.Dequeue();
         session.Credential = credential;
-        var browser = await GetBrowserAsync();
+        var browser = await GetBrowserAsync(ct);
+        var linuxHost = OperatingSystem.IsLinux();
         session.Context = await browser.NewContextAsync(new BrowserNewContextOptions
         {
             AcceptDownloads = true,
             IgnoreHTTPSErrors = false,
             Locale = "en-IN",
-            ViewportSize = new ViewportSize { Width = 1440, Height = 900 },
+            ViewportSize = linuxHost
+                ? new ViewportSize { Width = 1280, Height = 800 }
+                : new ViewportSize { Width = 1440, Height = 900 },
             UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         });
         await session.Context.AddInitScriptAsync(
@@ -304,11 +392,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         session.Page.SetDefaultTimeout(30_000);
         session.Gstin = credential.Gstin;
 
-        await session.Page.GotoAsync(LoginUrl, new PageGotoOptions
-        {
-            WaitUntil = WaitUntilState.DOMContentLoaded,
-            Timeout = 60_000
-        });
+        await OpenLoginPageAsync(session.Page, ct);
         await session.Page.Locator("#username").FillAsync(credential.Login);
         await session.Page.Locator("#user_pass").FillAsync(credential.Password);
         await session.Page.WaitForTimeoutAsync(600);
@@ -322,10 +406,11 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         return Step(session, "captcha", message, captchaImage);
     }
 
-    private async Task<GstPortalStep> DownloadAsync(PortalSession session)
+    private async Task<GstPortalStep> DownloadAsync(PortalSession session, CancellationToken ct)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
             var page = session.Page!;
             await DismissGstPopupsAsync(page);
             var months = session.MonthsToDownload.Count > 0
@@ -333,6 +418,7 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
                 : Months(session.Request.DateFrom, session.Request.DateTo).ToList();
             foreach (var month in months)
             {
+                ct.ThrowIfCancellationRequested();
                 var downloaded = await DownloadMonthAsync(page, month);
                 page = downloaded.Page;
                 session.Page = page;
@@ -340,11 +426,15 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
             }
 
             if (session.RemainingCredentials.Count > 0)
-                return await BeginNextCredentialAsync(session);
+                return await BeginNextCredentialAsync(session, ct);
 
             var completed = Step(session, "complete", $"Fetched {Gst2BSnapshotService.FormatMonthSpan(months)} and stored them.");
             await RemoveSessionAsync(session.Id);
             return completed;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or PlaywrightException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -1060,27 +1150,88 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         yield return match ?? Path.Combine(folder, "gst login credential.xls.xlsx");
     }
 
-    private async Task<IBrowser> GetBrowserAsync()
+    private async Task EnterPortalAsync()
     {
-        if (_browser is not null)
-            return _browser;
+        if (!await _portalLock.WaitAsync(TimeSpan.Zero))
+            throw new InvalidOperationException("GST login is already running.");
+    }
+
+    private async Task CloseIdleSessionsAsync()
+    {
+        foreach (var id in _sessions.Keys.ToArray())
+            await RemoveSessionAsync(id);
+    }
+
+    private async Task ResetBrowserAsync()
+    {
         await _browserLock.WaitAsync();
         try
         {
             if (_browser is not null)
+            {
+                try { await _browser.DisposeAsync(); }
+                catch (PlaywrightException) { }
+                _browser = null;
+            }
+            try { _playwright?.Dispose(); }
+            catch (PlaywrightException) { }
+            _playwright = null;
+        }
+        finally
+        {
+            _browserLock.Release();
+        }
+    }
+
+    private async Task<IBrowser> GetBrowserAsync(CancellationToken ct)
+    {
+        if (_browser is { IsConnected: true })
+            return _browser;
+        await _browserLock.WaitAsync(ct);
+        try
+        {
+            if (_browser is { IsConnected: true })
                 return _browser;
-            _playwright = await Playwright.CreateAsync();
+            if (_browser is not null)
+            {
+                try { await _browser.DisposeAsync(); }
+                catch (PlaywrightException) { }
+                _browser = null;
+            }
+
+            LinuxVirtualDisplay.Ensure();
+            LiveHostMemory.PrepareForChrome(_cache, _logger);
+            _playwright ??= await Playwright.CreateAsync();
             var errors = new List<string>();
             foreach (var options in GstBrowserLaunchAttempts())
             {
+                ct.ThrowIfCancellationRequested();
+                options.Timeout = (float)BrowserLaunchTimeout.TotalMilliseconds;
                 try
                 {
-                    _browser = await _playwright.Chromium.LaunchAsync(options);
-                    return _browser;
+                    _browser = await _playwright.Chromium.LaunchAsync(options).WaitAsync(BrowserLaunchTimeout, ct);
+                    if (_browser.IsConnected)
+                        return _browser;
+                    errors.Add("Chrome started but disconnected.");
+                    await _browser.DisposeAsync();
+                    _browser = null;
+                    break;
+                }
+                catch (TimeoutException)
+                {
+                    errors.Add("Chrome launch timed out.");
+                    _browser = null;
+                    try { _playwright?.Dispose(); }
+                    catch (PlaywrightException) { }
+                    _playwright = null;
+                    break;
                 }
                 catch (PlaywrightException ex)
                 {
                     errors.Add(TrimLaunchError(ex.Message));
+                    _browser = null;
+                    if (OperatingSystem.IsLinux())
+                        break;
                 }
             }
 
@@ -1113,7 +1264,15 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
             "--disable-dev-shm-usage",
-            "--disable-gpu"
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-default-apps",
+            "--no-first-run",
+            "--mute-audio",
+            "--renderer-process-limit=2",
+            "--window-size=1280,800"
         };
 
         if (!OperatingSystem.IsLinux())
@@ -1122,6 +1281,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             {
                 Headless = false,
                 Channel = "chrome",
+                Timeout = (float)BrowserLaunchTimeout.TotalMilliseconds,
                 IgnoreDefaultArgs = ["--enable-automation"],
                 Args = windowsArgs
             };
@@ -1129,21 +1289,20 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             {
                 Headless = false,
                 Channel = "msedge",
+                Timeout = (float)BrowserLaunchTimeout.TotalMilliseconds,
                 IgnoreDefaultArgs = ["--enable-automation"],
                 Args = windowsArgs
             };
             yield break;
         }
 
-        // Headed Chrome on the Xvfb display, then the same binary headless if that display is down.
-        yield return LinuxChromeLaunch(headless: false, channel: "chrome", executablePath: null, linuxArgs);
-        foreach (var path in new[] { "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/google/chrome/chrome" })
-        {
-            if (File.Exists(path))
-                yield return LinuxChromeLaunch(headless: false, channel: null, executablePath: path, linuxArgs);
-        }
-
-        yield return LinuxChromeLaunch(headless: true, channel: "chrome", executablePath: null, linuxArgs);
+        // One headed Chrome start on the Xvfb display. A second launch in the same request can take the live host down.
+        var chromePath = new[] { "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/google/chrome/chrome" }
+            .FirstOrDefault(File.Exists);
+        if (chromePath is not null)
+            yield return LinuxChromeLaunch(headless: false, channel: null, executablePath: chromePath, linuxArgs);
+        else
+            yield return LinuxChromeLaunch(headless: false, channel: "chrome", executablePath: null, linuxArgs);
     }
 
     private static BrowserTypeLaunchOptions LinuxChromeLaunch(bool headless, string? channel, string? executablePath, string[] args)
@@ -1153,6 +1312,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             Headless = headless,
             Channel = channel,
             ExecutablePath = executablePath,
+            Timeout = (float)BrowserLaunchTimeout.TotalMilliseconds,
             IgnoreDefaultArgs = ["--enable-automation"],
             Args = args
         };
@@ -1161,7 +1321,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
     private static string TrimLaunchError(string message)
     {
         message = message.Replace('\n', ' ').Replace('\r', ' ').Trim();
-        return message.Length > 280 ? message[..280] : message;
+        return message.Length > 700 ? message[..700] : message;
     }
 
     private PortalSession GetSession(string id)
@@ -1187,8 +1347,49 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
 
     private async Task RemoveSessionAsync(string id)
     {
-        if (_sessions.TryRemove(id, out var session) && session.Context is not null)
-            await session.Context.DisposeAsync();
+        if (!_sessions.TryRemove(id, out var session))
+            return;
+        if (session.Context is not null)
+        {
+            try
+            {
+                await session.Context.DisposeAsync();
+            }
+            catch (PlaywrightException)
+            {
+            }
+        }
+
+        // Free the Chrome process once no GST login is waiting. The 512MB live host
+        // cannot keep Chrome and a full-year reco in memory together.
+        if (_sessions.IsEmpty)
+            await ResetBrowserAsync();
+    }
+
+    private static async Task OpenLoginPageAsync(IPage page, CancellationToken ct)
+    {
+        await page.GotoAsync(LoginUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded,
+            Timeout = 60_000
+        }).WaitAsync(ct);
+
+        try
+        {
+            await page.Locator("#username").WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible,
+                Timeout = 30_000
+            });
+        }
+        catch (Exception ex) when (ex is TimeoutException or PlaywrightException)
+        {
+            var title = "";
+            try { title = await page.TitleAsync(); }
+            catch (PlaywrightException) { }
+            throw new PlaywrightException(
+                "GST login fields did not appear. url=" + page.Url + " title=" + title + ". " + ex.Message);
+        }
     }
 
     private static async Task<string> CaptureCaptchaAsync(IPage page)
@@ -1447,6 +1648,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
             await _browser.DisposeAsync();
         _playwright?.Dispose();
         _browserLock.Dispose();
+        _portalLock.Dispose();
     }
 
     private sealed record PortalCredential(string Gstin, string Login, string Password);

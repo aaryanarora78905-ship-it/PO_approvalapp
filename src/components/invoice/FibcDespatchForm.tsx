@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth-context";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 import { getMrnCompanies } from "@/lib/mrn-api";
 import {
   deleteFibcDespatch,
@@ -513,6 +514,38 @@ export function FibcDespatchForm() {
         </div>
       )}
 
+      <PhoneOnly className="space-y-3">
+        {rows.map((row) => {
+          const e = extra(row);
+          const on = ticked.has(row.transId);
+          return (
+            <PhoneStrip key={row.transId} title={row.bailNo}>
+              <PhoneField label="Tick" check>
+                <input type="checkbox" aria-label={`Tick ${row.bailNo}`} checked={on} onChange={() => toggle(row.transId)} />
+              </PhoneField>
+              <PhoneField label="Pcs">
+                <p className="phone-read">{fmt(row.bailPcs, 0)}</p>
+              </PhoneField>
+              <PhoneField label="Wt">
+                <p className="phone-read">{fmt(row.bailWt)}</p>
+              </PhoneField>
+              <PhoneField label="Pallet">
+                <input className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" inputMode="decimal" value={e.palletWt} onChange={(ev) => patchExtra(row, { palletWt: ev.target.value.replace(/[^\d.]/g, "") })} />
+              </PhoneField>
+              <PhoneField label="Cover">
+                <input className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" inputMode="decimal" value={e.coverWt} onChange={(ev) => patchExtra(row, { coverWt: ev.target.value.replace(/[^\d.]/g, "") })} />
+              </PhoneField>
+              <PhoneField label="Label" wide>
+                <input className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={e.printLabel} onChange={(ev) => patchExtra(row, { printLabel: ev.target.value })} />
+              </PhoneField>
+              <PhoneField label="Colour">
+                <input className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={e.colour} onChange={(ev) => patchExtra(row, { colour: ev.target.value })} />
+              </PhoneField>
+            </PhoneStrip>
+          );
+        })}
+      </PhoneOnly>
+      <DesktopOnly>
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-left">
@@ -584,8 +617,9 @@ export function FibcDespatchForm() {
           </tbody>
         </table>
       </div>
+      </DesktopOnly>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="hidden flex-wrap items-center gap-3 md:flex">
         <Button type="button" variant="outline" onClick={init}><RotateCcw className="mr-1.5 h-4 w-4" /> New</Button>
         {editing ? (
           <>
@@ -608,6 +642,15 @@ export function FibcDespatchForm() {
           <span>Total net wt <strong className="tabular-nums">{fmt(totalKg)} kg</strong></span>
         </div>
       </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <p className="mb-2 text-center text-sm">Ticked {chosen.length} · {fmt(totalKg)} kg</p>
+        {editing ? (
+          <Button type="button" className="w-full" disabled={busy} onClick={update}>Update</Button>
+        ) : (
+          <Button type="button" className="w-full" disabled={busy || chosen.length === 0} onClick={() => void save()}>Save despatch</Button>
+        )}
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-end gap-2">

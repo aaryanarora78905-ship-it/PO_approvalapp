@@ -386,12 +386,15 @@ public class PlantConsumptionService
             if (request.GroupSrNo is not > 0)
                 await BlockIfYesterdayPending(conn, tx, request, ct);
 
-            var productCount = await ScalarInt(conn, tx, """
-                SELECT COUNT(*) FROM warehouse WITH (NOLOCK)
-                WHERE itemname = @n AND companyname = @c AND WareHouseName = @w
-                """, ct, ("@n", request.Product.Trim()), ("@c", request.Company), ("@w", request.ToWarehouse));
-            if (productCount == 0)
-                throw new InvalidOperationException($"{request.Product} is not in {request.ToWarehouse}.");
+            if (consumption - waste > 0)
+            {
+                var productCount = await ScalarInt(conn, tx, """
+                    SELECT COUNT(*) FROM warehouse WITH (NOLOCK)
+                    WHERE itemname = @n AND companyname = @c AND WareHouseName = @w
+                    """, ct, ("@n", request.Product.Trim()), ("@c", request.Company), ("@w", request.ToWarehouse));
+                if (productCount == 0)
+                    throw new InvalidOperationException($"{request.Product} is not in {request.ToWarehouse}.");
+            }
 
             await AssertProductionMatch(conn, tx, request, consumption - waste, ct);
 

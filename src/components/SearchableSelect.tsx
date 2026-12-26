@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 export type SearchableSelectOption = {
   value: string;
   label: string;
+  /** Right-aligned extra text in the open list, such as stock. The closed field still shows `label` only. */
+  detail?: string;
 };
 
 const VISIBLE_WHEN_IDLE = 80;
@@ -42,7 +44,10 @@ export function SearchableSelect({
     const query = q.trim().toLowerCase();
     if (!query) return options;
     return options.filter(
-      (o) => o.label.toLowerCase().includes(query) || o.value.toLowerCase().includes(query),
+      (o) =>
+        o.label.toLowerCase().includes(query) ||
+        o.value.toLowerCase().includes(query) ||
+        (o.detail ?? "").toLowerCase().includes(query),
     );
   }, [options, q]);
 
@@ -63,6 +68,7 @@ export function SearchableSelect({
   }
 
   const summary = selected?.label ?? placeholder;
+  const hasDetail = options.some((o) => Boolean(o.detail));
 
   return (
     <Popover
@@ -101,7 +107,15 @@ export function SearchableSelect({
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent
+        className={cn(
+          "p-0",
+          hasDetail
+            ? "w-[min(22rem,calc(100vw-1.5rem))] min-w-[var(--radix-popover-trigger-width)]"
+            : "w-[var(--radix-popover-trigger-width)]",
+        )}
+        align="start"
+      >
         <div className="border-b border-border p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -153,7 +167,10 @@ export function SearchableSelect({
                     <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                       {checked ? <Check className="h-3.5 w-3.5" /> : null}
                     </span>
-                    <span className="min-w-0 truncate">{o.label}</span>
+                    <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                    {o.detail ? (
+                      <span className="w-[4.75rem] shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:w-[5.75rem]">{o.detail}</span>
+                    ) : null}
                   </button>
                 );
               })}

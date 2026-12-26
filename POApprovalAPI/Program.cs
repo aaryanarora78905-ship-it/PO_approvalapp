@@ -54,6 +54,12 @@ builder.Configuration["ConnectionStrings:LoginEntryConnection"] = loginConnectio
 builder.Configuration["ConnectionStrings:ProductionConnection"] = productionConnection;
 builder.Configuration["ConnectionStrings:PayrollLoginEntryConnection"] = payrollLoginConnection;
 
+var loomWipUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+    ?? builder.Configuration["urls"]
+    ?? builder.Configuration["applicationUrl"]
+    ?? "";
+LoomWip.Configure(defaultConnection, loomWipUrls);
+
 QuestPDF.Settings.License = LicenseType.Community;
 
 builder.Services.AddControllers()
@@ -256,6 +262,19 @@ app.UseSwaggerUI();
 app.MapControllers();
 app.MapGet("/", () => Results.Ok("PO Approval API is running!"));
 app.MapGet("/api/health", () => Results.Ok(new { ok = true, service = "PO Approval API" }));
+
+if (OperatingSystem.IsLinux())
+{
+    try
+    {
+        LinuxVirtualDisplay.Ensure();
+        Console.WriteLine("GST virtual display ready on " + Environment.GetEnvironmentVariable("DISPLAY"));
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine("GST virtual display: " + ex.Message);
+    }
+}
 
 var portalImport = Array.FindIndex(args, arg => arg.Equals("--import-2b-portal", StringComparison.OrdinalIgnoreCase));
 if (portalImport >= 0)

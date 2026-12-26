@@ -161,7 +161,8 @@ WHERE w.companyname = @co AND w.warehousename = @wh AND w.itemcode = @ic";
             resolved.Add((code, name, qty, (line.Remarks ?? ".").Trim()));
         }
 
-        if (from.Equals(LoomWip.Godown, StringComparison.OrdinalIgnoreCase)
+        if (LoomWip.Enabled
+            && from.Equals(LoomWip.Godown, StringComparison.OrdinalIgnoreCase)
             && resolved.Any(r => r.Name.Equals(LoomWip.ItemName, StringComparison.OrdinalIgnoreCase)))
             return Fail("Loom WIP stays in Loom Godown. Loom and needle consume it there.");
 
@@ -235,7 +236,8 @@ VALUES (@ic, @in, @w, 0, @dt, @inv, @rm, @co, @gid, @party, @pur, @pkt)";
                 posted++;
             }
 
-            var toLoom = from.Equals("Bobbin Godown", StringComparison.OrdinalIgnoreCase)
+            var toLoom = LoomWip.Enabled
+                && from.Equals("Bobbin Godown", StringComparison.OrdinalIgnoreCase)
                 && to.Equals(LoomWip.Godown, StringComparison.OrdinalIgnoreCase);
             if (toLoom)
                 await LoomWip.ConvertLooseTapeAsync(connection, tx, company, transferDate, ct);

@@ -85,7 +85,7 @@ public sealed class GstRecoDecisionService
         using var connection = _database.CreateConnection();
         await EnsureTableAsync(connection);
         var stored = (await connection.QueryAsync<StoredDecision>(
-                "SELECT DecisionKey, Decision, UserName FROM dbo.AppGstRecoDecision WHERE GroupName = @Group",
+                "SELECT DecisionKey, Decision, UserName, Reason FROM dbo.AppGstRecoDecision WHERE GroupName = @Group",
                 new { Group = group.Trim() }, commandTimeout: TimeoutSeconds))
             .ToDictionary(item => item.DecisionKey.Trim(), StringComparer.OrdinalIgnoreCase);
         if (stored.Count == 0)
@@ -103,6 +103,7 @@ public sealed class GstRecoDecisionService
 
             row.Decision = decision.Decision;
             row.DecisionBy = decision.UserName;
+            row.DecisionReason = decision.Reason ?? "";
             switch (decision.Decision)
             {
                 case Matched:
@@ -129,6 +130,7 @@ public sealed class GstRecoDecisionService
         Status = "Missing in ERP",
         Decision = row.Decision,
         DecisionBy = row.DecisionBy,
+        DecisionReason = row.DecisionReason,
         DecisionKey = row.DecisionKey,
         CompanyName = group,
         VoucherType = row.DocumentType,
@@ -214,5 +216,6 @@ public sealed class GstRecoDecisionService
         public string DecisionKey { get; set; } = "";
         public string Decision { get; set; } = "";
         public string UserName { get; set; } = "";
+        public string? Reason { get; set; }
     }
 }

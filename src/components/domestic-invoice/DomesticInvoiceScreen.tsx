@@ -19,6 +19,7 @@ import {
 import { blankLine, calculateInvoice, FIBCO_COMPANY, OEL_COMPANY } from "@/lib/domestic-invoice-calc";
 import { WALK_COMPANY, walkLoadDate } from "@/lib/test-walk";
 import { useWalkApply } from "@/lib/test-walk-bus";
+import { DesktopOnly, PhoneField, PhoneOnly, PhoneStrip } from "@/components/phone-entry";
 
 const card = "rounded-xl border border-border bg-card shadow-md";
 
@@ -508,6 +509,63 @@ export function DomesticInvoiceScreen() {
         <label className="flex items-end gap-2 pb-2 text-sm"><Checkbox checked={invoice.directExport} onCheckedChange={(v) => patch({ directExport: v === true })} />Is direct export</label>
       </div>
 
+      <PhoneOnly className="space-y-3">
+        {invoice.lines.map((line, index) => (
+          <PhoneStrip key={index} title={`Line ${index + 1}`}>
+            <PhoneField label="Item" wide>
+              <Combo id={`phone-it${index}`} value={L?.items.find((i) => i.code === line.itemCode)?.name ?? line.itemCode} options={(L?.items ?? []).map((i) => i.name)} onChange={(itemName) => {
+                const item = L?.items.find((i) => i.name === itemName);
+                const uom = item?.unit ? (L?.units ?? []).find((u) => u.toLowerCase() === item.unit!.toLowerCase()) ?? item.unit.toUpperCase() : "";
+                const commodity = item?.commodity ? (L?.commodities ?? []).find((c) => c.name.toLowerCase() === item.commodity!.toLowerCase())?.name ?? "" : "";
+                setInvoice((prev) => {
+                  const lines = prev.lines.map((row, i) => i === index ? applyLine(row, {
+                    itemCode: item?.code ?? "", itemDesc: item?.name ?? row.itemDesc, mainGroup: item?.deptt || row.mainGroup,
+                    deptt: item?.deptt || row.deptt, groupName: item?.groupName || row.groupName,
+                    subGroup: item?.subGroupName || row.subGroup, uom: uom || row.uom, hsn: row.hsn || item?.hsn || "",
+                  }) : row);
+                  return { ...prev, lines: index === prev.lines.length - 1 ? [...lines, blankLine()] : lines };
+                });
+                if (commodity && !line.commodity) void onCommodity(index, commodity);
+              }} />
+            </PhoneField>
+            <PhoneField label="Commodity" wide>
+              <Combo id={`phone-cm${index}`} value={line.commodity} options={(L?.commodities ?? []).map((c) => c.name)} onChange={(v) => void onCommodity(index, v)} />
+            </PhoneField>
+            <PhoneField label="Qty">
+              <Input type="number" value={line.qty || ""} onChange={(e) => patchLine(index, { qty: Number(e.target.value) })} />
+            </PhoneField>
+            <PhoneField label="Rate">
+              <Input type="number" value={line.rate || ""} onChange={(e) => patchLine(index, { rate: Number(e.target.value) })} />
+            </PhoneField>
+            <PhoneField label="Amount">
+              <p className="phone-read">{priced.lines[index]?.amount.toFixed(2)}</p>
+            </PhoneField>
+            <PhoneField label="Unit">
+              <Combo id={`phone-u${index}`} value={line.uom} options={L?.units ?? []} onChange={(uom) => patchLine(index, { uom })} />
+            </PhoneField>
+            <PhoneField label="Net wt">
+              <Input type="number" value={line.netWt || ""} onChange={(e) => patchLine(index, { netWt: Number(e.target.value) })} />
+            </PhoneField>
+            <PhoneField label="Packages">
+              <Input value={line.noOfPkg} onChange={(e) => patchLine(index, { noOfPkg: e.target.value })} />
+            </PhoneField>
+            {!fibco && (
+              <>
+                <PhoneField label="CGST %">
+                  <Input type="number" value={line.cgstRate || ""} onChange={(e) => patchLine(index, { cgstRate: Number(e.target.value) })} />
+                </PhoneField>
+                <PhoneField label="SGST %">
+                  <Input type="number" value={line.sgstRate || ""} onChange={(e) => patchLine(index, { sgstRate: Number(e.target.value) })} />
+                </PhoneField>
+                <PhoneField label="IGST %">
+                  <Input type="number" value={line.igstRate || ""} onChange={(e) => patchLine(index, { igstRate: Number(e.target.value) })} />
+                </PhoneField>
+              </>
+            )}
+          </PhoneStrip>
+        ))}
+      </PhoneOnly>
+      <DesktopOnly>
       <div className={`${card} overflow-x-auto`}>
         <table className="w-max border-collapse text-sm [&_input]:h-8 [&_input]:!w-auto [&_input]:min-w-full [&_input]:text-center [&_input]:[field-sizing:content] [&_select]:h-8 [&_td]:px-1.5 [&_td]:py-1.5 [&_td]:text-center [&_td]:align-middle">
           <colgroup>
@@ -576,6 +634,7 @@ export function DomesticInvoiceScreen() {
           </tbody>
         </table>
       </div>
+      </DesktopOnly>
 
       <section className={`${card} p-5`}>
       <Tabs defaultValue="transport">
@@ -705,7 +764,7 @@ export function DomesticInvoiceScreen() {
       </Tabs>
       </section>
 
-      <div className={`${card} flex flex-wrap items-center gap-2 p-3`}>
+      <div className={`${card} hidden flex-wrap items-center gap-2 p-3 md:flex`}>
         <Button variant="outline" disabled={lookups.isFetching} onClick={() => void lookups.refetch()}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
         <Button variant="outline" onClick={initialize}><RotateCcw className="mr-2 h-4 w-4" />Initialize</Button>
         <Button disabled={busy || editing || invoice.printed} onClick={() => void save()}>
@@ -717,6 +776,14 @@ export function DomesticInvoiceScreen() {
         <Button variant="secondary" onClick={() => toast.message(`Grand total ${priced.grandTotal.toFixed(2)}`)}><Calculator className="mr-2 h-4 w-4" />Calculation</Button>
         <span className="ml-auto rounded-lg bg-primary/10 px-3 py-1.5 text-sm font-semibold tabular-nums">Grand total {priced.grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
+      <div className="app-sticky-actions fixed inset-x-0 z-20 border-t border-border bg-surface/95 p-3 backdrop-blur md:hidden">
+        <div className="mb-2 text-center text-sm font-semibold tabular-nums">Grand total {priced.grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        <Button className="w-full" disabled={busy || invoice.printed} onClick={() => void save()}>
+          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+          {editing ? "Update" : "Save"}
+        </Button>
+      </div>
+      <div className="pb-action md:hidden" aria-hidden />
 
       <Dialog open={packingOpen} onOpenChange={setPackingOpen}>
         <DialogContent className="max-w-3xl">

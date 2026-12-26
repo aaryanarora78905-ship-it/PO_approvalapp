@@ -20,6 +20,12 @@ public sealed class ExportBillOverdueCacheWarmupService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (LiveHostMemory.SkipStartupWarmup)
+        {
+            _logger.LogInformation("Skipping export bill overdue cache warmup on the 512MB live host.");
+            return;
+        }
+
         try
         {
             await Task.Delay(StartDelay, stoppingToken);
