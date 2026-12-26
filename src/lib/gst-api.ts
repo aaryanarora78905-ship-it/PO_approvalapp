@@ -357,6 +357,8 @@ export interface Gstr1Report {
   /** B2B + B2C combined HSN summary. */
   hsnSummary: Gstr1HsnRow[] | null;
   salesRegister: Gstr1SalesRegisterRow[] | null;
+  /** Same-GSTIN branch transfers, kept out of the sales register. */
+  branchTransfers?: Gstr1SalesRegisterRow[] | null;
   trialBalance: Gstr1TrialBalanceRow[] | null;
   ledgerRecon: Gstr1LedgerReconRow[] | null;
   /** Line-level HSN working: invoices first, then credit / debit notes (editable). */
@@ -601,4 +603,87 @@ export async function downloadGstr1Excel(
   a.click();
   URL.revokeObjectURL(url);
   return fileName;
+}
+
+/** Result for one GSTR-1 document against the e-invoice file of the GST portal. */
+export interface EInvoiceRow {
+  status: "match" | "diff" | "missing";
+  taxableDiff: number | null;
+  taxDiff: number | null;
+  reason: string;
+}
+
+export interface EInvoiceCompare {
+  gstin: string;
+  month: string;
+  hasFile: boolean;
+  fetchedAtUtc: string | null;
+  tolerance: number;
+  sections: { section: string; matched: number; different: number; missing: number; notInErp: number }[];
+  rows: Record<string, EInvoiceRow>;
+  notInErp: {
+    section: string;
+    gstin: string;
+    name: string;
+    number: string;
+    date: string;
+    taxable: number;
+    tax: number;
+    status: string;
+  }[];
+}
+
+export interface EInvoicePortalStep {
+  sessionId: string;
+  status: "captcha" | "otp" | "error" | "complete" | "waiting";
+  gstin: string;
+  captchaImage: string;
+  message: string;
+}
+
+/** Same key as EInvoiceService.RowKey in the API. */
+export function einvoiceKey(section: string, company: string, number: string, erpNumber: string, noteType = ""): string {
+  return [section, company, number, erpNumber, noteType].join("|");
+}
+
+export async function getEInvoiceCompare(gstin: string, month: string, includeUnapproved: boolean): Promise<EInvoiceCompare> {
+  const params = new URLSearchParams({ gstin, month, includeUnapproved: String(includeUnapproved) });
+  const response = await fetch(getApiUrl(`/api/Gst/einvoice/compare?${params}`));
+  return readJson<EInvoiceCompare>(response, "Failed to compare e-invoices");
+}
+
+/** GST prepares files over 500 rows in the background; the API collects them by itself. */
+export interface EInvoiceWait {
+  /** requested: GST is preparing it and the user fetches again later (live server). */
+  state: "idle" | "waiting" | "requested" | "ready" | "failed";
+  message: string;
+  requestedAtUtc: string | null;
+}
+
+export async function getEInvoiceWait(gstin: string, month: string): Promise<EInvoiceWait> {
+  const params = new URLSearchParams({ gstin, month });
+  const response = await fetch(getApiUrl(`/api/Gst/einvoice/status?${params}`));
+  return readJson<EInvoiceWait>(response, "Failed to check the e-invoice file");
+}
+
+async function postEInvoicePortal(path: string, body: Record<string, string>): Promise<EInvoicePortalStep> {
+  const response = await fetch(getApiUrl(`/api/Gst/einvoice/portal/${path}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return readJson<EInvoicePortalStep>(response, "GST portal request failed");
+}
+
+export function startEInvoiceFetch(gstin: string, month: string, username: string): Promise<EInvoicePortalStep> {
+  return postEInvoicePortal("start", { gstin, month, username });
+}
+
+export function submitEInvoiceStep(
+  kind: "captcha" | "otp",
+  sessionId: string,
+  value: string,
+  username: string,
+): Promise<EInvoicePortalStep> {
+  return postEInvoicePortal(kind, { sessionId, [kind]: value, username });
 }

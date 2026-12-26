@@ -17,19 +17,22 @@ internal static class Gstr1ExcelBuilder
     private static readonly XLColor ExtraFill = XLColor.FromHtml("#D9D9D9");
     private static readonly XLColor SummaryFill = XLColor.FromHtml("#DDEBF7");
 
-    public static byte[] Build(Gstr1ReportDto r)
+    public static byte[] Build(Gstr1ReportDto r, EInvoiceCompareDto? einvoices = null)
     {
         using var wb = new XLWorkbook();
 
         // Main sheets in the exact order of the GSTR-1 working file.
         SummarySheet(wb, r);
-        BuildB2bWorkingSheet(wb, r.B2b);
-        BuildCdnrWorkingSheet(wb, r.Cdnr);
-        BuildExpWorkingSheet(wb, r.Exp);
+        BuildB2bWorkingSheet(wb, r.B2b, einvoices);
+        BuildCdnrWorkingSheet(wb, r.Cdnr, einvoices);
+        BuildExpWorkingSheet(wb, r.Exp, einvoices);
         BuildHsnWorkingSheet(wb, r.HsnLines ?? []);
         BuildHsnPivotSheet(wb, "HSN B2B Pivot", r.HsnB2b);
         BuildHsnPivotSheet(wb, "HSN B2C Pivot", r.HsnB2c);
-        SalesRegisterSheet(wb, r.SalesRegister ?? []);
+        SalesRegisterSheet(wb, r.SalesRegister ?? [], "sales register",
+            "Sales Register — invoice lines (Gross Amount, TCS and Other Charges on the first line of each invoice)");
+        SalesRegisterSheet(wb, r.BranchTransfers ?? [], "Branch Transfer",
+            "Branch transfers within the same GSTIN — not reported in GSTR-1, not included in the other sales sheets");
         LedgerReconSheet(wb, r);
         TrialBalanceSheet(wb, r);
 
@@ -81,6 +84,23 @@ internal static class Gstr1ExcelBuilder
                 x.SupplyType, x.NoteNo, Date(x.NoteDate), x.NoteType, x.PlaceOfSupply, x.NoteValue, null, x.Rate, x.Taxable, x.Cess,
                 x.Igst, x.ReceiverName, x.OriginalInvoiceNo, Date(x.OriginalInvoiceDate), x.Company, x.ErpNoteNo, x.ErpType, YesNo(x.Approved),
             }));
+        var cdnurSheet = wb.Worksheet("cdnur");
+        var cdnurMarks = new EInvoiceMarks(cdnurSheet, einvoices, 4, 19);
+        for (var i = 0; i < r.Cdnur.Count; i++)
+        {
+            var x = r.Cdnur[i];
+            cdnurMarks.Row(5 + i, EInvoiceService.RowKey(EInvoiceService.Cdnur, x.Company, x.NoteNo, x.ErpNoteNo, x.NoteType), 2);
+        }
+
+        if (einvoices is { NotInErp.Count: > 0 })
+            Sheet(wb, "einvoice-not-in-erp", $"E-invoices on the GST portal with no ERP document in this month ({einvoices.Gstin}, all units)",
+                [("Documents", einvoices.NotInErp.Count), ("Total Taxable Value", einvoices.NotInErp.Sum(x => x.Taxable))],
+                ["Section", "GSTIN", "Name", "Document No", "Document Date", "Taxable Value", "Total GST", "E-invoice Status"],
+                [],
+                einvoices.NotInErp.Select(x => new object?[]
+                {
+                    x.Section.ToUpperInvariant(), x.Gstin, x.Name, x.Number, x.Date, x.Taxable, x.Tax, x.Status,
+                }));
 
         Sheet(wb, "exemp", "Summary For Nil rated, exempted and non GST outward supplies (8)",
             [
@@ -398,11 +418,10 @@ internal static class Gstr1ExcelBuilder
             .Border.SetTopBorder(XLBorderStyleValues.Thin);
     }
 
-    private static void SalesRegisterSheet(XLWorkbook wb, IReadOnlyList<Gstr1SalesRegisterRowDto> rows)
+    private static void SalesRegisterSheet(XLWorkbook wb, IReadOnlyList<Gstr1SalesRegisterRowDto> rows, string name, string title)
     {
-        const string name = "sales register";
         var invoices = rows.Select(x => (x.Company, x.ErpInvoiceNo, x.InvoiceDate)).Distinct().Count();
-        Sheet(wb, name, "Sales Register — invoice lines (Gross Amount, TCS and Other Charges on the first line of each invoice)",
+        Sheet(wb, name, title,
             [
                 ("No. of Invoices", invoices),
                 ("Sum of GrossAmount", rows.Sum(x => x.GrossAmount)),
@@ -583,7 +602,8 @@ internal static class Gstr1ExcelBuilder
             .OrderBy(x => x.SalesLedger, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        ws.Cell(1, 1).Value = $"TR Balance — HSN vs Trial Balance ({r.ScopeLabel}, {r.From:dd-MMM-yyyy} to {r.To:dd-MMM-yyyy})";
+        ws.Cell(1, 1).Value = $"TR Balance — HSN vs Trial Balance ({r.ScopeLabel}, {r.From:dd-MMM-yyyy} to {r.To:dd-MMM-yyyy})"
+            + (r.BranchTransfers is { Count: > 0 } ? " — branch transfers excluded, see Branch Transfer sheet" : "");
         ws.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(12);
 
         string[] topHead = ["Particular", "Trial Balance (Net Credit)", "HSN Taxable Value", "Diff (TB − HSN)"];
@@ -864,7 +884,7 @@ internal static class Gstr1ExcelBuilder
     /// Row 7: 44 headers (B..AS) with the 12 working columns (S..AD) highlighted in blue (#00B0F0).
     /// Rows 8..N: ERP Register-1 fields + live Excel formulas in columns T..AD.
     /// </summary>
-    private static void BuildB2bWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1B2bRowDto> rows)
+    private static void BuildB2bWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1B2bRowDto> rows, EInvoiceCompareDto? einvoices)
     {
         var ws = wb.Worksheets.Add("B2B");
         var totalRows = rows.Count;
@@ -935,6 +955,8 @@ internal static class Gstr1ExcelBuilder
             cell.Style.Fill.BackgroundColor = SummaryFill;
         }
 
+        var marks = new EInvoiceMarks(ws, einvoices, 7, 46);
+
         // Group rate counts per invoice so BillAmount on multi-rate invoices sums cleanly via SUMIF
         var rateCountByInv = rows
             .GroupBy(x => (x.Company, x.InvoiceNo))
@@ -996,7 +1018,7 @@ internal static class Gstr1ExcelBuilder
             }
 
             ws.Cell(r, 29).FormulaA1 = $"=AG{r}"; // TCS
-            SetValue(ws.Cell(r, 30), 0m); // Einvoice Diff
+            marks.Row(r, EInvoiceService.RowKey(EInvoiceService.B2b, x.Company, x.InvoiceNo, x.ErpInvoiceNo), 7, 30);
 
             foreach (var col in new[] { 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 })
                 ws.Cell(r, col).Style.NumberFormat.Format = "#,##0.00";
@@ -1025,7 +1047,7 @@ internal static class Gstr1ExcelBuilder
         ws.Columns(2, 45).AdjustToContents(8, 36);
     }
 
-    private static void BuildCdnrWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1NoteRowDto> rows)
+    private static void BuildCdnrWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1NoteRowDto> rows, EInvoiceCompareDto? einvoices)
     {
         var ws = wb.Worksheets.Add("CDNR");
         var hasIgst = rows.Any(x => x.Igst != 0m);
@@ -1050,6 +1072,7 @@ internal static class Gstr1ExcelBuilder
             cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
         }
 
+        var marks = new EInvoiceMarks(ws, einvoices, 3, 2 + headers.Count);
         for (var idx = 0; idx < rows.Count; idx++)
         {
             var x = rows[idx];
@@ -1075,6 +1098,7 @@ internal static class Gstr1ExcelBuilder
             SetValue(ws.Cell(r, c++), sign * x.Sgst);
             SetValue(ws.Cell(r, c++), sign * x.Rate);
             SetValue(ws.Cell(r, c++), sign * totalAmt);
+            marks.Row(r, EInvoiceService.RowKey(EInvoiceService.Cdnr, x.Company, x.NoteNo, x.ErpNoteNo, x.NoteType), 6);
         }
 
         if (rows.Count > 0)
@@ -1099,7 +1123,7 @@ internal static class Gstr1ExcelBuilder
         ws.Columns(2, 1 + headers.Count).AdjustToContents(8, 36);
     }
 
-    private static void BuildExpWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1ExpRowDto> rows)
+    private static void BuildExpWorkingSheet(XLWorkbook wb, IReadOnlyList<Gstr1ExpRowDto> rows, EInvoiceCompareDto? einvoices)
     {
         var ws = wb.Worksheets.Add("EXP");
         var lastRow = Math.Max(6, 5 + rows.Count);
@@ -1145,6 +1169,7 @@ internal static class Gstr1ExcelBuilder
             cell.Style.Fill.BackgroundColor = SummaryFill;
         }
 
+        var marks = new EInvoiceMarks(ws, einvoices, 5, 28);
         for (var idx = 0; idx < rows.Count; idx++)
         {
             var x = rows[idx];
@@ -1168,7 +1193,7 @@ internal static class Gstr1ExcelBuilder
             SetValue(ws.Cell(r, 12), Date(x.ShippingBillDate));
             SetValue(ws.Cell(r, 13), x.Rate);
             SetValue(ws.Cell(r, 14), x.Taxable);
-            SetValue(ws.Cell(r, 15), 0m);
+            marks.Row(r, EInvoiceService.RowKey(EInvoiceService.Exp, x.Company, x.InvoiceNo, x.ErpInvoiceNo), 4, 15);
             ws.Cell(r, 16).Value = x.BeingExport.Length > 0 ? x.BeingExport
                 : x.ExportType == "WOPAY" ? "LUT Bond No" : "";
             SetValue(ws.Cell(r, 17), ch.Freight);
@@ -1189,5 +1214,57 @@ internal static class Gstr1ExcelBuilder
 
         ws.SheetView.FreezeRows(5);
         ws.Columns(2, 27).AdjustToContents(8, 36);
+    }
+
+    /// <summary>Green / red e-invoice result on a sheet: status and reason columns, document number colour, taxable difference.</summary>
+    private sealed class EInvoiceMarks
+    {
+        private static readonly XLColor MatchFill = XLColor.FromHtml("#C6EFCE");
+        private static readonly XLColor MatchFont = XLColor.FromHtml("#006100");
+        private static readonly XLColor DiffFill = XLColor.FromHtml("#FFC7CE");
+        private static readonly XLColor DiffFont = XLColor.FromHtml("#9C0006");
+
+        private readonly IXLWorksheet _ws;
+        private readonly EInvoiceCompareDto? _data;
+        private readonly int _statusColumn;
+        private readonly HashSet<string> _seen = [];
+
+        public EInvoiceMarks(IXLWorksheet ws, EInvoiceCompareDto? data, int headerRow, int statusColumn)
+        {
+            _ws = ws;
+            _data = data is { HasFile: true } ? data : null;
+            _statusColumn = statusColumn;
+            if (_data is null) return;
+            string[] headers = ["E-invoice", "E-invoice Reason"];
+            for (var i = 0; i < headers.Length; i++)
+            {
+                var h = ws.Cell(headerRow, statusColumn + i);
+                h.Value = headers[i];
+                h.Style.Font.Bold = true;
+                h.Style.Fill.BackgroundColor = BlueWorkingFill;
+                h.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            }
+        }
+
+        /// <summary>The difference is written once per document, so column totals stay right on multi-rate invoices.</summary>
+        public void Row(int row, string key, int numberColumn, int? diffColumn = null)
+        {
+            if (_data is null || !_data.Rows.TryGetValue(key, out var result)) return;
+            var ok = result.Status == "match";
+            _ws.Cell(row, _statusColumn).Value = ok ? "Match" : "Not match";
+            _ws.Cell(row, _statusColumn + 1).Value = result.Reason;
+            var columns = new List<int> { numberColumn, _statusColumn, _statusColumn + 1 };
+            if (diffColumn is { } diff)
+            {
+                columns.Add(diff);
+                if (_seen.Add(key) && result.TaxableDiff is { } amount)
+                    SetValue(_ws.Cell(row, diff), amount);
+            }
+            foreach (var column in columns)
+            {
+                _ws.Cell(row, column).Style.Fill.BackgroundColor = ok ? MatchFill : DiffFill;
+                _ws.Cell(row, column).Style.Font.FontColor = ok ? MatchFont : DiffFont;
+            }
+        }
     }
 }

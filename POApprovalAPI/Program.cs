@@ -162,6 +162,7 @@ builder.Services.AddScoped<IntercompanyTransactionService>();
 builder.Services.AddScoped<GstDocumentSummaryService>();
 builder.Services.AddScoped<Gstr1ReturnService>();
 builder.Services.AddSingleton<IcegateService>();
+builder.Services.AddSingleton<EInvoiceService>();
 builder.Services.AddSingleton<IcegateFetcherService>();
 builder.Services.AddSingleton<HsnOverrideService>();
 builder.Services.AddScoped<BomService>();

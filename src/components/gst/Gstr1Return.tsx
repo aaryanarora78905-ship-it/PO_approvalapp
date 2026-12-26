@@ -23,12 +23,16 @@ import {
   cancelIcegateFetch,
   deleteIcegateUpload,
   downloadGstr1Excel,
+  einvoiceKey,
   fetchIcegateFromErp,
+  getEInvoiceCompare,
   getGstr1Report,
   getIcegateFetchStatus,
   getIcegateStatus,
   saveHsnDescription,
   saveHsnLineOverride,
+  type EInvoiceCompare,
+  type EInvoiceRow,
   type GstDocumentSeries,
   type Gstr1HsnLine,
   type HsnOverrideField,
@@ -47,6 +51,7 @@ import {
   type Gstr1SalesRegisterRow,
   type Gstr1TrialBalanceRow,
 } from "@/lib/gst-api";
+import { EInvoiceCell, EInvoiceFetchButton, EInvoiceSummary, einvoiceTone } from "@/components/gst/EInvoiceCheck";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -335,7 +340,26 @@ const B2B_WORKING_COLS: B2bWorkingCol[] = [
 
 const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
-function buildB2bWorkingRows(rows: Gstr1B2bRow[]): B2bWorkingRow[] {
+const EINVOICE_HEAD_CLASS =
+  "sticky right-0 whitespace-nowrap border border-border bg-[#00B0F0] px-2 py-1.5 text-left font-semibold text-black";
+const EINVOICE_CELL_CLASS = "sticky right-0 whitespace-nowrap border border-border bg-background px-2 py-1";
+
+/** E-invoice result per row. The difference is returned once per document, so column totals stay right. */
+function einvoiceLookup(data: EInvoiceCompare | undefined) {
+  const seen = new Set<string>();
+  return (key: string): { result: EInvoiceRow | null; diff: number | null } => {
+    const result = data?.hasFile ? (data.rows[key] ?? null) : null;
+    if (!result || seen.has(key)) return { result, diff: null };
+    seen.add(key);
+    return { result, diff: result.taxableDiff };
+  };
+}
+
+function buildB2bWorkingRows(
+  rows: Gstr1B2bRow[],
+  einvoices?: EInvoiceCompare,
+): (B2bWorkingRow & { einvoice: EInvoiceRow | null })[] {
+  const einvoiceOf = einvoiceLookup(einvoices);
   const billOf = (r: Gstr1B2bRow) => r.taxable + r.igst + r.cgst + r.sgst + r.tcs + r.otherCharges;
   const invKey = (r: Gstr1B2bRow) => `${r.company}|${r.invoiceNo}`;
   const uploadByInv = new Map<string, number>();
@@ -352,7 +376,9 @@ function buildB2bWorkingRows(rows: Gstr1B2bRow[]): B2bWorkingRow[] {
     const cgst = isLocal ? round2(totalGst / 2) : 0;
     const sgst = cgst;
     const invoiceValue = round2(taxable + totalGst + r.otherCharges + r.tcs);
+    const einvoice = einvoiceOf(einvoiceKey("b2b", r.company, r.invoiceNo, r.erpInvoiceNo));
     return {
+      einvoice: einvoice.result,
       key: `${invKey(r)}|${r.rate}|${i}`,
       approved: r.approved,
       cells: [
@@ -384,7 +410,7 @@ function buildB2bWorkingRows(rows: Gstr1B2bRow[]): B2bWorkingRow[] {
         cgst,
         sgst,
         r.tcs,
-        0,
+        einvoice.diff,
         0,
         0,
         r.tcs,
@@ -405,9 +431,10 @@ function buildB2bWorkingRows(rows: Gstr1B2bRow[]): B2bWorkingRow[] {
   });
 }
 
-function B2bWorkingTable({ rows }: { rows: Gstr1B2bRow[] }) {
+function B2bWorkingTable({ rows, einvoices }: { rows: Gstr1B2bRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const data = useMemo(() => buildB2bWorkingRows(rows), [rows]);
+  const data = useMemo(() => buildB2bWorkingRows(rows, einvoices), [rows, einvoices]);
   const uniqueInvoices = useMemo(
     () => new Set(rows.map((r) => `${r.company}|${r.invoiceNo}`)).size,
     [rows],
@@ -452,9 +479,10 @@ function B2bWorkingTable({ rows }: { rows: Gstr1B2bRow[] }) {
             <tr className="bg-sky-50 font-semibold dark:bg-sky-950/40">
               {B2B_WORKING_COLS.map((c, i) => (
                 <td key={`t${i}`} className="whitespace-nowrap border border-border px-2 py-1 text-right tabular-nums">
-                  {totals[i] !== null ? money.format(totals[i] ?? 0) : ""}
+                  {totals[i] !== null && (checked || c.header !== "Einvoice Diff") ? money.format(totals[i] ?? 0) : ""}
                 </td>
               ))}
+              {checked ? <td className="border border-border" /> : null}
             </tr>
             <tr>
               {B2B_WORKING_COLS.map((c, i) => (
@@ -468,6 +496,7 @@ function B2bWorkingTable({ rows }: { rows: Gstr1B2bRow[] }) {
                   {c.header}
                 </th>
               ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -479,11 +508,17 @@ function B2bWorkingTable({ rows }: { rows: Gstr1B2bRow[] }) {
                     className={cn(
                       "whitespace-nowrap border border-border px-2 py-1",
                       c.num && "text-right tabular-nums",
+                      (c.header === "InvNo" || c.header === "Einvoice Diff") && einvoiceTone(r.einvoice),
                     )}
                   >
                     {fmt(r.cells[i], c)}
                   </td>
                 ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
@@ -504,7 +539,8 @@ function B2bWorkingTable({ rows }: { rows: Gstr1B2bRow[] }) {
   );
 }
 
-function CdnrWorkingTable({ rows }: { rows: Gstr1NoteRow[] }) {
+function CdnrWorkingTable({ rows, einvoices }: { rows: Gstr1NoteRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
   const hasIgst = useMemo(() => rows.some((r) => r.igst !== 0), [rows]);
   const cols = useMemo(() => {
     const base: { header: string; num?: boolean; rate?: boolean }[] = [
@@ -547,9 +583,17 @@ function CdnrWorkingTable({ rows }: { rows: Gstr1NoteRow[] }) {
         ];
         if (hasIgst) cells.push(round2(sign * r.igst));
         cells.push(round2(sign * r.cgst), round2(sign * r.sgst), sign * r.rate, round2(sign * totalAmt));
-        return { key: `${r.company}|${r.noteType}|${r.erpNoteNo || r.noteNo}|${r.rate}|${i}`, approved: r.approved, cells };
+        const einvoice = einvoices?.hasFile
+          ? (einvoices.rows[einvoiceKey("cdnr", r.company, r.noteNo, r.erpNoteNo, r.noteType)] ?? null)
+          : null;
+        return {
+          key: `${r.company}|${r.noteType}|${r.erpNoteNo || r.noteNo}|${r.rate}|${i}`,
+          approved: r.approved,
+          cells,
+          einvoice,
+        };
       }),
-    [rows, hasIgst],
+    [rows, hasIgst, einvoices],
   );
 
   const totals = useMemo(
@@ -571,13 +615,21 @@ function CdnrWorkingTable({ rows }: { rows: Gstr1NoteRow[] }) {
                   {c.header}
                 </th>
               ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
             </tr>
           </thead>
           <tbody>
             {data.map((r) => (
               <tr key={r.key} className={cn("hover:bg-muted/40", !r.approved && "bg-amber-50/60")}>
                 {cols.map((c, i) => (
-                  <td key={c.header} className={cn("whitespace-nowrap border border-border px-2 py-1", c.num && "text-right tabular-nums")}>
+                  <td
+                    key={c.header}
+                    className={cn(
+                      "whitespace-nowrap border border-border px-2 py-1",
+                      c.num && "text-right tabular-nums",
+                      c.header === "debitnotenumber" && einvoiceTone(r.einvoice),
+                    )}
+                  >
                     {typeof r.cells[i] === "number"
                       ? c.rate
                         ? qty.format(r.cells[i] as number)
@@ -585,6 +637,11 @@ function CdnrWorkingTable({ rows }: { rows: Gstr1NoteRow[] }) {
                       : r.cells[i]}
                   </td>
                 ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
               </tr>
             ))}
             {data.length > 0 ? (
@@ -594,6 +651,7 @@ function CdnrWorkingTable({ rows }: { rows: Gstr1NoteRow[] }) {
                     {totals[i] !== null ? (c.rate ? qty.format(totals[i] ?? 0) : money.format(totals[i] ?? 0)) : ""}
                   </td>
                 ))}
+                {checked ? <td className="border border-border" /> : null}
               </tr>
             ) : null}
           </tbody>
@@ -632,10 +690,13 @@ const EXP_WORKING_COLS: B2bWorkingCol[] = [
   { header: "Diff.", blue: true, num: true, sum: true },
 ];
 
-function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
+function ExpWorkingTable({ rows, einvoices }: { rows: Gstr1ExpRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
   const data = useMemo(
-    () =>
-      rows.map((r, i) => {
+    () => {
+      const einvoiceOf = einvoiceLookup(einvoices);
+      return rows.map((r, i) => {
+        const einvoice = einvoiceOf(einvoiceKey("exp", r.company, r.invoiceNo, r.erpInvoiceNo));
         const invAsPerSb = round2(r.invoiceValue + r.igst);
         const cfExport = Math.max(0, round2(r.invoiceValue - r.taxable - r.igst));
         const fob = r.fob ?? null;
@@ -643,6 +704,7 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
         return {
           key: `${r.company}|${r.invoiceNo}|${r.rate}|${i}`,
           approved: r.approved,
+          einvoice: einvoice.result,
           cells: [
             r.exportType,
             r.receiverName,
@@ -657,7 +719,7 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
             fmtDate(r.shippingBillDate),
             r.rate,
             r.taxable,
-            0,
+            einvoice.diff,
             "",
             0,
             0,
@@ -672,8 +734,9 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
             diff,
           ] as (string | number | null)[],
         };
-      }),
-    [rows],
+      });
+    },
+    [rows, einvoices],
   );
 
   const totals = useMemo(
@@ -692,9 +755,10 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
             <tr className="bg-sky-50 font-semibold dark:bg-sky-950/40">
               {EXP_WORKING_COLS.map((c, i) => (
                 <td key={`t${i}`} className="whitespace-nowrap border border-border px-2 py-1 text-right tabular-nums">
-                  {totals[i] !== null ? money.format(totals[i] ?? 0) : ""}
+                  {totals[i] !== null && (checked || c.header !== "Einvoice Diff") ? money.format(totals[i] ?? 0) : ""}
                 </td>
               ))}
+              {checked ? <td className="border border-border" /> : null}
             </tr>
             <tr>
               {EXP_WORKING_COLS.map((c, i) => (
@@ -708,13 +772,21 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
                   {c.header}
                 </th>
               ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
             </tr>
           </thead>
           <tbody>
             {data.map((r) => (
               <tr key={r.key} className={cn("hover:bg-muted/40", !r.approved && "bg-amber-50/60")}>
                 {EXP_WORKING_COLS.map((c, i) => (
-                  <td key={i} className={cn("whitespace-nowrap border border-border px-2 py-1", c.num && "text-right tabular-nums")}>
+                  <td
+                    key={i}
+                    className={cn(
+                      "whitespace-nowrap border border-border px-2 py-1",
+                      c.num && "text-right tabular-nums",
+                      (c.header === "Invoice Number" || c.header === "Einvoice Diff") && einvoiceTone(r.einvoice),
+                    )}
+                  >
                     {typeof r.cells[i] === "number"
                       ? c.rate
                         ? qty.format(r.cells[i] as number)
@@ -722,6 +794,11 @@ function ExpWorkingTable({ rows }: { rows: Gstr1ExpRow[] }) {
                       : (r.cells[i] ?? "")}
                   </td>
                 ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
@@ -2281,6 +2358,7 @@ type TabKey =
   | "hsnB2c"
   | "hsnSummary"
   | "salesRegister"
+  | "branchTransfer"
   | "trialBalance"
   | "ledgerRecon"
   | "docs"
@@ -2302,7 +2380,12 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
   },
   { key: "hsnB2b", label: "HSN B2B", hint: "Table 12 — HSN summary of supplies to registered persons" },
   { key: "hsnB2c", label: "HSN B2C", hint: "Table 12 — HSN summary of supplies to unregistered persons" },
-  { key: "salesRegister", label: "Sales Reg.", hint: "Invoice-line sales register for the period" },
+  { key: "salesRegister", label: "Sales Reg.", hint: "Invoice-line sales register for the period (branch transfers are in their own tab)" },
+  {
+    key: "branchTransfer",
+    label: "Branch Transfer",
+    hint: "Transfers between units of the same GSTIN — not reported in GSTR-1 and not included in the other sales tabs",
+  },
   {
     key: "ledgerRecon",
     label: "Sales Reg vs HSN",
@@ -2339,6 +2422,8 @@ function tabCount(report: Gstr1Report, key: TabKey): number | null {
       return report.hsnLines?.length ?? 0;
     case "salesRegister":
       return new Set((report.salesRegister ?? []).map((r) => `${r.company}|${r.erpInvoiceNo}|${r.invoiceDate}`)).size;
+    case "branchTransfer":
+      return new Set((report.branchTransfers ?? []).map((r) => `${r.company}|${r.erpInvoiceNo}|${r.invoiceDate}`)).size;
     case "trialBalance":
       return report.trialBalance?.length ?? 0;
     case "ledgerRecon":
@@ -2613,6 +2698,16 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
   });
 
   const report = query.data;
+  // The portal file is per GSTIN, so nothing is compared when the selection spans several.
+  const gstin = report?.gstins.length === 1 && !query.isPlaceholderData ? report.gstins[0] : null;
+  const einvoiceQuery = useQuery({
+    queryKey: ["gstr1-einvoice", gstin, from, includeUnapproved, refreshToken],
+    queryFn: () => getEInvoiceCompare(gstin ?? "", from, includeUnapproved),
+    enabled: !!gstin,
+    staleTime: 15 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const einvoices = gstin ? einvoiceQuery.data : undefined;
   const scopeOptions = useMemo(() => {
     const list = report?.scopes ?? [];
     return {
@@ -2726,6 +2821,7 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               Excel
             </Button>
+            <EInvoiceFetchButton gstin={gstin} month={month} />
           </div>
         </div>
         {report ? (
@@ -2834,10 +2930,25 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
               </div>
             </div>
             <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{activeTab.hint}</p>
+            {tab === "b2b" || tab === "cdnr" || tab === "cdnur" || tab === "exp" ? (
+              einvoiceQuery.isError ? (
+                <p className="border-b border-border px-4 py-2 text-xs text-destructive">
+                  E-invoice check failed:{" "}
+                  {einvoiceQuery.error instanceof Error ? einvoiceQuery.error.message : "unknown error"}
+                </p>
+              ) : (
+                <EInvoiceSummary data={einvoices} section={tab} />
+              )
+            ) : null}
+            {tab === "b2cl" || tab === "b2cs" ? (
+              <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+                E-invoice check: not applicable, because B2C sales do not get e-invoices.
+              </p>
+            ) : null}
 
             <div className={cn(query.isFetching && "opacity-60 transition-opacity")}>
               {tab === "summary" ? <SummaryView report={report} /> : null}
-              {tab === "b2b" ? <B2bWorkingTable key={`b2b|${scope}|${from}`} rows={report.b2b} /> : null}
+              {tab === "b2b" ? <B2bWorkingTable key={`b2b|${scope}|${from}`} rows={report.b2b} einvoices={einvoices} /> : null}
               {tab === "b2cl" ? (
                 <DataTable
                   key={`b2cl|${scope}|${from}`}
@@ -2863,7 +2974,7 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                     scope={scope}
                     includeUnapproved={includeUnapproved}
                   />
-                  <ExpWorkingTable key={`exp|${scope}|${from}`} rows={report.exp} />
+                  <ExpWorkingTable key={`exp|${scope}|${from}`} rows={report.exp} einvoices={einvoices} />
                   {report.icegate && report.icegate.notInErp.length > 0 ? (
                     <div className="border-t border-border">
                       <p className="bg-red-50 px-4 py-2 text-xs font-semibold text-red-800">
@@ -2880,12 +2991,30 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                   ) : null}
                 </>
               ) : null}
-              {tab === "cdnr" ? <CdnrWorkingTable key={`cdnr|${scope}|${from}`} rows={report.cdnr} /> : null}
+              {tab === "cdnr" ? <CdnrWorkingTable key={`cdnr|${scope}|${from}`} rows={report.cdnr} einvoices={einvoices} /> : null}
               {tab === "cdnur" ? (
                 <DataTable
                   key={`cdnur|${scope}|${from}`}
                   rows={report.cdnur}
-                  columns={noteColumns(false)}
+                  columns={[
+                    ...noteColumns(false),
+                    ...(einvoices?.hasFile
+                      ? [
+                          {
+                            header: "E-invoice",
+                            cell: (r: Gstr1NoteRow) => {
+                              const result =
+                                einvoices.rows[einvoiceKey("cdnur", r.company, r.noteNo, r.erpNoteNo, r.noteType)];
+                              return (
+                                <span className={cn("inline-block rounded px-1.5 py-0.5", einvoiceTone(result))}>
+                                  <EInvoiceCell row={result} />
+                                </span>
+                              );
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
                   rowKey={(r, i) => `${r.company}|${r.noteType}|${r.noteNo}|${r.rate}|${i}`}
                 />
               ) : null}
@@ -2909,6 +3038,14 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                   columns={salesRegisterColumns}
                   rowKey={(r, i) => `${r.company}|${r.erpInvoiceNo}|${i}`}
                   rowClassName={(r) => r.gstr1Status !== "In GSTR-1" && "bg-amber-50/60"}
+                />
+              ) : null}
+              {tab === "branchTransfer" ? (
+                <DataTable
+                  key={`branchTransfer|${scope}|${from}`}
+                  rows={report.branchTransfers ?? []}
+                  columns={salesRegisterColumns}
+                  rowKey={(r, i) => `${r.company}|${r.erpInvoiceNo}|${i}`}
                 />
               ) : null}
               {tab === "trialBalance" ? (

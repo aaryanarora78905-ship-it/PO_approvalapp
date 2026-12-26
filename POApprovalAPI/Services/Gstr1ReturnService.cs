@@ -262,10 +262,12 @@ OUTER APPLY (SELECT TOP 1 x.NewGSTNo, x.State, x.Under FROM LedgerMaster x WITH 
     private readonly IMemoryCache _cache;
     private readonly GstDocumentSummaryService _documentSummary;
     private readonly IcegateService _icegate;
+    private readonly EInvoiceService _einvoices;
 
     public Gstr1ReturnService(DatabaseService database, IMemoryCache cache, GstDocumentSummaryService documentSummary, IcegateService icegate,
-        HsnOverrideService hsnOverrides)
+        HsnOverrideService hsnOverrides, EInvoiceService einvoices)
     {
+        _einvoices = einvoices;
         _database = database;
         _cache = cache;
         _documentSummary = documentSummary;
@@ -576,7 +578,34 @@ FROM Vw_GroupLedger";
     public async Task<(byte[] Bytes, Gstr1ReportDto Report)> BuildExcelAsync(DateTime from, DateTime to, string? scope, bool includeUnapproved)
     {
         var report = await GetReportAsync(from, to, scope, includeUnapproved);
-        return (Gstr1ExcelBuilder.Build(report), report);
+        var wholeMonth = from.Day == 1 && to.Date == new DateTime(from.Year, from.Month, 1).AddMonths(1).AddDays(-1);
+        var einvoices = wholeMonth && report.Gstins.Count == 1 && EInvoiceService.IsGstin(report.Gstins[0])
+            ? await CompareEInvoicesAsync(report.Gstins[0], from, includeUnapproved)
+            : null;
+        return (Gstr1ExcelBuilder.Build(report, einvoices), report);
+    }
+
+    /// <summary>
+    /// Compares every unit of the GSTIN with its e-invoice file. The file covers the whole GSTIN, so comparing
+    /// one unit alone would wrongly list the other units' invoices as missing in the ERP.
+    /// </summary>
+    public async Task<EInvoiceCompareDto> CompareEInvoicesAsync(string gstin, DateTime month, bool includeUnapproved)
+    {
+        gstin = (gstin ?? "").Trim().ToUpperInvariant();
+        var start = new DateTime(month.Year, month.Month, 1);
+        var file = _einvoices.Load(gstin, start);
+        var end = start.AddMonths(1).AddDays(-1);
+        var key = $"gstin:{gstin}";
+        var report = await GetReportAsync(start, end, key, includeUnapproved);
+        if (!string.Equals(report.Scope, key, StringComparison.OrdinalIgnoreCase))
+        {
+            // A GSTIN with one unit has only a company scope, and an unknown scope falls back to all companies.
+            var single = report.Scopes.FirstOrDefault(s => s.Key.StartsWith("company:", StringComparison.Ordinal)
+                                                           && string.Equals(s.Gstin, gstin, StringComparison.OrdinalIgnoreCase))
+                         ?? throw new ArgumentException($"No ERP sales were found for GSTIN {gstin} in {start:MMM yyyy}.");
+            report = await GetReportAsync(start, end, single.Key, includeUnapproved);
+        }
+        return EInvoiceService.Compare(gstin, start, report, file?.Lines, file?.FetchedAtUtc);
     }
 
     // ---------------------------------------------------------------- loading
@@ -728,10 +757,12 @@ FROM Vw_GroupLedger";
             (d.Kind == "INV" && d.Section is SecB2b or SecB2cl or SecB2cs or SecExp) || (d.Kind != "INV" && d.Section is SecCdnr or SecCdnur or SecB2cs)).ToList();
         var hsnSummary = AggregateHsn(hsnDocs, hsnView, descriptions);
         var hsnLines = BuildHsnLines(hsnDocs, hsnView, descriptions, lineOverrides);
-        var salesRegister = BuildSalesRegister(scoped, hsnDocs, includeUnapproved);
+        // Same-GSTIN branch transfers are not sales for GSTR-1, so they are listed apart from the register.
+        var salesRegister = BuildSalesRegister(scoped.Where(d => d.Section != SecExcluded).ToList(), hsnDocs, includeUnapproved);
+        var branchTransfers = BuildSalesRegister(scoped.Where(d => d.Section == SecExcluded).ToList(), hsnDocs, includeUnapproved);
         var tbRows = trialBalance.Where(t => InScope(t.Company)).ToList();
         var noteLedgers = scoped.Where(d => d.Kind != "INV" && d.SalesLedger.Length > 0).Select(d => d.SalesLedger);
-        var ledgerRecon = BuildLedgerRecon(salesRegister, hsnDocs, tbRows, noteLedgers);
+        var ledgerRecon = BuildLedgerRecon(salesRegister, branchTransfers, hsnDocs, tbRows, noteLedgers);
 
         var docs = docRows.Where(r => InScope(r.Company)).ToList();
         var exceptions = data.Exceptions.Where(e => InScope(e.Company))
@@ -811,7 +842,8 @@ FROM Vw_GroupLedger";
             SalesRegister: salesRegister,
             TrialBalance: tbRows,
             LedgerRecon: ledgerRecon,
-            HsnLines: hsnLines);
+            HsnLines: hsnLines,
+            BranchTransfers: branchTransfers);
     }
 
     /// <summary>
@@ -932,11 +964,15 @@ FROM Vw_GroupLedger";
         return rows;
     }
 
-    /// <summary>Sales register vs HSN (same docs and netting as the HSN summary) vs trial balance, by sales ledger.</summary>
-    private static List<Gstr1LedgerReconRowDto> BuildLedgerRecon(List<Gstr1SalesRegisterRowDto> register, List<Doc> hsnDocs,
+    /// <summary>
+    /// Sales register vs HSN (same docs and netting as the HSN summary) vs trial balance, by sales ledger.
+    /// Branch transfers are in neither the register nor HSN, so their value is taken off the trial balance side too.
+    /// </summary>
+    private static List<Gstr1LedgerReconRowDto> BuildLedgerRecon(List<Gstr1SalesRegisterRowDto> register,
+        List<Gstr1SalesRegisterRowDto> branchTransfers, List<Doc> hsnDocs,
         List<Gstr1TrialBalanceRowDto> tb, IEnumerable<string> noteLedgers)
     {
-        var salesLedgers = new HashSet<string>(register.Select(r => r.SalesLedger).Concat(hsnDocs.Select(d => d.SalesLedger)).Concat(noteLedgers),
+        var salesLedgers = new HashSet<string>(register.Concat(branchTransfers).Select(r => r.SalesLedger).Concat(hsnDocs.Select(d => d.SalesLedger)).Concat(noteLedgers),
             StringComparer.OrdinalIgnoreCase);
         tb = tb.Where(t => !t.IsAdjustment && (salesLedgers.Contains(t.Ledger) || t.Under.StartsWith("Sales", StringComparison.OrdinalIgnoreCase)))
             .ToList();
@@ -990,6 +1026,11 @@ FROM Vw_GroupLedger";
             a.Tb += t.Net;
             a.HasTb = true;
             if (a.Under.Length == 0) a.Under = t.Under;
+        }
+        foreach (var g in branchTransfers.GroupBy(r => r.SalesLedger, StringComparer.OrdinalIgnoreCase))
+        {
+            var a = Get(g.Key);
+            a.Tb = R(a.Tb - g.Sum(r => r.Value));
         }
 
         return acc.Values
@@ -2462,7 +2503,8 @@ public record Gstr1ReportDto(
     IReadOnlyList<Gstr1LedgerReconRowDto>? LedgerRecon = null,
     IReadOnlyList<Gstr1HsnLineDto>? HsnLines = null,
     DateTime? PrevDocsFrom = null,
-    IReadOnlyList<GstDocumentSeriesDto>? PrevDocs = null);
+    IReadOnlyList<GstDocumentSeriesDto>? PrevDocs = null,
+    IReadOnlyList<Gstr1SalesRegisterRowDto>? BranchTransfers = null);
 
 /// <summary>One HSN working line. Only credit / debit note lines (Editable) accept manual HSN / description / UQC / qty.</summary>
 public record Gstr1HsnLineDto(string Key, bool Editable, bool Overridden, string Company, string Hsn, string SuggestedHsn,
