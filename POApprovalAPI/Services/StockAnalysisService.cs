@@ -137,6 +137,13 @@ ORDER BY Name";
             response.Rows.Add(row);
         } while (await reader.ReadAsync(ct));
 
+        if (!LoomWip.Enabled)
+        {
+            response.Rows.RemoveAll(row =>
+                LoomWip.IsLoomWipRow(RowText(row, "ItemName"), RowText(row, "ItemCode"))
+                || LoomWip.IsLoomWipRow(RowText(row, "itemname"), RowText(row, "itemcode")));
+        }
+
         response.RowCount = response.Rows.Count;
         return response;
     }

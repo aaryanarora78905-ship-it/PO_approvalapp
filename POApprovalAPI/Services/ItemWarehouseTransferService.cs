@@ -87,6 +87,9 @@ ORDER BY rn";
             }
         }
 
+        if (!LoomWip.Enabled)
+            rows.RemoveAll(r => LoomWip.IsLoomWipRow(r.ItemName, r.ItemCode));
+
         return new ItemWarehouseTransferListResponse
         {
             Rows = rows,

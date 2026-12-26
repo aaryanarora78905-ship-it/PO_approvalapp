@@ -261,6 +261,21 @@ app.MapControllers();
 app.MapGet("/", () => Results.Ok("PO Approval API is running!"));
 app.MapGet("/api/health", () => Results.Ok(new { ok = true, service = "PO Approval API" }));
 
+if (!LoomWip.Enabled)
+{
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<DatabaseService>();
+        await using var live = database.CreateConnection();
+        await LoomWip.PurgeLiveAsync(live, CancellationToken.None);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine("Loom WIP live purge: " + ex.Message);
+    }
+}
+
 if (OperatingSystem.IsLinux())
 {
     try

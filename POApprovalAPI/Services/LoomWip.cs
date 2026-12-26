@@ -19,13 +19,95 @@ internal static class LoomWip
     /// </summary>
     internal static bool Enabled { get; private set; }
 
+    private static readonly string[] LiveHosts =
+    {
+        "103.240.33.122",
+        "180.211.107.118",
+    };
+
     internal static void Configure(string? connection, string? urls)
     {
-        var testDb = !string.IsNullOrWhiteSpace(connection)
-            && connection.Contains("SQLTEST", StringComparison.OrdinalIgnoreCase);
         var testPort = !string.IsNullOrWhiteSpace(urls)
             && urls.Contains("6004", StringComparison.OrdinalIgnoreCase);
-        Enabled = testDb && testPort;
+        Enabled = IsTestTarget(connection) && testPort;
+    }
+
+    /// <summary>
+    /// Live ERP hosts and any connection that is not .\SQLTEST are refused,
+    /// even if the process is listening on 6004.
+    /// </summary>
+    internal static bool IsTestTarget(string? connection)
+    {
+        if (string.IsNullOrWhiteSpace(connection))
+            return false;
+        if (ContainsLiveHost(connection))
+            return false;
+        return connection.Contains("SQLTEST", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool ContainsLiveHost(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        foreach (var host in LiveHosts)
+        {
+            if (value.Contains(host, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    internal static void AssertTestConnection(SqlConnection connection)
+    {
+        var dataSource = connection.DataSource ?? "";
+        var connectionString = connection.ConnectionString ?? "";
+        var testConnection = IsTestTarget(dataSource) || IsTestTarget(connectionString);
+        if (!Enabled || ContainsLiveHost(dataSource) || ContainsLiveHost(connectionString) || !testConnection)
+            throw new InvalidOperationException("Loom WIP is only used on the test API.");
+    }
+
+    internal static bool IsLoomWipRow(string? itemName, string? itemCode = null)
+        => string.Equals(itemName?.Trim(), ItemName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Live ERP must not keep a Loom WIP item for any company.
+    /// SQLTEST is left alone.
+    /// </summary>
+    internal static async Task PurgeLiveAsync(SqlConnection connection, CancellationToken ct)
+    {
+        if (Enabled)
+            return;
+        var dataSource = connection.DataSource ?? "";
+        var connectionString = connection.ConnectionString ?? "";
+        if (!ContainsLiveHost(dataSource) && !ContainsLiveHost(connectionString))
+            return;
+
+        await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(ct);
+        try
+        {
+            await ExecAsync(connection, tx, """
+                DELETE FROM WareHouse WHERE ItemName = @n
+                """, ct, ("@n", ItemName));
+            await ExecAsync(connection, tx, """
+                DELETE FROM Item WHERE ItemName = @n
+                """, ct, ("@n", ItemName));
+            await ExecAsync(connection, tx, """
+                IF OBJECT_ID('dbo.itemcodes', 'U') IS NOT NULL
+                    DELETE FROM itemcodes WHERE ItemName = @n
+                """, ct, ("@n", ItemName));
+            await ExecAsync(connection, tx, """
+                DELETE FROM WarehouseStoreinwards WHERE itemname = @n
+                """, ct, ("@n", ItemName));
+            await ExecAsync(connection, tx, """
+                DELETE FROM WarehouseStoreoutwards WHERE itemname = @n
+                """, ct, ("@n", ItemName));
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
+        }
     }
 
     internal static async Task<(string Code, string Name)> EnsureItemAsync(
@@ -33,6 +115,7 @@ internal static class LoomWip
     {
         if (!Enabled)
             throw new InvalidOperationException("Loom WIP is only used on the test API.");
+        AssertTestConnection(connection);
         var existing = await FindItemAsync(connection, tx, company, ct);
         if (existing.Code.Length > 0)
         {
@@ -76,6 +159,7 @@ internal static class LoomWip
         SqlConnection connection, SqlTransaction tx, string company, DateTime onDate, CancellationToken ct)
     {
         if (!Enabled) return;
+        AssertTestConnection(connection);
         var wip = await EnsureItemAsync(connection, tx, company, ct);
         var loose = new List<(string Code, string Name, decimal Qty)>();
         await using (var cmd = new SqlCommand("""
