@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -10,20 +10,32 @@ import {
   Info,
   Landmark,
   Loader2,
+  Lock,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Scale,
   Trash2,
-  Upload,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  cancelIcegateFetch,
   deleteIcegateUpload,
   downloadGstr1Excel,
+  einvoiceKey,
+  fetchIcegateFromErp,
+  getEInvoiceCompare,
   getGstr1Report,
+  getIcegateFetchStatus,
   getIcegateStatus,
-  uploadIcegateFile,
+  saveHsnDescription,
+  saveHsnLineOverride,
+  type EInvoiceCompare,
+  type EInvoiceRow,
   type GstDocumentSeries,
+  type Gstr1HsnLine,
+  type HsnOverrideField,
   type Gstr1IcegateExtra,
   type Gstr1IcegateSummary,
   type Gstr1B2bRow,
@@ -39,6 +51,7 @@ import {
   type Gstr1SalesRegisterRow,
   type Gstr1TrialBalanceRow,
 } from "@/lib/gst-api";
+import { EInvoiceCell, EInvoiceFetchButton, EInvoiceSummary, einvoiceTone } from "@/components/gst/EInvoiceCheck";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -268,24 +281,532 @@ function InvoiceCell({ no, erp, approved }: { no: string; erp: string; approved:
   );
 }
 
-const b2bColumns: Column<Gstr1B2bRow>[] = [
-  { header: "Receiver", role: "title", cell: (r) => r.receiverName },
-  { header: "GSTIN", mono: true, role: "subtitle", cell: (r) => r.gstin },
-  { header: "Voucher Type", className: "whitespace-nowrap", cell: (r) => r.voucherType },
-  { header: "Sales Ledger", className: "min-w-[10rem]", cell: (r) => r.salesLedger },
-  { header: "Invoice", cell: (r) => <InvoiceCell no={r.invoiceNo} erp={r.erpInvoiceNo} approved={r.approved} /> },
-  { header: "Date", cell: (r) => fmtDate(r.invoiceDate), className: "whitespace-nowrap" },
-  { header: "POS", cell: (r) => r.placeOfSupply, className: "whitespace-nowrap" },
-  { header: "Type", cell: (r) => r.invoiceType },
-  { header: "Invoice value", value: (r) => r.invoiceValue },
-  { header: "Rate", value: (r) => r.rate, format: "rate" },
-  { header: "Taxable", value: (r) => r.taxable, sum: true },
-  { header: "IGST", value: (r) => r.igst, sum: true },
-  { header: "CGST", value: (r) => r.cgst, sum: true },
-  { header: "SGST", value: (r) => r.sgst, sum: true },
-  { header: "TCS", value: (r) => r.tcs, sum: true },
-  { header: "Other Charges", value: (r) => r.otherCharges, sum: true },
+// ---------------------------------------------------------------- B2B working sheet
+
+type B2bWorkingRow = {
+  key: string;
+  approved: boolean;
+  cells: (string | number | null)[];
+};
+
+type B2bWorkingCol = { header: string; blue?: boolean; num?: boolean; sum?: boolean; rate?: boolean };
+
+const B2B_WORKING_COLS: B2bWorkingCol[] = [
+  { header: "CompanyName" },
+  { header: "ReceiverName" },
+  { header: "NewGSTNo" },
+  { header: "VoucherType" },
+  { header: "salesLedger" },
+  { header: "InvNo" },
+  { header: "InvDate" },
+  { header: "BillAmount", num: true, sum: true },
+  { header: "PlaceOfSupply" },
+  { header: "Reverse Charge" },
+  { header: "InvoiceType" },
+  { header: "E-Commerce GSTIN" },
+  { header: "TotalRate", num: true, rate: true },
+  { header: "TotalGST", num: true, sum: true },
+  { header: "REGISTER" },
+  { header: "OrgInNo" },
+  { header: "AccessableValue", num: true, sum: true },
+  { header: "Gst Head", blue: true },
+  { header: "Rate", blue: true, num: true, rate: true },
+  { header: "Invoice value for Upload", blue: true, num: true, sum: true },
+  { header: "Invoice Value", blue: true, num: true, sum: true },
+  { header: "Taxable Value", blue: true, num: true, sum: true },
+  { header: "Total GST", blue: true, num: true, sum: true },
+  { header: "Other charges", blue: true, num: true, sum: true },
+  { header: "IGST", blue: true, num: true, sum: true },
+  { header: "CGST", blue: true, num: true, sum: true },
+  { header: "SGST", blue: true, num: true, sum: true },
+  { header: "TCS", blue: true, num: true, sum: true },
+  { header: "Einvoice Diff", blue: true, num: true, sum: true },
+  { header: "INVREC", num: true, sum: true },
+  { header: "freight", num: true, sum: true },
+  { header: "TCS", num: true, sum: true },
+  { header: "CustomDuty", num: true, sum: true },
+  { header: "TDS", num: true, sum: true },
+  { header: "TotalGSTTAx", num: true, sum: true },
+  { header: "beingexport" },
+  { header: "ShippingBillNo" },
+  { header: "ShippingBDTE" },
+  { header: "PORTCode" },
+  { header: "Insurance", num: true, sum: true },
+  { header: "OtherDtl", num: true, sum: true },
+  { header: "CFCharges", num: true, sum: true },
+  { header: "EGMNumber" },
+  { header: "EGMdt" },
 ];
+
+const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+
+const EINVOICE_HEAD_CLASS =
+  "sticky right-0 whitespace-nowrap border border-border bg-[#00B0F0] px-2 py-1.5 text-left font-semibold text-black";
+const EINVOICE_CELL_CLASS = "sticky right-0 whitespace-nowrap border border-border bg-background px-2 py-1";
+
+/** E-invoice result per row. The difference is returned once per document, so column totals stay right. */
+function einvoiceLookup(data: EInvoiceCompare | undefined) {
+  const seen = new Set<string>();
+  return (key: string): { result: EInvoiceRow | null; diff: number | null } => {
+    const result = data?.hasFile ? (data.rows[key] ?? null) : null;
+    if (!result || seen.has(key)) return { result, diff: null };
+    seen.add(key);
+    return { result, diff: result.taxableDiff };
+  };
+}
+
+function buildB2bWorkingRows(
+  rows: Gstr1B2bRow[],
+  einvoices?: EInvoiceCompare,
+): (B2bWorkingRow & { einvoice: EInvoiceRow | null })[] {
+  const einvoiceOf = einvoiceLookup(einvoices);
+  const billOf = (r: Gstr1B2bRow) => r.taxable + r.igst + r.cgst + r.sgst + r.tcs + r.otherCharges;
+  const invKey = (r: Gstr1B2bRow) => `${r.company}|${r.invoiceNo}`;
+  const uploadByInv = new Map<string, number>();
+  for (const r of rows) uploadByInv.set(invKey(r), (uploadByInv.get(invKey(r)) ?? 0) + billOf(r));
+
+  return rows.map((r, i) => {
+    const org = r.erpInvoiceNo || r.invoiceNo;
+    const bill = round2(billOf(r));
+    const taxable = r.taxable;
+    const totalGst = round2((taxable * r.rate) / 100);
+    const isIgst = r.igst > 0;
+    const isLocal = !isIgst && (r.cgst > 0 || r.sgst > 0);
+    const igst = isIgst ? totalGst : 0;
+    const cgst = isLocal ? round2(totalGst / 2) : 0;
+    const sgst = cgst;
+    const invoiceValue = round2(taxable + totalGst + r.otherCharges + r.tcs);
+    const einvoice = einvoiceOf(einvoiceKey("b2b", r.company, r.invoiceNo, r.erpInvoiceNo));
+    return {
+      einvoice: einvoice.result,
+      key: `${invKey(r)}|${r.rate}|${i}`,
+      approved: r.approved,
+      cells: [
+        r.company,
+        r.receiverName,
+        r.gstin,
+        r.voucherType,
+        r.salesLedger,
+        r.invoiceNo,
+        fmtDate(r.invoiceDate),
+        bill,
+        r.placeOfSupply,
+        r.reverseCharge || "N",
+        r.invoiceType.toUpperCase().startsWith("SEZ") ? "SEZ" : "Regular",
+        "",
+        r.rate,
+        taxable,
+        "B2B",
+        org,
+        taxable,
+        r.invoiceType,
+        r.rate,
+        round2(uploadByInv.get(invKey(r)) ?? bill),
+        invoiceValue,
+        taxable,
+        totalGst,
+        r.otherCharges,
+        igst,
+        cgst,
+        sgst,
+        r.tcs,
+        einvoice.diff,
+        0,
+        0,
+        r.tcs,
+        0,
+        0,
+        round2(r.igst + r.cgst + r.sgst),
+        /without payment/i.test(r.invoiceType) ? "LUT Bond No" : "",
+        "",
+        "",
+        "",
+        0,
+        0,
+        0,
+        "",
+        "",
+      ],
+    };
+  });
+}
+
+function B2bWorkingTable({ rows, einvoices }: { rows: Gstr1B2bRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const data = useMemo(() => buildB2bWorkingRows(rows, einvoices), [rows, einvoices]);
+  const uniqueInvoices = useMemo(
+    () => new Set(rows.map((r) => `${r.company}|${r.invoiceNo}`)).size,
+    [rows],
+  );
+  const totals = useMemo(
+    () =>
+      B2B_WORKING_COLS.map((c, i) =>
+        c.sum ? round2(data.reduce((s, r) => s + (typeof r.cells[i] === "number" ? (r.cells[i] as number) : 0), 0)) : null,
+      ),
+    [data],
+  );
+  const fmt = (v: string | number | null, c: B2bWorkingCol) =>
+    typeof v === "number" ? (c.rate ? qty.format(v) : money.format(v)) : (v ?? "");
+
+  return (
+    <div className="space-y-3 p-3">
+      <table className="text-sm">
+        <tbody>
+          <tr>
+            <td className="pr-3" />
+            <td className="pr-6 font-semibold">Total Invoices</td>
+            <td className="text-right font-semibold tabular-nums">{count.format(rows.length)}</td>
+          </tr>
+          <tr>
+            <td className="pr-3 font-semibold">LESS:</td>
+            <td className="pr-6">Duplicate Invoices (Double Rate)</td>
+            <td className="text-right tabular-nums">{count.format(rows.length - uniqueInvoices)}</td>
+          </tr>
+          <tr>
+            <td />
+            <td />
+            <td className="border-b-4 border-double border-t border-foreground text-right font-semibold tabular-nums">
+              {count.format(uniqueInvoices)}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div className="max-h-[70vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-sky-50 font-semibold dark:bg-sky-950/40">
+              {B2B_WORKING_COLS.map((c, i) => (
+                <td key={`t${i}`} className="whitespace-nowrap border border-border px-2 py-1 text-right tabular-nums">
+                  {totals[i] !== null && (checked || c.header !== "Einvoice Diff") ? money.format(totals[i] ?? 0) : ""}
+                </td>
+              ))}
+              {checked ? <td className="border border-border" /> : null}
+            </tr>
+            <tr>
+              {B2B_WORKING_COLS.map((c, i) => (
+                <th
+                  key={`h${i}`}
+                  className={cn(
+                    "whitespace-nowrap border border-border px-2 py-1.5 text-left font-semibold",
+                    c.blue ? "bg-[#00B0F0] text-black" : "bg-background",
+                  )}
+                >
+                  {c.header}
+                </th>
+              ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {data.slice(0, limit).map((r) => (
+              <tr key={r.key} className={cn("hover:bg-muted/40", !r.approved && "bg-amber-50/60")}>
+                {B2B_WORKING_COLS.map((c, i) => (
+                  <td
+                    key={i}
+                    className={cn(
+                      "whitespace-nowrap border border-border px-2 py-1",
+                      c.num && "text-right tabular-nums",
+                      (c.header === "InvNo" || c.header === "Einvoice Diff") && einvoiceTone(r.einvoice),
+                    )}
+                  >
+                    {fmt(r.cells[i], c)}
+                  </td>
+                ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {data.length > limit ? (
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            Showing {count.format(limit)} of {count.format(data.length)} rows (totals cover all rows; Excel has everything)
+          </span>
+          <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setLimit((n) => n + PAGE_SIZE * 5)}>
+            Show more
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function CdnrWorkingTable({ rows, einvoices }: { rows: Gstr1NoteRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
+  const hasIgst = useMemo(() => rows.some((r) => r.igst !== 0), [rows]);
+  const cols = useMemo(() => {
+    const base: { header: string; num?: boolean; rate?: boolean }[] = [
+      { header: "companyname" },
+      { header: "partyname" },
+      { header: "newgstno" },
+      { header: "Type" },
+      { header: "debitnotenumber" },
+      { header: "dsysdate" },
+      { header: "Statename" },
+      { header: "BillAmount", num: true },
+    ];
+    if (hasIgst) base.push({ header: "IGST Output A/c", num: true });
+    base.push(
+      { header: "CGST Output A/c", num: true },
+      { header: "SGST Output A/c", num: true },
+      { header: "TOTALRATE", num: true, rate: true },
+      { header: "totalDebitAmt", num: true },
+    );
+    return base;
+  }, [hasIgst]);
+
+  const data = useMemo(
+    () =>
+      rows.map((r, i) => {
+        const sign = r.noteType.toUpperCase() === "C" ? -1 : 1;
+        const stateName = r.placeOfSupply.includes("-")
+          ? r.placeOfSupply.slice(r.placeOfSupply.indexOf("-") + 1).trim()
+          : r.placeOfSupply;
+        const totalAmt = round2(r.taxable + r.igst + r.cgst + r.sgst);
+        const cells: (string | number)[] = [
+          r.company,
+          r.receiverName,
+          r.gstin,
+          sign < 0 ? "Credit Note" : "Debit Note",
+          r.erpNoteNo || r.noteNo,
+          fmtDate(r.noteDate),
+          stateName,
+          round2(sign * r.taxable),
+        ];
+        if (hasIgst) cells.push(round2(sign * r.igst));
+        cells.push(round2(sign * r.cgst), round2(sign * r.sgst), sign * r.rate, round2(sign * totalAmt));
+        const einvoice = einvoices?.hasFile
+          ? (einvoices.rows[einvoiceKey("cdnr", r.company, r.noteNo, r.erpNoteNo, r.noteType)] ?? null)
+          : null;
+        return {
+          key: `${r.company}|${r.noteType}|${r.erpNoteNo || r.noteNo}|${r.rate}|${i}`,
+          approved: r.approved,
+          cells,
+          einvoice,
+        };
+      }),
+    [rows, hasIgst, einvoices],
+  );
+
+  const totals = useMemo(
+    () =>
+      cols.map((c, i) =>
+        c.num ? round2(data.reduce((s, r) => s + (typeof r.cells[i] === "number" ? (r.cells[i] as number) : 0), 0)) : null,
+      ),
+    [cols, data],
+  );
+
+  return (
+    <div className="p-3">
+      <div className="max-h-[70vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10 bg-background">
+            <tr>
+              {cols.map((c) => (
+                <th key={c.header} className="whitespace-nowrap border border-border px-2 py-1.5 text-left font-semibold">
+                  {c.header}
+                </th>
+              ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((r) => (
+              <tr key={r.key} className={cn("hover:bg-muted/40", !r.approved && "bg-amber-50/60")}>
+                {cols.map((c, i) => (
+                  <td
+                    key={c.header}
+                    className={cn(
+                      "whitespace-nowrap border border-border px-2 py-1",
+                      c.num && "text-right tabular-nums",
+                      c.header === "debitnotenumber" && einvoiceTone(r.einvoice),
+                    )}
+                  >
+                    {typeof r.cells[i] === "number"
+                      ? c.rate
+                        ? qty.format(r.cells[i] as number)
+                        : money.format(r.cells[i] as number)
+                      : r.cells[i]}
+                  </td>
+                ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+            {data.length > 0 ? (
+              <tr className="bg-primary/5 font-semibold">
+                {cols.map((c, i) => (
+                  <td key={c.header} className={cn("whitespace-nowrap border border-border px-2 py-1", c.num && "text-right tabular-nums")}>
+                    {totals[i] !== null ? (c.rate ? qty.format(totals[i] ?? 0) : money.format(totals[i] ?? 0)) : ""}
+                  </td>
+                ))}
+                {checked ? <td className="border border-border" /> : null}
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+const EXP_WORKING_COLS: B2bWorkingCol[] = [
+  { header: "Export Type" },
+  { header: "PartyName" },
+  { header: "Invoice Number" },
+  { header: "Invoice date" },
+  { header: "Invoice Number As Per SB", blue: true },
+  { header: "Invoice Date As Per SB", blue: true },
+  { header: "Invoice Value", num: true, sum: true },
+  { header: "Invoice Value As per SB", blue: true, num: true, sum: true },
+  { header: "Port Code" },
+  { header: "Shipping Bill Number" },
+  { header: "Shipping Bill Date" },
+  { header: "Rate", num: true, rate: true },
+  { header: "Taxable Value", num: true, sum: true },
+  { header: "Einvoice Diff", blue: true, num: true, sum: true },
+  { header: "Being Export" },
+  { header: "Freight", num: true },
+  { header: "Insurance", num: true },
+  { header: "TCS", num: true },
+  { header: "GST Amt", num: true, sum: true },
+  { header: "GST Amt As Per SB", blue: true, num: true, sum: true },
+  { header: "C&F Export", num: true, sum: true },
+  { header: "Other Dtls", num: true },
+  { header: "EGM Number", blue: true },
+  { header: "EGM Date", blue: true },
+  { header: "FOB VALUE", blue: true, num: true, sum: true },
+  { header: "Diff.", blue: true, num: true, sum: true },
+];
+
+function ExpWorkingTable({ rows, einvoices }: { rows: Gstr1ExpRow[]; einvoices?: EInvoiceCompare }) {
+  const checked = !!einvoices?.hasFile;
+  const data = useMemo(
+    () => {
+      const einvoiceOf = einvoiceLookup(einvoices);
+      return rows.map((r, i) => {
+        const einvoice = einvoiceOf(einvoiceKey("exp", r.company, r.invoiceNo, r.erpInvoiceNo));
+        const invAsPerSb = round2(r.invoiceValue + r.igst);
+        const cfExport = Math.max(0, round2(r.invoiceValue - r.taxable - r.igst));
+        const fob = r.fob ?? null;
+        const diff = fob !== null ? round2(fob - r.taxable) : null;
+        return {
+          key: `${r.company}|${r.invoiceNo}|${r.rate}|${i}`,
+          approved: r.approved,
+          einvoice: einvoice.result,
+          cells: [
+            r.exportType,
+            r.receiverName,
+            r.invoiceNo,
+            fmtDate(r.invoiceDate),
+            r.icegateInvoiceNo || "",
+            fmtDate(r.icegateInvoiceDate),
+            r.invoiceValue,
+            invAsPerSb,
+            r.portCode,
+            r.shippingBillNo,
+            fmtDate(r.shippingBillDate),
+            r.rate,
+            r.taxable,
+            einvoice.diff,
+            "",
+            0,
+            0,
+            0,
+            r.igst,
+            r.icegateIgst ?? null,
+            cfExport,
+            0,
+            r.egmNo,
+            fmtDate(r.egmDate),
+            fob,
+            diff,
+          ] as (string | number | null)[],
+        };
+      });
+    },
+    [rows, einvoices],
+  );
+
+  const totals = useMemo(
+    () =>
+      EXP_WORKING_COLS.map((c, i) =>
+        c.sum ? round2(data.reduce((s, r) => s + (typeof r.cells[i] === "number" ? (r.cells[i] as number) : 0), 0)) : null,
+      ),
+    [data],
+  );
+
+  return (
+    <div className="p-3">
+      <div className="max-h-[70vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-sky-50 font-semibold dark:bg-sky-950/40">
+              {EXP_WORKING_COLS.map((c, i) => (
+                <td key={`t${i}`} className="whitespace-nowrap border border-border px-2 py-1 text-right tabular-nums">
+                  {totals[i] !== null && (checked || c.header !== "Einvoice Diff") ? money.format(totals[i] ?? 0) : ""}
+                </td>
+              ))}
+              {checked ? <td className="border border-border" /> : null}
+            </tr>
+            <tr>
+              {EXP_WORKING_COLS.map((c, i) => (
+                <th
+                  key={`h${i}`}
+                  className={cn(
+                    "whitespace-nowrap border border-border px-2 py-1.5 text-left font-semibold",
+                    c.blue ? "bg-[#00B0F0] text-black" : "bg-background",
+                  )}
+                >
+                  {c.header}
+                </th>
+              ))}
+              {checked ? <th className={EINVOICE_HEAD_CLASS}>E-invoice</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((r) => (
+              <tr key={r.key} className={cn("hover:bg-muted/40", !r.approved && "bg-amber-50/60")}>
+                {EXP_WORKING_COLS.map((c, i) => (
+                  <td
+                    key={i}
+                    className={cn(
+                      "whitespace-nowrap border border-border px-2 py-1",
+                      c.num && "text-right tabular-nums",
+                      (c.header === "Invoice Number" || c.header === "Einvoice Diff") && einvoiceTone(r.einvoice),
+                    )}
+                  >
+                    {typeof r.cells[i] === "number"
+                      ? c.rate
+                        ? qty.format(r.cells[i] as number)
+                        : money.format(r.cells[i] as number)
+                      : (r.cells[i] ?? "")}
+                  </td>
+                ))}
+                {checked ? (
+                  <td className={cn(EINVOICE_CELL_CLASS, einvoiceTone(r.einvoice))}>
+                    <EInvoiceCell row={r.einvoice} />
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 const b2clColumns: Column<Gstr1B2clRow>[] = [
   { header: "Receiver", role: "title", cell: (r) => r.receiverName },
@@ -410,17 +931,39 @@ const icegateExtraColumns: Column<Gstr1IcegateExtra>[] = [
   { header: "IGST paid", value: (r) => r.igstPaid ?? 0, cell: (r) => optionalMoney(r.igstPaid, "not paid"), sum: true },
 ];
 
-function IcegatePanel({ summary }: { summary: Gstr1IcegateSummary | null }) {
+function IcegatePanel({
+  summary,
+  from,
+  to,
+  scope,
+  includeUnapproved,
+}: {
+  summary: Gstr1IcegateSummary | null;
+  from: string;
+  to: string;
+  scope: string;
+  includeUnapproved: boolean;
+}) {
   const queryClient = useQueryClient();
-  const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [showUploads, setShowUploads] = useState(false);
+  const wasRunningRef = useRef(false);
+
   const statusQuery = useQuery({
     queryKey: ["icegate-status"],
     queryFn: getIcegateStatus,
     enabled: showUploads,
     staleTime: 60_000,
   });
+
+  const fetchQuery = useQuery({
+    queryKey: ["icegate-fetch-status"],
+    queryFn: getIcegateFetchStatus,
+    refetchInterval: (q) => (q.state.data?.running ? 2000 : false),
+    staleTime: 1_000,
+  });
+  const progress = fetchQuery.data;
+  const isRunning = Boolean(progress?.running);
 
   async function refreshAll() {
     await Promise.all([
@@ -429,29 +972,46 @@ function IcegatePanel({ summary }: { summary: Gstr1IcegateSummary | null }) {
     ]);
   }
 
-  async function onFile(file: File | undefined) {
-    if (!file || busy) return;
+  useEffect(() => {
+    if (wasRunningRef.current && !isRunning) {
+      void refreshAll();
+      if (progress?.message) toast.success(progress.message);
+    }
+    wasRunningRef.current = isRunning;
+  }, [isRunning]);
+
+  async function startFetch(force = false) {
+    if (busy || isRunning) return;
     setBusy(true);
     try {
-      const { upload } = await uploadIcegateFile(file);
-      toast.success(
-        `ICEGATE file loaded — ${upload.shippingBills} shipping bills` +
-          (upload.firstSbDate ? ` (${fmtDate(upload.firstSbDate)} to ${fmtDate(upload.lastSbDate)})` : "") +
-          (upload.replaced > 0 ? `, ${upload.replaced} updated` : ""),
-      );
-      await refreshAll();
+      const p = await fetchIcegateFromErp(from, to, scope, includeUnapproved, force);
+      queryClient.setQueryData(["icegate-fetch-status"], p);
+      if (p.running) {
+        toast.info(p.message);
+      } else {
+        toast.success(p.message);
+        await refreshAll();
+      }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Upload failed");
+      toast.error(error instanceof Error ? error.message : "ICEGATE fetch failed");
     } finally {
       setBusy(false);
-      if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function cancelFetch() {
+    try {
+      const p = await cancelIcegateFetch();
+      queryClient.setQueryData(["icegate-fetch-status"], p);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Cancel failed");
     }
   }
 
   async function remove(id: string) {
     try {
       await deleteIcegateUpload(id);
-      toast.success("ICEGATE upload removed");
+      toast.success("ICEGATE batch removed");
       await refreshAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Remove failed");
@@ -474,34 +1034,34 @@ function IcegatePanel({ summary }: { summary: Gstr1IcegateSummary | null }) {
         <div className="min-w-0 text-xs">
           <p className="font-semibold text-foreground">ICEGATE shipping bill check</p>
           <p className="text-muted-foreground">
-            {summary?.hasData
-              ? `${summary.shippingBillsStored} shipping bills on file · last upload ${summary.lastFileName ?? ""}${
-                  summary.lastUploadUtc ? ` on ${fmtDate(summary.lastUploadUtc)}` : ""
-                }`
-              : "Upload the ICEGATE export workbook to compare FOB, EGM and IGST paid with the ERP export invoices."}
+            {isRunning && progress
+              ? `${progress.message} (${progress.succeeded} ok${progress.failed > 0 ? `, ${progress.failed} failed` : ""})`
+              : summary?.hasData
+                ? `${summary.shippingBillsStored} shipping bills on file · last sync ${summary.lastFileName ?? ""}${
+                    summary.lastUploadUtc ? ` on ${fmtDate(summary.lastUploadUtc)}` : ""
+                  }`
+                : "Click Fetch from ICEGATE to pull FOB, EGM, and SB Invoice details directly from ICEGATE in the background."}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".xlsx"
-            className="hidden"
-            onChange={(e) => void onFile(e.target.files?.[0])}
-          />
           <Button
             type="button"
             size="sm"
             className="h-8 gap-1.5"
-            disabled={busy}
-            onClick={() => inputRef.current?.click()}
+            disabled={busy || isRunning}
+            onClick={() => void startFetch(false)}
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            Upload ICEGATE file
+            {busy || isRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            {isRunning && progress ? `Fetching ${progress.completed}/${progress.total}` : "Fetch from ICEGATE"}
           </Button>
+          {isRunning ? (
+            <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => void cancelFetch()}>
+              Cancel
+            </Button>
+          ) : null}
           {summary?.hasData ? (
             <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setShowUploads((v) => !v)}>
-              {showUploads ? "Hide uploads" : "Uploads"}
+              {showUploads ? "Hide history" : "History"}
             </Button>
           ) : null}
         </div>
@@ -599,33 +1159,418 @@ const nilColumns: Column<Gstr1NilRow>[] = [
   { header: "Non-GST", value: (r) => r.nonGst, sum: true },
 ];
 
-const hsnColumns: Column<Gstr1HsnRow>[] = [
-  { header: "HSN", mono: true, role: "title", cell: (r) => r.hsn || <span className="text-amber-700">blank</span> },
-  { header: "Description", role: "subtitle", cell: (r) => r.description },
-  { header: "UQC", cell: (r) => r.uqc },
-  { header: "Quantity", value: (r) => r.quantity, format: "qty" },
-  { header: "Rate", value: (r) => r.rate, format: "rate" },
-  { header: "Total value", value: (r) => r.totalValue, sum: true },
-  { header: "Taxable", value: (r) => r.taxable, sum: true },
-  { header: "IGST", value: (r) => r.igst, sum: true },
-  { header: "CGST", value: (r) => r.cgst, sum: true },
-  { header: "SGST", value: (r) => r.sgst, sum: true },
+// ---------------------------------------------------------------- HSN working
+
+/** Click-to-edit text cell; saves on Enter or blur when the value changed, Escape cancels. */
+function EditableCell({
+  value,
+  placeholder,
+  onSave,
+  className,
+  inputMode,
+  maxLength,
+}: {
+  value: string;
+  placeholder?: string;
+  onSave: (next: string) => Promise<void>;
+  className?: string;
+  inputMode?: "numeric" | "decimal" | "text";
+  maxLength?: number;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+
+  async function commit() {
+    const next = draft.trim();
+    if (next === value.trim()) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(next);
+      setEditing(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        className={cn(
+          "group inline-flex w-full items-center justify-between gap-1 rounded px-1 text-left hover:bg-amber-100/70",
+          className,
+        )}
+        onClick={() => {
+          setDraft(value);
+          setEditing(true);
+        }}
+      >
+        <span className={cn(!value && "italic text-amber-700")}>{value || placeholder || "—"}</span>
+        <Pencil className="h-3 w-3 shrink-0 text-muted-foreground opacity-40 group-hover:opacity-100" />
+      </button>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      disabled={saving}
+      value={draft}
+      maxLength={maxLength}
+      inputMode={inputMode}
+      placeholder={placeholder}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void commit()}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") void commit();
+        if (e.key === "Escape") setEditing(false);
+      }}
+      className={cn("h-6 w-full min-w-[5rem] rounded border border-ring bg-background px-1 text-xs outline-none", className)}
+    />
+  );
+}
+
+type HsnWorkingCol = { header: string; blue?: boolean; num?: boolean; sum?: boolean; rate?: boolean; qty?: boolean };
+
+const HSN_WORKING_COLS: HsnWorkingCol[] = [
+  { header: "HSN" },
+  { header: "InvNo" },
+  { header: "InvDate" },
+  { header: "salesLedger" },
+  { header: "Commodity" },
+  { header: "Description", blue: true },
+  { header: "RowNum", num: true },
+  { header: "per" },
+  { header: "Qty", num: true, sum: true, qty: true },
+  { header: "BillAMount", num: true, sum: true },
+  { header: "TaxableValue", num: true, sum: true },
+  { header: "Gst Head", blue: true },
+  { header: "TB Head", blue: true },
+  { header: "Rate 1", blue: true, num: true, rate: true },
+  { header: "Invoice Value", blue: true, num: true, sum: true },
+  { header: "Taxable Value", blue: true, num: true, sum: true },
+  { header: "Total GST", blue: true, num: true, sum: true },
+  { header: "Other Charges", blue: true, num: true, sum: true },
+  { header: "TCS", blue: true, num: true, sum: true },
+  { header: "CGSTAmount", num: true, sum: true },
+  { header: "SGSTAmount", num: true, sum: true },
+  { header: "IGSTAmount", num: true, sum: true },
+  { header: "CompanyName" },
+  { header: "TotalGSTRate", num: true, rate: true },
 ];
 
-const hsnSummaryColumns: Column<Gstr1HsnRow>[] = [
-  { header: "HSN", mono: true, role: "title", cell: (r) => r.hsn || <span className="text-amber-700">blank</span> },
-  { header: "Commodity", className: "min-w-[12rem] max-w-[22rem]", cell: (r) => r.commodity },
-  { header: "Description", role: "subtitle", className: "whitespace-nowrap", cell: (r) => r.description },
-  { header: "UQC", cell: (r) => r.uqc },
-  { header: "Quantity", value: (r) => r.quantity, format: "qty" },
-  { header: "Total value", value: (r) => r.totalValue, sum: true },
-  { header: "Rate", value: (r) => r.rate, format: "rate" },
-  { header: "Taxable", value: (r) => r.taxable, sum: true },
-  { header: "IGST", value: (r) => r.igst, sum: true },
-  { header: "CGST", value: (r) => r.cgst, sum: true },
-  { header: "SGST", value: (r) => r.sgst, sum: true },
-  { header: "Cess", value: (r) => r.cess, sum: true },
-];
+function hsnLineCells(r: Gstr1HsnLine): (string | number)[] {
+  const totalGst = round2(r.cgst + r.sgst + r.igst);
+  return [
+    r.hsn,
+    r.invoiceNo,
+    fmtDate(r.invoiceDate),
+    r.salesLedger,
+    r.commodity,
+    r.description,
+    r.rowNum,
+    r.uqc,
+    r.quantity,
+    r.billAmount,
+    r.taxable,
+    r.gstHead,
+    r.salesLedger,
+    r.taxable !== 0 ? round2((totalGst / r.taxable) * 100) : 0,
+    round2(r.taxable + totalGst + r.otherCharges + r.tcs),
+    r.taxable,
+    totalGst,
+    r.otherCharges,
+    r.tcs,
+    r.cgst,
+    r.sgst,
+    r.igst,
+    r.company,
+    r.rate,
+  ];
+}
+
+function HsnWorkingTable({ rows }: { rows: Gstr1HsnLine[] }) {
+  const queryClient = useQueryClient();
+  const [onlyNotes, setOnlyNotes] = useState(false);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const noteCount = useMemo(() => rows.filter((r) => r.editable).length, [rows]);
+  const blankNoteHsn = useMemo(() => rows.filter((r) => r.editable && !r.hsn).length, [rows]);
+  const visibleRows = useMemo(() => (onlyNotes ? rows.filter((r) => r.editable) : rows), [rows, onlyNotes]);
+  const cells = useMemo(() => visibleRows.map(hsnLineCells), [visibleRows]);
+  const totals = useMemo(
+    () =>
+      HSN_WORKING_COLS.map((c, i) =>
+        c.sum ? round2(cells.reduce((s, row) => s + (typeof row[i] === "number" ? (row[i] as number) : 0), 0)) : null,
+      ),
+    [cells],
+  );
+
+  async function save(key: string, field: HsnOverrideField, value: string) {
+    await saveHsnLineOverride(key, field, value);
+    await queryClient.invalidateQueries({ queryKey: ["gstr1-report"] });
+  }
+
+  const fmt = (v: string | number, c: HsnWorkingCol) =>
+    typeof v === "number" ? (c.rate || c.qty ? qty.format(v) : c.header === "RowNum" ? String(v) : money.format(v)) : v;
+
+  return (
+    <div className="space-y-2 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <p className="text-muted-foreground">
+          <Lock className="mr-1 inline h-3 w-3" />
+          Invoice lines are locked to ERP. Credit / debit note lines (yellow) are editable — HSN, Description, per and Qty
+          changes flow into HSN B2B and HSN B2C.
+          {blankNoteHsn > 0 ? (
+            <span className="ml-1 font-semibold text-amber-700">{blankNoteHsn} note line(s) have no HSN.</span>
+          ) : null}
+        </p>
+        <Button
+          type="button"
+          variant={onlyNotes ? "default" : "outline"}
+          size="sm"
+          className="h-8"
+          onClick={() => setOnlyNotes((v) => !v)}
+        >
+          {onlyNotes ? "Show all lines" : `Only CN / DN (${count.format(noteCount)})`}
+        </Button>
+      </div>
+      <div className="max-h-[70vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-sky-50 font-semibold dark:bg-sky-950/40">
+              <td className="border border-border px-2 py-1" />
+              {HSN_WORKING_COLS.map((c, i) => (
+                <td key={`t${i}`} className="whitespace-nowrap border border-border px-2 py-1 text-right tabular-nums">
+                  {totals[i] !== null ? (c.qty ? qty.format(totals[i] ?? 0) : money.format(totals[i] ?? 0)) : ""}
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <th className="border border-border bg-background px-2 py-1.5" />
+              {HSN_WORKING_COLS.map((c, i) => (
+                <th
+                  key={`h${i}`}
+                  className={cn(
+                    "whitespace-nowrap border border-border px-2 py-1.5 text-left font-semibold",
+                    c.blue ? "bg-[#00B0F0] text-black" : "bg-background",
+                  )}
+                >
+                  {c.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.slice(0, limit).map((r, ri) => {
+              const rowCells = cells[ri];
+              return (
+                <tr
+                  key={r.key || `${r.company}|${r.invoiceNo}|${r.rowNum}|${ri}`}
+                  className={cn(r.editable ? "bg-amber-50 dark:bg-amber-950/30" : "hover:bg-muted/40")}
+                >
+                  <td className="whitespace-nowrap border border-border px-1 py-1 text-center">
+                    {r.editable ? (
+                      r.overridden ? (
+                        <button
+                          type="button"
+                          title="Reset to ERP values"
+                          className="rounded p-0.5 text-muted-foreground hover:bg-amber-100 hover:text-foreground"
+                          onClick={() =>
+                            void save(r.key, "reset", "").catch((e) =>
+                              toast.error(e instanceof Error ? e.message : "Reset failed"),
+                            )
+                          }
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      ) : null
+                    ) : (
+                      <Lock className="mx-auto h-3 w-3 text-muted-foreground/50" />
+                    )}
+                  </td>
+                  {HSN_WORKING_COLS.map((c, i) => {
+                    const base = cn("whitespace-nowrap border border-border px-2 py-1", c.num && "text-right tabular-nums");
+                    if (r.editable && c.header === "HSN") {
+                      return (
+                        <td key={i} className={cn(base, "min-w-[8rem] font-mono")}>
+                          <div className="flex items-center gap-1">
+                            <EditableCell
+                              value={r.hsn}
+                              placeholder="blank"
+                              inputMode="numeric"
+                              maxLength={8}
+                              onSave={(v) => save(r.key, "hsn", v)}
+                            />
+                            {!r.hsn && r.suggestedHsn ? (
+                              <button
+                                type="button"
+                                title="Use the HSN of the original invoice"
+                                className="shrink-0 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800 hover:bg-sky-200"
+                                onClick={() =>
+                                  void save(r.key, "hsn", r.suggestedHsn).catch((e) =>
+                                    toast.error(e instanceof Error ? e.message : "Save failed"),
+                                  )
+                                }
+                              >
+                                use {r.suggestedHsn}
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      );
+                    }
+                    if (c.header === "Description" && (r.hsn || r.editable)) {
+                      return (
+                        <td key={i} className={cn(base, "min-w-[10rem]")}>
+                          <EditableCell
+                            value={r.description}
+                            maxLength={30}
+                            onSave={async (v) => {
+                              if (r.hsn) {
+                                await saveHsnDescription(r.hsn, v);
+                                await queryClient.invalidateQueries({ queryKey: ["gstr1-report"] });
+                                toast.success(
+                                  v ? `Description for ${r.hsn} saved for all months` : `Description for ${r.hsn} reset`,
+                                );
+                              } else {
+                                await save(r.key, "description", v);
+                              }
+                            }}
+                          />
+                        </td>
+                      );
+                    }
+                    if (r.editable && c.header === "per") {
+                      return (
+                        <td key={i} className={cn(base, "min-w-[6rem]")}>
+                          <EditableCell value={r.uqc} onSave={(v) => save(r.key, "uqc", v)} />
+                        </td>
+                      );
+                    }
+                    if (r.editable && c.header === "Qty") {
+                      return (
+                        <td key={i} className={cn(base, "min-w-[6rem]")}>
+                          <EditableCell
+                            value={r.quantity ? String(Math.abs(r.quantity)) : ""}
+                            placeholder="0"
+                            inputMode="decimal"
+                            className="justify-end text-right"
+                            onSave={(v) => save(r.key, "qty", v)}
+                          />
+                        </td>
+                      );
+                    }
+                    return (
+                      <td key={i} className={cn(base, c.header === "HSN" && "font-mono")}>
+                        {fmt(rowCells[i], c)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {visibleRows.length > limit ? (
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            Showing {count.format(limit)} of {count.format(visibleRows.length)} lines (totals cover all lines)
+          </span>
+          <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setLimit((n) => n + PAGE_SIZE * 5)}>
+            Show more
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Pivot as in the working (HSN, Description, per, rate); Description is editable and remembered per HSN. */
+function HsnPivotTable({ rows }: { rows: Gstr1HsnRow[] }) {
+  const queryClient = useQueryClient();
+  const totals = useMemo(
+    () => ({
+      qty: rows.reduce((s, r) => s + r.quantity, 0),
+      value: rows.reduce((s, r) => s + r.totalValue, 0),
+      taxable: rows.reduce((s, r) => s + r.taxable, 0),
+      igst: rows.reduce((s, r) => s + r.igst, 0),
+      cgst: rows.reduce((s, r) => s + r.cgst, 0),
+      sgst: rows.reduce((s, r) => s + r.sgst, 0),
+    }),
+    [rows],
+  );
+
+  async function saveDescription(hsn: string, description: string) {
+    await saveHsnDescription(hsn, description);
+    await queryClient.invalidateQueries({ queryKey: ["gstr1-report"] });
+    toast.success(description ? `Description for ${hsn} saved for all months` : `Description for ${hsn} reset`);
+  }
+
+  const th = "whitespace-nowrap border border-border bg-muted px-2 py-1.5 text-left font-semibold";
+  const td = "whitespace-nowrap border border-border px-2 py-1";
+  const num = cn(td, "text-right tabular-nums");
+  return (
+    <div className="space-y-2 p-3">
+      <p className="text-xs text-muted-foreground">
+        Click a Description to set the 30-character GST name for that HSN — it is remembered for every month.
+      </p>
+      <div className="max-h-[70vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              {["HSN", "Description", "per", "TotalGSTRate", "Sum of Qty", "Sum of Invoice Value", "Sum of Taxable Value",
+                "Sum of IGSTAmount", "Sum of CGSTAmount", "Sum of SGSTAmount"].map((h) => (
+                <th key={h} className={th}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={`${r.hsn}|${r.uqc}|${r.rate}|${i}`} className="hover:bg-muted/40">
+                <td className={cn(td, "font-mono")}>{r.hsn || <span className="italic text-amber-700">blank</span>}</td>
+                <td className={cn(td, "min-w-[12rem]")}>
+                  {r.hsn ? (
+                    <EditableCell value={r.description} maxLength={30} onSave={(v) => saveDescription(r.hsn, v)} />
+                  ) : (
+                    r.description
+                  )}
+                </td>
+                <td className={td}>{r.uqc}</td>
+                <td className={num}>{qty.format(r.rate)}</td>
+                <td className={num}>{qty.format(r.quantity)}</td>
+                <td className={num}>{money.format(r.totalValue)}</td>
+                <td className={num}>{money.format(r.taxable)}</td>
+                <td className={num}>{money.format(r.igst)}</td>
+                <td className={num}>{money.format(r.cgst)}</td>
+                <td className={num}>{money.format(r.sgst)}</td>
+              </tr>
+            ))}
+            <tr className="bg-primary/5 font-semibold">
+              <td className={td}>Grand Total</td>
+              <td className={td} />
+              <td className={td} />
+              <td className={td} />
+              <td className={num}>{qty.format(totals.qty)}</td>
+              <td className={num}>{money.format(totals.value)}</td>
+              <td className={num}>{money.format(totals.taxable)}</td>
+              <td className={num}>{money.format(totals.igst)}</td>
+              <td className={num}>{money.format(totals.cgst)}</td>
+              <td className={num}>{money.format(totals.sgst)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 const salesRegisterColumns: Column<Gstr1SalesRegisterRow>[] = [
   { header: "Sales Ledger", role: "title", className: "min-w-[12rem]", cell: (r) => r.salesLedger },
@@ -685,10 +1630,20 @@ function tbAmount(v: number): string {
 
 const TB_PAGE = 400;
 
-function TrialBalanceView({ rows }: { rows: Gstr1TrialBalanceRow[] }) {
+function TrialBalanceView({ rows, ledgerRecon }: { rows: Gstr1TrialBalanceRow[]; ledgerRecon: Gstr1LedgerReconRow[] }) {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [limit, setLimit] = useState(TB_PAGE);
+  const hsnVsTb = useMemo(
+    () =>
+      ledgerRecon
+        .filter((r) => r.trialBalance !== 0 || r.hsnTaxable !== 0)
+        .sort((a, b) => a.salesLedger.localeCompare(b.salesLedger)),
+    [ledgerRecon],
+  );
+  const totTbIncome = useMemo(() => hsnVsTb.reduce((s, r) => s + r.trialBalance, 0), [hsnVsTb]);
+  const totHsnTax = useMemo(() => hsnVsTb.reduce((s, r) => s + r.hsnTaxable, 0), [hsnVsTb]);
+  const totTbDiff = totTbIncome - totHsnTax;
   const groupKey = (r: Gstr1TrialBalanceRow) => `${r.primary} › ${r.group}`;
   const groupOptions = useMemo(() => [...new Set(rows.map(groupKey))], [rows]);
   const filtered = useMemo(() => {
@@ -729,8 +1684,47 @@ function TrialBalanceView({ rows }: { rows: Gstr1TrialBalanceRow[] }) {
   }
 
   let budget = limit;
+  const th = "whitespace-nowrap border border-border bg-muted px-2 py-1.5 text-left font-semibold";
+  const td = "whitespace-nowrap border border-border px-2 py-1";
+  const num = cn(td, "text-right tabular-nums");
   return (
     <>
+      {hsnVsTb.length > 0 ? (
+        <div className="space-y-3 border-b border-border p-4">
+          <p className="text-sm font-semibold">HSN Summary vs Trial Balance (Sales / Income Ledgers)</p>
+          <div className="max-h-[45vh] overflow-auto rounded-md border border-border">
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 z-10">
+                <tr>
+                  <th className={th}>Particular</th>
+                  <th className={cn(th, "text-right")}>Trial Balance (Net Credit)</th>
+                  <th className={cn(th, "text-right")}>HSN Taxable Value</th>
+                  <th className={cn(th, "text-right")}>Diff (TB − HSN)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hsnVsTb.map((r) => {
+                  const diff = r.trialBalance - r.hsnTaxable;
+                  return (
+                    <tr key={r.salesLedger} className={cn(Math.abs(diff) > 1 && "bg-amber-50/70 dark:bg-amber-950/20")}>
+                      <td className={td}>{r.salesLedger}</td>
+                      <td className={num}>{money.format(r.trialBalance)}</td>
+                      <td className={num}>{money.format(r.hsnTaxable)}</td>
+                      <td className={num}>{reconDiff(diff)}</td>
+                    </tr>
+                  );
+                })}
+                <tr className="bg-primary/5 font-semibold">
+                  <td className={td}>NET INCOME AS PER TRIAL BALANCE / AS PER HSN SUMMARY</td>
+                  <td className={num}>{money.format(totTbIncome)}</td>
+                  <td className={num}>{money.format(totHsnTax)}</td>
+                  <td className={num}>{reconDiff(totTbDiff)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
       <div className="flex flex-col gap-2 border-b border-border px-4 py-3 sm:flex-row sm:items-center">
         <Input
           value={search}
@@ -998,11 +1992,11 @@ const reconDiffColumns: Column<Gstr1LedgerReconRow>[] = [
   },
 ];
 
-function LedgerReconView({ rows }: { rows: Gstr1LedgerReconRow[] }) {
+function LedgerReconView({ report }: { report: Gstr1Report }) {
+  const rows = report.ledgerRecon ?? [];
   const pivotRows = rows.filter(
     (r) => r.registerGross !== 0 || r.registerValue !== 0 || r.hsnInvoiceValue !== 0 || r.hsnTaxable !== 0,
   );
-  const diffs = rows.filter((r) => hasPivotDiff(r) || Math.abs(r.diffRegisterTb) > 1);
   if (pivotRows.length === 0) {
     return (
       <div className="flex flex-col items-center px-5 py-10 text-center">
@@ -1011,72 +2005,343 @@ function LedgerReconView({ rows }: { rows: Gstr1LedgerReconRow[] }) {
       </div>
     );
   }
+
+  const totRegGross = pivotRows.reduce((s, r) => s + r.registerGross, 0);
+  const totRegVal = pivotRows.reduce((s, r) => s + r.registerValue, 0);
+  const totHsnInv = pivotRows.reduce((s, r) => s + r.hsnInvoiceValue, 0);
+  const totHsnTax = pivotRows.reduce((s, r) => s + r.hsnTaxable, 0);
+  const totDiffGross = totRegGross - totHsnInv;
+  const totDiffTax = totRegVal - totHsnTax;
+
+  // Reconciliation bridge: CDNR / CDNUR notes + Export WPAY IGST
+  const noteMap = new Map<string, { no: string; gross: number; taxable: number }>();
+  for (const n of [...report.cdnr, ...report.cdnur]) {
+    const key = `${n.company}|${n.erpNoteNo}`;
+    const sign = n.noteType === "C" ? -1 : 1;
+    const prev = noteMap.get(key);
+    if (prev) {
+      prev.taxable += sign * n.taxable;
+    } else {
+      noteMap.set(key, { no: n.noteNo, gross: sign * n.noteValue, taxable: sign * n.taxable });
+    }
+  }
+  const notes = [...noteMap.values()];
+  const expIgst = report.exp
+    .filter((x) => x.exportType.toUpperCase() === "WPAY")
+    .reduce((s, x) => s + x.igst, 0);
+  const adjGross = notes.reduce((s, n) => s + n.gross, 0) + expIgst;
+  const adjTax = notes.reduce((s, n) => s + n.taxable, 0);
+  const netGross = adjGross + totDiffGross;
+  const netTax = adjTax + totDiffTax;
+
+  const th = "whitespace-nowrap border border-border bg-muted px-2 py-1.5 text-left font-semibold";
+  const td = "whitespace-nowrap border border-border px-2 py-1";
+  const num = cn(td, "text-right tabular-nums");
+
   return (
-    <>
-      <div className="grid gap-4 p-4 lg:grid-cols-2 2xl:grid-cols-3">
-        <PivotTable
-          title="Sales Reg."
-          rows={pivotRows}
-          h1="Sum of GrossAmount"
-          h2="Sum of Value"
-          v1={(r) => r.registerGross}
-          v2={(r) => r.registerValue}
-        />
-        <PivotTable
-          title="HSN"
-          rows={pivotRows}
-          h1="Sum of Invoice Value"
-          h2="Sum of Taxable Value"
-          v1={(r) => r.hsnInvoiceValue}
-          v2={(r) => r.hsnTaxable}
-        />
-        <PivotTable
-          title="Difference (Sales Reg. − HSN)"
-          rows={pivotRows}
-          h1="Diff in Invoice Value"
-          h2="Diff in Taxable Value"
-          v1={(r) => r.registerGross - r.hsnInvoiceValue}
-          v2={(r) => r.registerValue - r.hsnTaxable}
-        />
+    <div className="space-y-4 p-3">
+      <div className="max-h-[65vh] overflow-auto rounded-md border border-border">
+        <table className="min-w-max border-collapse text-xs">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              <th colSpan={3} className={cn(th, "bg-sky-50 dark:bg-sky-950/40")}>
+                Sales Reg.
+              </th>
+              <th colSpan={2} className={cn(th, "bg-amber-50 dark:bg-amber-950/40 text-center")}>
+                Difference (Sales Reg. − HSN)
+              </th>
+              <th colSpan={3} className={cn(th, "bg-sky-50 dark:bg-sky-950/40")}>
+                HSN Reg.
+              </th>
+            </tr>
+            <tr>
+              <th className={th}>Row Labels</th>
+              <th className={cn(th, "text-right")}>Sum of GrossAmount</th>
+              <th className={cn(th, "text-right")}>Sum of Value</th>
+              <th className={cn(th, "text-right")}>Diff (Gross)</th>
+              <th className={cn(th, "text-right")}>Diff (Taxable)</th>
+              <th className={th}>Row Labels</th>
+              <th className={cn(th, "text-right")}>Sum of Invoice Value</th>
+              <th className={cn(th, "text-right")}>Sum of Taxable Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pivotRows.map((r) => {
+              const hasReg = r.registerGross !== 0 || r.registerValue !== 0;
+              const hasHsn = r.hsnInvoiceValue !== 0 || r.hsnTaxable !== 0;
+              const diffGross = r.registerGross - r.hsnInvoiceValue;
+              const diffTax = r.registerValue - r.hsnTaxable;
+              return (
+                <tr key={r.salesLedger} className={cn(hasPivotDiff(r) && "bg-amber-50/70 dark:bg-amber-950/20")}>
+                  <td className={td}>{hasReg ? r.salesLedger : ""}</td>
+                  <td className={num}>{hasReg ? money.format(r.registerGross) : ""}</td>
+                  <td className={num}>{hasReg ? money.format(r.registerValue) : ""}</td>
+                  <td className={num}>{reconDiff(diffGross)}</td>
+                  <td className={num}>{reconDiff(diffTax)}</td>
+                  <td className={td}>{hasHsn ? r.salesLedger : ""}</td>
+                  <td className={num}>{hasHsn ? money.format(r.hsnInvoiceValue) : ""}</td>
+                  <td className={num}>{hasHsn ? money.format(r.hsnTaxable) : ""}</td>
+                </tr>
+              );
+            })}
+            <tr className="bg-primary/5 font-semibold">
+              <td className={td}>Grand Total</td>
+              <td className={num}>{money.format(totRegGross)}</td>
+              <td className={num}>{money.format(totRegVal)}</td>
+              <td className={num}>{reconDiff(totDiffGross)}</td>
+              <td className={num}>{reconDiff(totDiffTax)}</td>
+              <td className={td}>Grand Total</td>
+              <td className={num}>{money.format(totHsnInv)}</td>
+              <td className={num}>{money.format(totHsnTax)}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-      <div className="border-t border-border">
-        <p className="px-4 pt-3 text-sm font-semibold">Differences explained (Sales Reg. vs HSN vs Trial Balance)</p>
-        <DataTable
-          rows={diffs}
-          columns={reconDiffColumns}
-          rowKey={(r) => r.salesLedger}
-          empty="No ledger differs by more than ₹1."
-        />
-      </div>
-      <div className="space-y-1 border-t border-border px-4 py-3 text-xs text-muted-foreground">
-        <p>
-          Sales Reg.: every sales invoice for the period (reported or not). GrossAmount = bill amount; Value = line amount
-          × exchange rate.
-        </p>
-        <p>
-          HSN: the same documents and netting as the HSN summary — credit/debit notes sit under the note&apos;s own ledger
-          and taxable freight/packing is included in the taxable value.
-        </p>
-        <p>
-          Diff in Invoice Value = GrossAmount − HSN Invoice Value (taxable + GST); Diff in Taxable Value = Value − HSN
-          Taxable Value. Causes are signed as they move the difference.
-        </p>
-        <p>Highlighted rows: either difference exceeds ₹1.</p>
-      </div>
-    </>
+
+      {(notes.length > 0 || expIgst !== 0) ? (
+        <div className="max-w-3xl overflow-auto rounded-md border border-border">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr>
+                <th className={th}>Reconciliation Bridge</th>
+                <th className={cn(th, "text-right")}>Gross / Invoice Value</th>
+                <th className={cn(th, "text-right")}>Taxable Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notes.length > 0 ? (
+                <>
+                  <tr className="bg-muted/40 font-semibold">
+                    <td className={td} colSpan={3}>
+                      Add: CDNR / CDNUR ({notes.length})
+                    </td>
+                  </tr>
+                  {notes.map((n) => (
+                    <tr key={n.no}>
+                      <td className={cn(td, "pl-6 font-mono")}>{n.no}</td>
+                      <td className={num}>{money.format(n.gross)}</td>
+                      <td className={num}>{money.format(n.taxable)}</td>
+                    </tr>
+                  ))}
+                </>
+              ) : null}
+              {expIgst !== 0 ? (
+                <tr>
+                  <td className={cn(td, "font-medium")}>Add: IGST Refund Receivable Under Rebate (EXP WPAY)</td>
+                  <td className={num}>{money.format(expIgst)}</td>
+                  <td className={num} />
+                </tr>
+              ) : null}
+              <tr className="bg-primary/5 font-semibold">
+                <td className={td}>Total Adjustments</td>
+                <td className={num}>{money.format(adjGross)}</td>
+                <td className={num}>{money.format(adjTax)}</td>
+              </tr>
+              <tr className="bg-muted/60 font-semibold">
+                <td className={td}>Net Difference after Adjustments (Total Adj + Grand Total Diff)</td>
+                <td className={num}>{reconDiff(netGross)}</td>
+                <td className={num}>{reconDiff(netTax)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-const docsColumns: Column<GstDocumentSeries>[] = [
-  { header: "Nature of document", role: "subtitle", cell: (r) => r.nature },
-  { header: "Series", mono: true, role: "title", cell: (r) => r.series },
-  { header: "Company", cell: (r) => r.company },
-  { header: "From", mono: true, cell: (r) => r.fromNo },
-  { header: "To", mono: true, cell: (r) => r.toNo },
-  { header: "Total", value: (r) => r.totalNumber, format: "count", sum: true },
-  { header: "Cancelled", value: (r) => r.cancelled, format: "count", sum: true },
-  { header: "Net issued", value: (r) => r.netIssued, format: "count", sum: true },
-];
+// ---------------------------------------------------------------- DOC
+
+function monthLabel(iso: string | Date) {
+  return new Date(iso).toLocaleDateString("en-IN", { month: "short", year: "2-digit" }).replace(" ", "-");
+}
+
+function DocBlock({ month, rows }: { month: string; rows: GstDocumentSeries[] }) {
+  const total = rows.reduce((s, r) => s + r.totalNumber, 0);
+  const cancelled = rows.reduce((s, r) => s + r.cancelled, 0);
+  const td = "whitespace-nowrap border border-border px-2 py-1";
+  const num = cn(td, "text-right tabular-nums");
+  return (
+    <div className="w-fit rounded-md border border-border">
+      <table className="min-w-max border-collapse text-xs [&_th]:whitespace-nowrap">
+        <thead>
+          <tr>
+            <th colSpan={3} className="border border-border px-2 py-1.5 text-left font-semibold underline">
+              {month}
+            </th>
+            <th className="border border-border px-2 py-1.5 text-right text-muted-foreground">Net issued</th>
+            <th className="border border-border px-2 py-1.5 text-right font-semibold">{count.format(total - cancelled)}</th>
+          </tr>
+          <tr className="bg-[#0070C0] text-white">
+            <th colSpan={3} className="border border-border" />
+            <th className="border border-border px-2 py-1 text-right font-semibold">Total Number</th>
+            <th className="border border-border px-2 py-1 text-right font-semibold">Total Cancelled</th>
+          </tr>
+          <tr>
+            <th colSpan={3} className="border border-border" />
+            <th className="border border-border px-2 py-1 text-right font-semibold tabular-nums">{count.format(total)}</th>
+            <th className="border border-border px-2 py-1 text-right font-semibold tabular-nums">{count.format(cancelled)}</th>
+          </tr>
+          <tr className="bg-[#F8CBAD] text-black">
+            {["Nature of Document", "Sr. No. From", "Sr. No. To", "Total Number", "Cancelled"].map((h, i) => (
+              <th key={h} className={cn("border border-border px-2 py-1.5 font-semibold", i >= 3 ? "text-right" : "text-left")}>
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? (
+            <tr>
+              <td colSpan={5} className={cn(td, "text-center text-muted-foreground")}>
+                No documents
+              </td>
+            </tr>
+          ) : (
+            rows.map((r) => (
+              <tr key={`${r.nature}|${r.series}`}>
+                <td className={td}>{r.nature}</td>
+                <td className={cn(td, "font-mono")}>{r.fromNo}</td>
+                <td className={cn(td, "font-mono")}>{r.toNo}</td>
+                <td className={num}>{count.format(r.totalNumber)}</td>
+                <td className={cn(num, r.cancelled > 0 && "font-semibold text-red-600")}>{count.format(r.cancelled)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DocView({ report }: { report: Gstr1Report }) {
+  const [onlyCancelled, setOnlyCancelled] = useState(false);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const prev = report.prevDocs ?? [];
+  const curMonth = monthLabel(report.from);
+  const prevMonth = report.prevDocsFrom ? monthLabel(report.prevDocsFrom) : "Previous month";
+  const hasDocs = report.docs.length > 0 || prev.length > 0;
+
+  const numbers = useMemo(() => {
+    const out: { docNo: string; series: string; serial: number; expected: number; cancelled: boolean; company: string }[] = [];
+    const sorted = report.docs.filter((d) => !d.nature.startsWith("Invoices for inward supply")).sort(
+      (a, b) => a.company.localeCompare(b.company) || a.fromNo.localeCompare(b.fromNo),
+    );
+    for (const s of sorted) {
+      const list = s.numbers ?? [];
+      list.forEach((n, i) =>
+        out.push({
+          docNo: n.docNo,
+          series: s.series,
+          serial: n.serial,
+          expected: list[0].serial + i,
+          cancelled: n.cancelled,
+          company: s.company,
+        }),
+      );
+    }
+    return out;
+  }, [report.docs]);
+  const shown = onlyCancelled ? numbers.filter((n) => n.cancelled || n.serial !== n.expected) : numbers;
+  const cancelledCount = numbers.filter((n) => n.cancelled).length;
+  const breaks = numbers.filter((n) => n.serial !== n.expected).length;
+
+  if (!hasDocs) {
+    return (
+      <div className="flex flex-col items-center px-5 py-10 text-center">
+        <Inbox className="mb-2 h-6 w-6 text-primary" />
+        <p className="text-sm text-muted-foreground">No documents in this period.</p>
+      </div>
+    );
+  }
+
+  const th = "whitespace-nowrap border border-border bg-[#F8CBAD] px-2 py-1.5 text-left font-semibold text-black";
+  const td = "whitespace-nowrap border border-border px-2 py-1";
+  return (
+    <div className="space-y-5 p-3">
+      <div className="flex items-start gap-6 overflow-x-auto pb-1 [&>*]:shrink-0">
+        <DocBlock month={curMonth} rows={report.docs} />
+        <DocBlock month={prevMonth} rows={prev} />
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold">
+            Running number check ({count.format(numbers.length)} numbers ·{" "}
+            <span className={cn(cancelledCount > 0 && "text-red-600")}>{count.format(cancelledCount)} cancelled</span>
+            {breaks > 0 ? <span className="text-red-600"> · {count.format(breaks)} out of sequence</span> : null})
+          </p>
+          <Button
+            type="button"
+            variant={onlyCancelled ? "default" : "outline"}
+            size="sm"
+            className="h-8"
+            onClick={() => {
+              setOnlyCancelled((v) => !v);
+              setLimit(PAGE_SIZE);
+            }}
+          >
+            {onlyCancelled ? "Show all numbers" : "Only cancelled / breaks"}
+          </Button>
+        </div>
+        <div className="max-h-[60vh] overflow-auto rounded-md border border-border">
+          <table className="min-w-max border-collapse text-xs">
+            <thead className="sticky top-0 z-10">
+              <tr>
+                {["InvNo", "InvNo", "X", "XX", "XXX", "XXXX", "TRUE/FALSE", "Cancel Invoice"].map((h, i) => (
+                  <th key={`${h}${i}`} className={th}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.slice(0, limit).map((n) => {
+                const ok = n.serial === n.expected;
+                const parts = n.docNo.split("/");
+                return (
+                  <tr key={`${n.company}|${n.docNo}`} className={cn(n.cancelled && "bg-amber-50 dark:bg-amber-950/30")}>
+                    <td className={cn(td, "font-mono")}>{n.docNo}</td>
+                    {[0, 1, 2, 3].map((i) => (
+                      <td
+                        key={i}
+                        className={cn(td, /^\d+$/.test(parts[i] ?? "") && Number(parts[i]) === n.serial && "text-right tabular-nums font-medium")}
+                      >
+                        {/^\d+$/.test(parts[i] ?? "") && Number(parts[i]) === n.serial ? n.serial : (parts[i] ?? "")}
+                      </td>
+                    ))}
+                    <td className={cn(td, "text-right tabular-nums")}>{n.expected}</td>
+                    <td className={cn(td, ok ? "text-emerald-700" : "bg-red-100 font-semibold text-red-700")}>
+                      {ok ? "TRUE" : "FALSE"}
+                    </td>
+                    <td className={cn(td, "font-semibold text-red-600")}>{n.cancelled ? "Cancel" : ""}</td>
+                  </tr>
+                );
+              })}
+              {shown.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className={cn(td, "text-center text-muted-foreground")}>
+                    No cancelled numbers — every series runs without a gap.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+        {shown.length > limit ? (
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Showing {count.format(limit)} of {count.format(shown.length)}
+            </span>
+            <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setLimit((v) => v + PAGE_SIZE * 5)}>
+              Show more
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------- tabs
 
@@ -1093,39 +2358,45 @@ type TabKey =
   | "hsnB2c"
   | "hsnSummary"
   | "salesRegister"
+  | "branchTransfer"
   | "trialBalance"
   | "ledgerRecon"
   | "docs"
   | "exceptions";
 
 const TABS: { key: TabKey; label: string; hint: string }[] = [
-  { key: "summary", label: "Summary", hint: "Section totals and reconciliation with ERP sales" },
+  { key: "summary", label: "GSTR-1", hint: "Section totals and reconciliation with ERP sales" },
   { key: "b2b", label: "B2B", hint: "Table 4 — invoices to registered persons, incl. SEZ and deemed exports" },
-  { key: "b2cl", label: "B2CL", hint: "Table 5 — inter-state invoices above ₹1,00,000 to unregistered persons" },
-  { key: "b2cs", label: "B2CS", hint: "Table 7 — other supplies to unregistered persons, by place of supply and rate" },
+  { key: "cdnr", label: "CDNR", hint: "Table 9B — credit/debit notes to registered persons" },
   {
     key: "exp",
     label: "EXP",
-    hint: "Table 6A — exports with/without payment of tax, checked against the uploaded ICEGATE shipping bills (FOB, EGM, IGST paid)",
+    hint: "Table 6A — exports with/without payment of tax, checked against ICEGATE shipping bills (FOB, EGM, IGST paid)",
   },
-  { key: "cdnr", label: "CDNR", hint: "Table 9B — credit/debit notes to registered persons" },
-  { key: "cdnur", label: "CDNUR", hint: "Table 9B — credit/debit notes to unregistered persons (B2CL / exports)" },
-  { key: "nil", label: "Nil / Exempt", hint: "Table 8 — nil rated, exempted and non-GST supplies" },
-  { key: "hsnB2b", label: "HSN B2B", hint: "Table 12 — HSN summary of supplies to registered persons" },
-  { key: "hsnB2c", label: "HSN B2C", hint: "Table 12 — HSN summary of supplies to unregistered persons" },
   {
     key: "hsnSummary",
     label: "HSN Summary",
-    hint: "HSN-wise summary of B2B + B2C with ERP commodity and 30-character GST description",
+    hint: "Line-level HSN working as in the GSTR-1 working file — credit / debit note lines are editable",
   },
-  { key: "salesRegister", label: "Sales Register", hint: "Invoice-line sales register for the period" },
-  { key: "trialBalance", label: "Trial Balance", hint: "Sales ledger postings for the period" },
+  { key: "hsnB2b", label: "HSN B2B", hint: "Table 12 — HSN summary of supplies to registered persons" },
+  { key: "hsnB2c", label: "HSN B2C", hint: "Table 12 — HSN summary of supplies to unregistered persons" },
+  { key: "salesRegister", label: "Sales Reg.", hint: "Invoice-line sales register for the period (branch transfers are in their own tab)" },
+  {
+    key: "branchTransfer",
+    label: "Branch Transfer",
+    hint: "Transfers between units of the same GSTIN — not reported in GSTR-1 and not included in the other sales tabs",
+  },
   {
     key: "ledgerRecon",
     label: "Sales Reg vs HSN",
-    hint: "Sales register vs HSN summary vs trial balance, by sales ledger",
+    hint: "Sales Register vs HSN Summary by sales ledger, with reconciliation bridge",
   },
-  { key: "docs", label: "Docs", hint: "Table 13 — documents issued (from Document Summary)" },
+  { key: "trialBalance", label: "TR Balance", hint: "Sales ledger postings for the period" },
+  { key: "docs", label: "DOC", hint: "Table 13 — documents issued (from Document Summary)" },
+  { key: "b2cl", label: "B2CL", hint: "Table 5 — inter-state invoices above ₹1,00,000 to unregistered persons" },
+  { key: "b2cs", label: "B2CS", hint: "Table 7 — other supplies to unregistered persons, by place of supply and rate" },
+  { key: "cdnur", label: "CDNUR", hint: "Table 9B — credit/debit notes to unregistered persons (B2CL / exports)" },
+  { key: "nil", label: "Nil / Exempt", hint: "Table 8 — nil rated, exempted and non-GST supplies" },
   { key: "exceptions", label: "Exceptions", hint: "Items to review before filing" },
 ];
 
@@ -1148,9 +2419,11 @@ function tabCount(report: Gstr1Report, key: TabKey): number | null {
     case "hsnB2c":
       return report.hsnB2c.length;
     case "hsnSummary":
-      return report.hsnSummary?.length ?? 0;
+      return report.hsnLines?.length ?? 0;
     case "salesRegister":
       return new Set((report.salesRegister ?? []).map((r) => `${r.company}|${r.erpInvoiceNo}|${r.invoiceDate}`)).size;
+    case "branchTransfer":
+      return new Set((report.branchTransfers ?? []).map((r) => `${r.company}|${r.erpInvoiceNo}|${r.invoiceDate}`)).size;
     case "trialBalance":
       return report.trialBalance?.length ?? 0;
     case "ledgerRecon":
@@ -1425,6 +2698,16 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
   });
 
   const report = query.data;
+  // The portal file is per GSTIN, so nothing is compared when the selection spans several.
+  const gstin = report?.gstins.length === 1 && !query.isPlaceholderData ? report.gstins[0] : null;
+  const einvoiceQuery = useQuery({
+    queryKey: ["gstr1-einvoice", gstin, from, includeUnapproved, refreshToken],
+    queryFn: () => getEInvoiceCompare(gstin ?? "", from, includeUnapproved),
+    enabled: !!gstin,
+    staleTime: 15 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const einvoices = gstin ? einvoiceQuery.data : undefined;
   const scopeOptions = useMemo(() => {
     const list = report?.scopes ?? [];
     return {
@@ -1538,6 +2821,7 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
               {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               Excel
             </Button>
+            <EInvoiceFetchButton gstin={gstin} month={month} />
           </div>
         </div>
         {report ? (
@@ -1646,18 +2930,25 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
               </div>
             </div>
             <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{activeTab.hint}</p>
+            {tab === "b2b" || tab === "cdnr" || tab === "cdnur" || tab === "exp" ? (
+              einvoiceQuery.isError ? (
+                <p className="border-b border-border px-4 py-2 text-xs text-destructive">
+                  E-invoice check failed:{" "}
+                  {einvoiceQuery.error instanceof Error ? einvoiceQuery.error.message : "unknown error"}
+                </p>
+              ) : (
+                <EInvoiceSummary data={einvoices} section={tab} />
+              )
+            ) : null}
+            {tab === "b2cl" || tab === "b2cs" ? (
+              <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+                E-invoice check: not applicable, because B2C sales do not get e-invoices.
+              </p>
+            ) : null}
 
             <div className={cn(query.isFetching && "opacity-60 transition-opacity")}>
               {tab === "summary" ? <SummaryView report={report} /> : null}
-              {tab === "b2b" ? (
-                <DataTable
-                  key={`b2b|${scope}|${from}`}
-                  rows={report.b2b}
-                  columns={b2bColumns}
-                  rowKey={(r, i) => `${r.company}|${r.invoiceNo}|${r.rate}|${i}`}
-                  rowClassName={(r) => !r.approved && "bg-amber-50/60"}
-                />
-              ) : null}
+              {tab === "b2b" ? <B2bWorkingTable key={`b2b|${scope}|${from}`} rows={report.b2b} einvoices={einvoices} /> : null}
               {tab === "b2cl" ? (
                 <DataTable
                   key={`b2cl|${scope}|${from}`}
@@ -1676,14 +2967,14 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
               ) : null}
               {tab === "exp" ? (
                 <>
-                  <IcegatePanel summary={report.icegate} />
-                  <DataTable
-                    key={`exp|${scope}|${from}`}
-                    rows={report.exp}
-                    columns={expColumns}
-                    rowKey={(r, i) => `${r.company}|${r.invoiceNo}|${r.rate}|${i}`}
-                    rowClassName={(r) => !r.approved && "bg-amber-50/60"}
+                  <IcegatePanel
+                    summary={report.icegate}
+                    from={from}
+                    to={to}
+                    scope={scope}
+                    includeUnapproved={includeUnapproved}
                   />
+                  <ExpWorkingTable key={`exp|${scope}|${from}`} rows={report.exp} einvoices={einvoices} />
                   {report.icegate && report.icegate.notInErp.length > 0 ? (
                     <div className="border-t border-border">
                       <p className="bg-red-50 px-4 py-2 text-xs font-semibold text-red-800">
@@ -1700,19 +2991,30 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                   ) : null}
                 </>
               ) : null}
-              {tab === "cdnr" ? (
-                <DataTable
-                  key={`cdnr|${scope}|${from}`}
-                  rows={report.cdnr}
-                  columns={noteColumns(true)}
-                  rowKey={(r, i) => `${r.company}|${r.noteType}|${r.noteNo}|${r.rate}|${i}`}
-                />
-              ) : null}
+              {tab === "cdnr" ? <CdnrWorkingTable key={`cdnr|${scope}|${from}`} rows={report.cdnr} einvoices={einvoices} /> : null}
               {tab === "cdnur" ? (
                 <DataTable
                   key={`cdnur|${scope}|${from}`}
                   rows={report.cdnur}
-                  columns={noteColumns(false)}
+                  columns={[
+                    ...noteColumns(false),
+                    ...(einvoices?.hasFile
+                      ? [
+                          {
+                            header: "E-invoice",
+                            cell: (r: Gstr1NoteRow) => {
+                              const result =
+                                einvoices.rows[einvoiceKey("cdnur", r.company, r.noteNo, r.erpNoteNo, r.noteType)];
+                              return (
+                                <span className={cn("inline-block rounded px-1.5 py-0.5", einvoiceTone(result))}>
+                                  <EInvoiceCell row={result} />
+                                </span>
+                              );
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
                   rowKey={(r, i) => `${r.company}|${r.noteType}|${r.noteNo}|${r.rate}|${i}`}
                 />
               ) : null}
@@ -1724,29 +3026,10 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                   rowKey={(r) => r.description}
                 />
               ) : null}
-              {tab === "hsnB2b" ? (
-                <DataTable
-                  key={`hsnB2b|${scope}|${from}`}
-                  rows={report.hsnB2b}
-                  columns={hsnColumns}
-                  rowKey={(r, i) => `${r.hsn}|${r.uqc}|${r.rate}|${i}`}
-                />
-              ) : null}
-              {tab === "hsnB2c" ? (
-                <DataTable
-                  key={`hsnB2c|${scope}|${from}`}
-                  rows={report.hsnB2c}
-                  columns={hsnColumns}
-                  rowKey={(r, i) => `${r.hsn}|${r.uqc}|${r.rate}|${i}`}
-                />
-              ) : null}
+              {tab === "hsnB2b" ? <HsnPivotTable key={`hsnB2b|${scope}|${from}`} rows={report.hsnB2b} /> : null}
+              {tab === "hsnB2c" ? <HsnPivotTable key={`hsnB2c|${scope}|${from}`} rows={report.hsnB2c} /> : null}
               {tab === "hsnSummary" ? (
-                <DataTable
-                  key={`hsnSummary|${scope}|${from}`}
-                  rows={report.hsnSummary ?? []}
-                  columns={hsnSummaryColumns}
-                  rowKey={(r, i) => `${r.hsn}|${r.uqc}|${r.rate}|${i}`}
-                />
+                <HsnWorkingTable key={`hsnSummary|${scope}|${from}`} rows={report.hsnLines ?? []} />
               ) : null}
               {tab === "salesRegister" ? (
                 <DataTable
@@ -1757,20 +3040,25 @@ export function Gstr1Return({ month, onMonthChange }: { month: string; onMonthCh
                   rowClassName={(r) => r.gstr1Status !== "In GSTR-1" && "bg-amber-50/60"}
                 />
               ) : null}
-              {tab === "trialBalance" ? (
-                <TrialBalanceView key={`trialBalance|${scope}|${from}`} rows={report.trialBalance ?? []} />
-              ) : null}
-              {tab === "ledgerRecon" ? (
-                <LedgerReconView key={`ledgerRecon|${scope}|${from}`} rows={report.ledgerRecon ?? []} />
-              ) : null}
-              {tab === "docs" ? (
+              {tab === "branchTransfer" ? (
                 <DataTable
-                  key={`docs|${scope}|${from}`}
-                  rows={report.docs}
-                  columns={docsColumns}
-                  rowKey={(r) => `${r.company}|${r.nature}|${r.series}`}
+                  key={`branchTransfer|${scope}|${from}`}
+                  rows={report.branchTransfers ?? []}
+                  columns={salesRegisterColumns}
+                  rowKey={(r, i) => `${r.company}|${r.erpInvoiceNo}|${i}`}
                 />
               ) : null}
+              {tab === "trialBalance" ? (
+                <TrialBalanceView
+                  key={`trialBalance|${scope}|${from}`}
+                  rows={report.trialBalance ?? []}
+                  ledgerRecon={report.ledgerRecon ?? []}
+                />
+              ) : null}
+              {tab === "ledgerRecon" ? (
+                <LedgerReconView key={`ledgerRecon|${scope}|${from}`} report={report} />
+              ) : null}
+              {tab === "docs" ? <DocView key={`docs|${scope}|${from}`} report={report} /> : null}
               {tab === "exceptions" ? <ExceptionsView key={`exc|${scope}|${from}`} exceptions={report.exceptions} /> : null}
             </div>
           </section>

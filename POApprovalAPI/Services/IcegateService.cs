@@ -89,6 +89,36 @@ public sealed class IcegateService
         return upload;
     }
 
+    public IcegateUpload UpsertBills(IReadOnlyList<IcegateShippingBill> bills, string sourceLabel)
+    {
+        var upload = new IcegateUpload
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            FileName = sourceLabel,
+            UploadedAtUtc = DateTime.UtcNow,
+            ShippingBills = bills.Count,
+            Invoices = bills.Sum(b => b.Invoices.Count),
+            FirstSbDate = bills.Min(b => b.SbDate),
+            LastSbDate = bills.Max(b => b.SbDate),
+            CompanyLabels = bills.Select(b => b.CompanyLabel).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+        };
+        foreach (var b in bills)
+            b.UploadId = upload.Id;
+
+        lock (_gate)
+        {
+            var store = Load();
+            var keys = bills.Select(b => b.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            upload.Replaced = store.ShippingBills.RemoveAll(b => keys.Contains(b.Key));
+            store.ShippingBills.AddRange(bills);
+            store.Uploads.Add(upload);
+            var live = store.ShippingBills.Select(b => b.UploadId).ToHashSet();
+            store.Uploads.RemoveAll(u => !live.Contains(u.Id));
+            Save(store);
+        }
+        return upload;
+    }
+
     public bool DeleteUpload(string id)
     {
         lock (_gate)

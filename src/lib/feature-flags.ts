@@ -30,6 +30,15 @@ export function canAccessGstBillReco(username?: string | null): boolean {
   return GST_BILL_RECO_ALLOWED_USERS.some((u) => u.toLowerCase() === key);
 }
 
+/** GSTR-1 "Fetch e-invoices" button. Keep in sync with appsettings.json → EInvoice:AllowedUsers. */
+export const EINVOICE_FETCH_USERS = ["prakash", "gstho", "gstho1", "gstho2", "ganesh", "erp"] as const;
+
+export function canFetchEInvoices(username?: string | null): boolean {
+  if (!username) return false;
+  const key = username.trim().toLowerCase();
+  return EINVOICE_FETCH_USERS.some((u) => u === key);
+}
+
 /** IndiaMART indent sourcing. Empty AllowedUsers in appsettings = all logged-in users. */
 export const INDIA_MART_SOURCING_ENABLED = true;
 

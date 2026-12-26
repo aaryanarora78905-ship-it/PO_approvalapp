@@ -96,6 +96,61 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         }
     }
 
+    /// <summary>Opens the login page for one GSTIN to download its e-invoice details for one month.</summary>
+    public async Task<GstPortalStep> StartEInvoiceAsync(string gstin, DateTime month, CancellationToken ct)
+    {
+        gstin = NormalizeGstin(gstin);
+        if (!EInvoiceService.IsGstin(gstin))
+            throw new ArgumentException("Pick one GSTIN first.");
+        var period = new DateTime(month.Year, month.Month, 1);
+        if (period > DateTime.Today)
+            throw new ArgumentException("That month has not started yet.");
+        var waiting = _sessions.Values.FirstOrDefault(x => x.Waiting && x.EInvoiceMonth == period
+            && string.Equals(x.Gstin, gstin, StringComparison.OrdinalIgnoreCase));
+        if (waiting is not null)
+            return Step(waiting, "waiting", EInvoiceStatus(gstin, period).Message);
+
+        await EnterPortalAsync();
+        PortalSession? session = null;
+        try
+        {
+            await RemoveExpiredSessionsAsync();
+            await CloseIdleSessionsAsync();
+            var credentials = MatchCredentials(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { gstin });
+            if (credentials.Count == 0)
+                throw new ArgumentException($"No saved GST login was found for {gstin}.");
+
+            session = new PortalSession
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Request = new GstPortalStartRequest { DateFrom = period, DateTo = period.AddMonths(1).AddDays(-1) },
+                MonthsToDownload = [period],
+                EInvoiceMonth = period,
+                RemainingCredentials = new Queue<PortalCredential>(credentials),
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _sessions[session.Id] = session;
+            return await BeginNextCredentialAsync(session, ct);
+        }
+        catch (Exception ex)
+        {
+            if (session is not null)
+                await RemoveSessionAsync(session.Id);
+            if (ex is OperationCanceledException or TimeoutException or PlaywrightException)
+            {
+                _logger.LogWarning(ex, "GST login page did not open for e-invoices.");
+                await ResetBrowserAsync();
+                throw new InvalidOperationException(
+                    "GST browser did not finish opening the login page. " + TrimLaunchError(ex.Message), ex);
+            }
+            throw;
+        }
+        finally
+        {
+            _portalLock.Release();
+        }
+    }
+
     public async Task<GstPortalStep> SubmitCaptchaAsync(string sessionId, string captcha, CancellationToken ct)
     {
         await EnterPortalAsync();
@@ -406,8 +461,423 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         return Step(session, "captcha", message, captchaImage);
     }
 
+    /// <summary>
+    /// State is idle, waiting (this login stays open and collects the large file), requested (GST is preparing it and
+    /// the user fetches again later), ready or failed.
+    /// </summary>
+    public sealed record EInvoiceWait(string State, string Message, DateTime? RequestedAtUtc);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EInvoiceWait> _eInvoiceWaits = new();
+    private static readonly TimeSpan EInvoicePrepareTime = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan EInvoiceRecheck = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan EInvoiceGiveUp = TimeSpan.FromMinutes(75);
+    private static readonly TimeSpan EInvoiceKeepAlive = TimeSpan.FromMinutes(4);
+
+    private static string WaitKey(string gstin, DateTime month) => $"{NormalizeGstin(gstin)}|{month:yyyy-MM}";
+
+    public EInvoiceWait EInvoiceStatus(string gstin, DateTime month) =>
+        _eInvoiceWaits.TryGetValue(WaitKey(gstin, month), out var wait) ? wait : new EInvoiceWait("idle", "", null);
+
+    private async Task<GstPortalStep> DownloadEInvoiceAsync(PortalSession session, DateTime month, CancellationToken ct)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            // Asked for already: look in the download history instead of making GST start over.
+            var earlier = EInvoiceStatus(session.Gstin, month).RequestedAtUtc;
+            var asked = earlier is { } at && DateTime.UtcNow - at < TimeSpan.FromHours(2);
+            var (files, shown) = await RequestEInvoiceFilesAsync(session, month, asked ? earlier : null);
+            if (files is null)
+            {
+                var requestedAt = asked ? earlier!.Value : DateTime.UtcNow;
+                _logger.LogInformation("GST is preparing the e-invoice file for {Gstin} {Month}: {Shown}", session.Gstin, month.ToString("yyyy-MM"), shown);
+                // The live host (Linux, 512 MB) cannot keep Chrome open for 20 minutes beside the app.
+                var stay = !OperatingSystem.IsLinux();
+                var wait = new EInvoiceWait(stay ? "waiting" : "requested",
+                    $"GST is preparing the e-invoice file for {month:MMM yyyy}. Over 500 rows this takes about 20 minutes. "
+                    + (stay ? "The app will collect it by itself; keep this PC on." : "After that, click Fetch e-invoices again to collect it."),
+                    requestedAt);
+                _eInvoiceWaits[WaitKey(session.Gstin, month)] = wait;
+                if (!stay)
+                {
+                    var later = Step(session, "waiting", wait.Message);
+                    await RemoveSessionAsync(session.Id);
+                    return later;
+                }
+                session.Waiting = true;
+                _ = Task.Run(() => CollectEInvoiceLaterAsync(session, month, wait.RequestedAtUtc!.Value), CancellationToken.None);
+                return Step(session, "waiting", wait.Message);
+            }
+            var completed = Step(session, "complete", SaveEInvoiceFiles(session.Gstin, month, files));
+            await RemoveSessionAsync(session.Id);
+            return completed;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "E-invoice download failed for {Gstin} {Month}.", session.Gstin, month.ToString("yyyy-MM"));
+            var failed = Step(session, "error", "GST login succeeded, but the e-invoice file could not be fetched: " + TrimLaunchError(ex.Message));
+            await RemoveSessionAsync(session.Id);
+            return failed;
+        }
+    }
+
+    private string SaveEInvoiceFiles(string gstin, DateTime month, IReadOnlyList<byte[]> files)
+    {
+        using var scope = _scopes.CreateScope();
+        var (documents, parts) = scope.ServiceProvider.GetRequiredService<EInvoiceService>().Save(gstin, month, files);
+        var message = $"Fetched {documents} e-invoice document(s) for {month:MMM yyyy}" + (parts > 1 ? $" from {parts} files." : ".");
+        _eInvoiceWaits[WaitKey(gstin, month)] = new EInvoiceWait("ready", message, null);
+        return message;
+    }
+
+    /// <summary>
+    /// Stays logged in while GST prepares a large file, then collects it. GST ends an idle login after about
+    /// 15 minutes, so the return page is reopened every few minutes until the file is due.
+    /// </summary>
+    private async Task CollectEInvoiceLaterAsync(PortalSession session, DateTime month, DateTime requestedAtUtc)
+    {
+        var next = requestedAtUtc + EInvoicePrepareTime;
+        try
+        {
+            while (DateTime.UtcNow - requestedAtUtc < EInvoiceGiveUp)
+            {
+                var pause = next - DateTime.UtcNow;
+                await Task.Delay(pause < TimeSpan.Zero ? TimeSpan.Zero : pause < EInvoiceKeepAlive ? pause : EInvoiceKeepAlive);
+                if (DateTime.UtcNow < next)
+                {
+                    session.Page = await EnsureReturnsDashboardAsync(session.Page!);
+                    await SearchReturnPeriodAsync(session.Page, month);
+                    continue;
+                }
+
+                var (files, shown) = await RequestEInvoiceFilesAsync(session, month, requestedAtUtc);
+                if (files is not null)
+                {
+                    _logger.LogInformation("{Message}", SaveEInvoiceFiles(session.Gstin, month, files));
+                    return;
+                }
+                _logger.LogInformation("E-invoice file for {Gstin} {Month} is still not ready: {Shown}", session.Gstin, month.ToString("yyyy-MM"), shown);
+                next = DateTime.UtcNow + EInvoiceRecheck;
+            }
+            _eInvoiceWaits[WaitKey(session.Gstin, month)] = new EInvoiceWait("failed",
+                "GST has not given the e-invoice file after more than an hour. Click Fetch e-invoices again.", requestedAtUtc);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Waiting for the e-invoice file of {Gstin} {Month} stopped.", session.Gstin, month.ToString("yyyy-MM"));
+            _eInvoiceWaits[WaitKey(session.Gstin, month)] = new EInvoiceWait("failed",
+                "The app could not collect the e-invoice file by itself. About 20 minutes after the first request, click Fetch e-invoices again. Reason: "
+                + TrimLaunchError(ex.Message), requestedAtUtc);
+        }
+        finally
+        {
+            session.Waiting = false;
+            await RemoveSessionAsync(session.Id);
+        }
+    }
+
+    // Read-only on the portal: it opens the GSTR-1 page and clicks only the e-invoice download. Never save, submit or file.
+    // Files is null when GST gave no file yet, which is what happens over 500 rows; Shown is what its page says.
+    // With requestedAtUtc set, the file was asked for earlier and only the download history is read.
+    private async Task<(List<byte[]>? Files, string Shown)> RequestEInvoiceFilesAsync(PortalSession session, DateTime month, DateTime? requestedAtUtc)
+    {
+        string traceFolder;
+        using (var scope = _scopes.CreateScope())
+            traceFolder = scope.ServiceProvider.GetRequiredService<EInvoiceService>().EnsureFolder();
+        var page = await EnsureReturnsDashboardAsync(session.Page!);
+        session.Page = page;
+        await SearchReturnPeriodAsync(page, month);
+
+        var open = await FindGstr1TileButtonAsync(page)
+            ?? throw new InvalidOperationException($"The GSTR-1 tile was not found for {month:MMM yyyy}.");
+        page = await ClickAndFollowAsync(page, open);
+        session.Page = page;
+
+        const string label = "DOWNLOAD\\s+DETAILS\\s+FROM\\s+E-?\\s*INVOICES?";
+        ILocator? download = null;
+        var deadline = DateTime.UtcNow.AddSeconds(45);
+        while (download is null && DateTime.UtcNow < deadline)
+        {
+            download = await FirstVisibleRoleAsync(page, AriaRole.Button, label)
+                ?? await FirstVisibleRoleAsync(page, AriaRole.Link, label);
+            if (download is null)
+                await page.WaitForTimeoutAsync(1_000);
+        }
+        if (download is null)
+            throw new InvalidOperationException(
+                $"The e-invoice download button was not on the GSTR-1 page for {month:MMM yyyy}. Visible controls: "
+                + await VisibleControlLabelsAsync(page));
+
+        // The file may come from this page or from a tab the portal opens, so listen on every page of the login.
+        var context = page.Context;
+        var direct = new TaskCompletionSource<IDownload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trace = new EInvoiceTrace(traceFolder);
+        void OnDownload(object? _, IDownload file) => direct.TrySetResult(file);
+        void OnPage(object? _, IPage opened) => opened.Download += OnDownload;
+        void OnResponse(object? _, IResponse response) => trace.Add(response);
+        foreach (var existing in context.Pages)
+            existing.Download += OnDownload;
+        context.Page += OnPage;
+        context.Response += OnResponse;
+        try
+        {
+            if (requestedAtUtc is { } asked)
+            {
+                var due = DateTime.UtcNow - asked >= EInvoicePrepareTime;
+                var ready = await ReadEInvoiceHistoryAsync(page, IndiaDate(asked), acceptUndated: due);
+                var history = await trace.CaptureAsync(context, "4-history");
+                return ready.Count == 0 ? (null, history) : (await DownloadAllAsync(page, ready), "");
+            }
+
+            await trace.CaptureAsync(context, "1-before-click");
+            var preparingBefore = await PreparingNoticesAsync(context);
+            await download.ClickAsync();
+
+            var clicked = DateTime.UtcNow;
+            var captured = false;
+            while (DateTime.UtcNow < clicked.AddSeconds(100))
+            {
+                if (direct.Task.IsCompletedSuccessfully)
+                    return ([await SaveDownloadAsync(direct.Task.Result)], "");
+                foreach (var candidate in context.Pages.ToList())
+                {
+                    if (candidate.IsClosed)
+                        continue;
+                    var links = await VisibleRolesAsync(candidate, AriaRole.Link, EInvoiceFileLink);
+                    if (links.Count == 0)
+                        continue;
+                    await trace.CaptureAsync(context, "2-files-ready");
+                    return (await DownloadAllAsync(candidate, links), "");
+                }
+                if (!captured && DateTime.UtcNow > clicked.AddSeconds(8))
+                {
+                    captured = true;
+                    await trace.CaptureAsync(context, "2-after-click");
+                }
+                if (captured && await PreparingNoticesAsync(context) > preparingBefore)
+                    break;
+                await page.WaitForTimeoutAsync(2_000);
+            }
+            // A file asked for earlier today is already in the history. One without a date could be old, so it has to wait.
+            var today = await ReadEInvoiceHistoryAsync(page, IndiaDate(DateTime.UtcNow), acceptUndated: false);
+            var shown = await trace.CaptureAsync(context, "4-history");
+            return today.Count == 0 ? (null, shown) : (await DownloadAllAsync(page, today), "");
+        }
+        finally
+        {
+            context.Page -= OnPage;
+            context.Response -= OnResponse;
+            trace.WriteResponses();
+        }
+    }
+
+    private static DateTime IndiaDate(DateTime utc) => utc.AddMinutes(330).Date;
+
+    private static async Task<List<byte[]>> DownloadAllAsync(IPage page, IReadOnlyList<ILocator> controls)
+    {
+        var files = new List<byte[]>();
+        foreach (var control in controls)
+            files.Add(await ClickAndReadDownloadAsync(page, control));
+        return files;
+    }
+
+    /// <summary>
+    /// Opens "E-INVOICE DOWNLOAD HISTORY" on the GSTR-1 page and returns the download controls of the files made on or
+    /// after the given day. Files without a readable date are returned only when acceptUndated is set.
+    /// </summary>
+    private static async Task<List<ILocator>> ReadEInvoiceHistoryAsync(IPage page, DateTime from, bool acceptUndated)
+    {
+        var titles = page.GetByText(new Regex("^\\s*E-?\\s*INVOICE\\s+DOWNLOAD\\s+HISTORY\\s*$", RegexOptions.IgnoreCase));
+        ILocator? title = null;
+        for (var index = 0; index < await titles.CountAsync() && title is null; index++)
+        {
+            if (await IsVisibleAsync(titles.Nth(index)))
+                title = titles.Nth(index);
+        }
+        if (title is null)
+            throw new InvalidOperationException("E-INVOICE DOWNLOAD HISTORY was not found on the GSTR-1 page.");
+        await title.ClickAsync();
+
+        var fileText = new Regex("download|click|file|part|excel|zip", RegexOptions.IgnoreCase);
+        var dated = new List<ILocator>();
+        var undated = new List<ILocator>();
+        var onlyOld = false;
+        var deadline = DateTime.UtcNow.AddSeconds(12);
+        while (DateTime.UtcNow < deadline && dated.Count + undated.Count == 0)
+        {
+            await page.WaitForTimeoutAsync(1_500);
+            var rows = page.Locator("xpath=//tr[not(.//tr) and (.//a or .//button)]");
+            for (var index = 0; index < await rows.CountAsync(); index++)
+            {
+                var row = rows.Nth(index);
+                if (!await IsVisibleAsync(row))
+                    continue;
+                var made = LatestDate(await row.InnerTextAsync());
+                if (made < from)
+                {
+                    onlyOld = true;
+                    continue;
+                }
+                var controls = row.Locator("a, button");
+                for (var c = 0; c < await controls.CountAsync(); c++)
+                {
+                    var control = controls.Nth(c);
+                    if (await IsVisibleAsync(control) && fileText.IsMatch(await control.InnerTextAsync()))
+                        (made is null ? undated : dated).Add(control);
+                }
+            }
+            // Not when the list has older files: these links would be theirs.
+            if (dated.Count + undated.Count == 0 && !onlyOld)
+                undated.AddRange(await VisibleRolesAsync(page, AriaRole.Link, EInvoiceFileLink));
+        }
+        return dated.Count > 0 ? dated : acceptUndated ? undated : [];
+    }
+
+    private static DateTime? LatestDate(string text)
+    {
+        DateTime? latest = null;
+        foreach (Match match in Regex.Matches(text, "\\b\\d{1,2}[-/ ](\\d{1,2}|[A-Za-z]{3})[-/ ]\\d{4}\\b"))
+        {
+            var value = match.Value.Replace('/', '-').Replace(' ', '-');
+            if (DateTime.TryParseExact(value, ["d-M-yyyy", "d-MMM-yyyy"], System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var date) && (latest is null || date > latest))
+                latest = date;
+        }
+        return latest;
+    }
+
+    private const string EInvoiceFileLink =
+        "click here to download|download\\s+excel|^\\s*(download\\s+)?(file|part)\\s*-?\\s*\\d+|\\.zip\\s*$";
+
+    /// <summary>
+    /// How many times the open pages say a file is being prepared. Compared before and after the click, because the
+    /// page can carry the same words as standing help text.
+    /// </summary>
+    private static async Task<int> PreparingNoticesAsync(IBrowserContext context)
+    {
+        var count = 0;
+        foreach (var page in context.Pages.ToList())
+        {
+            try
+            {
+                if (page.IsClosed) continue;
+                var text = await page.Locator("body").InnerTextAsync(new LocatorInnerTextOptions { Timeout = 5_000 });
+                count += Regex.Matches(text, "20\\s*min|download\\s+is\\s+in\\s+progress|come\\s+back\\s+in\\s+some\\s+time|being\\s+(generated|prepared)|generation\\s+(is\\s+)?in\\s+progress|request\\s+(for|has|is)[^.]{0,80}(accepted|received|submitted|queued)",
+                    RegexOptions.IgnoreCase).Count;
+            }
+            catch (Exception ex) when (ex is PlaywrightException or TimeoutException)
+            {
+                // The page is changing; the next round reads it again.
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Keeps what the portal showed during the last e-invoice fetch (picture, text, server replies), because a failed
+    /// fetch cannot be explained afterwards. Stays in the e-invoice data folder, which git ignores; each fetch overwrites it.
+    /// </summary>
+    private sealed class EInvoiceTrace(string folder)
+    {
+        private readonly List<string> _responses = [];
+
+        public void Add(IResponse response) => _ = AddAsync(response);
+
+        private async Task AddAsync(IResponse response)
+        {
+            try
+            {
+                if (response.Request.ResourceType is not ("xhr" or "fetch" or "document"))
+                    return;
+                var body = "";
+                if (response.Headers.TryGetValue("content-type", out var type) && type.Contains("json", StringComparison.OrdinalIgnoreCase))
+                {
+                    body = await response.TextAsync();
+                    if (body.Length > 600) body = body[..600] + "...";
+                }
+                // The query string is left out because it can carry session values.
+                var line = $"{DateTime.Now:HH:mm:ss} {response.Status} {response.Request.Method} {response.Url.Split('?')[0]} {body}";
+                lock (_responses)
+                    _responses.Add(line);
+            }
+            catch (Exception ex) when (ex is PlaywrightException or TimeoutException or ObjectDisposedException)
+            {
+                // The page moved on before the reply could be read.
+            }
+        }
+
+        /// <summary>Saves every open page and returns a short text of the newest one.</summary>
+        public async Task<string> CaptureAsync(IBrowserContext context, string name)
+        {
+            var shown = "(nothing readable)";
+            var index = 0;
+            foreach (var page in context.Pages.ToList())
+            {
+                index++;
+                try
+                {
+                    if (page.IsClosed)
+                        continue;
+                    var body = await page.Locator("body").InnerTextAsync(new LocatorInnerTextOptions { Timeout = 5_000 });
+                    var file = Path.Combine(folder, $"last-fetch-{name}-page{index}");
+                    await File.WriteAllTextAsync(file + ".txt", page.Url.Split('?')[0] + Environment.NewLine + body);
+                    var main = page.Locator("[ng-view], [ui-view], #main, .content-pane-returns, .content-pane").First;
+                    var text = await IsVisibleAsync(main) ? await main.InnerTextAsync() : body;
+                    text = Regex.Replace(text, "\\s+", " ").Trim();
+                    shown = $"{(text.Length > 350 ? text[..350] + "..." : text)} [{new Uri(page.Url).AbsolutePath}]";
+                    await page.ScreenshotAsync(new PageScreenshotOptions { Path = file + ".png", FullPage = true, Timeout = 15_000 });
+                }
+                catch (Exception ex) when (ex is PlaywrightException or TimeoutException or IOException or UriFormatException)
+                {
+                    // Evidence only: a page that cannot be captured must not stop the download.
+                }
+            }
+            return shown;
+        }
+
+        public void WriteResponses()
+        {
+            try
+            {
+                lock (_responses)
+                    File.WriteAllLines(Path.Combine(folder, "last-fetch-replies.txt"), _responses);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private static async Task<ILocator?> FindGstr1TileButtonAsync(IPage page)
+    {
+        // Anchored, so the GSTR-1A tile is never opened by mistake.
+        var titles = page.GetByText(new Regex("^\\s*GSTR\\s*-?\\s*1(\\s*/\\s*IFF)?\\s*$", RegexOptions.IgnoreCase));
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            for (var index = 0; index < await titles.CountAsync(); index++)
+            {
+                var title = titles.Nth(index);
+                if (!await IsVisibleAsync(title))
+                    continue;
+                var button = title.Locator("xpath=ancestor::*[self::div or self::section][.//button][1]")
+                    .GetByRole(AriaRole.Button, new LocatorGetByRoleOptions
+                    {
+                        NameRegex = new Regex("^\\s*(PREPARE\\s+ONLINE|VIEW)\\s*$", RegexOptions.IgnoreCase)
+                    }).First;
+                if (await IsVisibleAsync(button))
+                    return button;
+            }
+            await page.WaitForTimeoutAsync(1_000);
+        }
+        return null;
+    }
+
     private async Task<GstPortalStep> DownloadAsync(PortalSession session, CancellationToken ct)
     {
+        if (session.EInvoiceMonth is { } einvoiceMonth)
+            return await DownloadEInvoiceAsync(session, einvoiceMonth, ct);
+
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -469,7 +939,30 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
     private static async Task<(IPage Page, byte[] File)> DownloadMonthAsync(IPage page, DateTime month)
     {
         page = await EnsureReturnsDashboardAsync(page);
+        await SearchReturnPeriodAsync(page, month);
 
+        var gstr2b = page.GetByText("GSTR-2B", new PageGetByTextOptions { Exact = false }).First;
+        await gstr2b.WaitForAsync();
+        var tile = gstr2b.Locator("xpath=ancestor::*[self::div or self::section][.//button][1]");
+        var downloadButton = tile.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions
+        {
+            NameRegex = new Regex("DOWNLOAD", RegexOptions.IgnoreCase)
+        }).First;
+        await downloadButton.ClickAsync();
+        await page.WaitForTimeoutAsync(1_500);
+
+        var directExcel = page.GetByRole(AriaRole.Button, new PageGetByRoleOptions
+        {
+            NameRegex = new Regex("DOWNLOAD.*(SUMMARY)?.*EXCEL", RegexOptions.IgnoreCase)
+        });
+        if (await directExcel.CountAsync() > 0 && await IsVisibleAsync(directExcel.First))
+            return (page, NormalizeWorkbook(await ClickAndReadDownloadAsync(page, directExcel.First)));
+
+        return (page, await DownloadGeneratedExcelAsync(page, month));
+    }
+
+    private static async Task SearchReturnPeriodAsync(IPage page, DateTime month)
+    {
         var financialYearStart = month.Month >= 4 ? month.Year : month.Year - 1;
         var financialYear = $"{financialYearStart}-{(financialYearStart + 1) % 100:00}";
         await SelectPortalFieldAsync(
@@ -495,25 +988,6 @@ public sealed class GstPortalBrowserService : IAsyncDisposable
         });
         await search.ClickAsync();
         await page.WaitForTimeoutAsync(2_000);
-
-        var gstr2b = page.GetByText("GSTR-2B", new PageGetByTextOptions { Exact = false }).First;
-        await gstr2b.WaitForAsync();
-        var tile = gstr2b.Locator("xpath=ancestor::*[self::div or self::section][.//button][1]");
-        var downloadButton = tile.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions
-        {
-            NameRegex = new Regex("DOWNLOAD", RegexOptions.IgnoreCase)
-        }).First;
-        await downloadButton.ClickAsync();
-        await page.WaitForTimeoutAsync(1_500);
-
-        var directExcel = page.GetByRole(AriaRole.Button, new PageGetByRoleOptions
-        {
-            NameRegex = new Regex("DOWNLOAD.*(SUMMARY)?.*EXCEL", RegexOptions.IgnoreCase)
-        });
-        if (await directExcel.CountAsync() > 0 && await IsVisibleAsync(directExcel.First))
-            return (page, NormalizeWorkbook(await ClickAndReadDownloadAsync(page, directExcel.First)));
-
-        return (page, await DownloadGeneratedExcelAsync(page, month));
     }
 
     private static async Task<byte[]> DownloadGeneratedExcelAsync(IPage page, DateTime month)
@@ -1081,6 +1555,14 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         if (gstins.Count == 0)
             throw new ArgumentException($"No GSTIN is configured for company group {groupLabel}.");
 
+        var distinct = MatchCredentials(gstins);
+        if (distinct.Count == 0)
+            throw new ArgumentException($"No GST portal credential matches the GSTINs in {groupLabel}.");
+        return distinct;
+    }
+
+    private List<PortalCredential> MatchCredentials(HashSet<string> gstins)
+    {
         var matches = new List<PortalCredential>();
         foreach (var workbookPath in CredentialWorkbookPaths())
             matches.AddRange(ReadCredentialWorkbook(workbookPath, gstins));
@@ -1092,11 +1574,8 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
                 .Select(item => new PortalCredential(item.Gstin, item.Login, item.Password)));
         }
 
-        var distinct = matches.GroupBy(item => item.Gstin, StringComparer.OrdinalIgnoreCase)
+        return matches.GroupBy(item => item.Gstin, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First()).ToList();
-        if (distinct.Count == 0)
-            throw new ArgumentException($"No GST portal credential matches the GSTINs in {groupLabel}.");
-        return distinct;
     }
 
     private static List<PortalCredential> ReadCredentialWorkbook(string workbookPath, HashSet<string> gstins)
@@ -1158,7 +1637,8 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
 
     private async Task CloseIdleSessionsAsync()
     {
-        foreach (var id in _sessions.Keys.ToArray())
+        // A login that waits for a large e-invoice file is in use, not idle.
+        foreach (var id in _sessions.Values.Where(x => !x.Waiting).Select(x => x.Id).ToArray())
             await RemoveSessionAsync(id);
     }
 
@@ -1339,7 +1819,7 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
     private async Task RemoveExpiredSessionsAsync()
     {
         var expired = _sessions.Values
-            .Where(session => DateTimeOffset.UtcNow - session.CreatedAt > SessionLifetime)
+            .Where(session => !session.Waiting && DateTimeOffset.UtcNow - session.CreatedAt > SessionLifetime)
             .Select(session => session.Id).ToList();
         foreach (var id in expired)
             await RemoveSessionAsync(id);
@@ -1663,6 +2143,10 @@ WHERE COALESCE(NULLIF(LTRIM(RTRIM(GroupName)), ''), LTRIM(RTRIM(Name))) = @Group
         public PortalCredential? Credential { get; set; }
         public string CaptchaSrc { get; set; } = "";
         public List<DateTime> MonthsToDownload { get; set; } = [];
+        /// <summary>Set when this login is for the GSTR-1 e-invoice file instead of GSTR-2B.</summary>
+        public DateTime? EInvoiceMonth { get; set; }
+        /// <summary>True while GST prepares a large e-invoice file and this login waits for it.</summary>
+        public volatile bool Waiting;
         public Queue<PortalCredential> RemainingCredentials { get; set; } = new();
         public DateTimeOffset CreatedAt { get; set; }
     }
